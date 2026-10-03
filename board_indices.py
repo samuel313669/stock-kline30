@@ -256,7 +256,11 @@ class BoardIndices:
         identities = payload.get("boardIds", [])
         if not isinstance(identities, list) or len(identities) > 1000 or any(not isinstance(key, str) for key in identities):
             raise DataError("请选择不超过1000个有效参考指数。")
-        threshold = thresholds_from({"thresholds": {"up": payload.get("threshold", 5)}})["up"]
+        if "thresholds" in payload:
+            thresholds = thresholds_from(payload)
+        else:
+            threshold = payload.get("threshold", 5)
+            thresholds = thresholds_from({"thresholds": {"up": threshold, "down": threshold}})
         catalog = {row["id"]: row for row in self.catalog()["indices"]}
         if any(key not in catalog for key in identities):
             raise DataError("竖线包含已不存在的参考指数，请刷新指数列表。")
@@ -285,11 +289,17 @@ class BoardIndices:
             issues.extend({**issue, "boardId": board["id"], "boardName": board["name"]} for issue in missing)
             for day, values in signals.items():
                 change = values["up"]
-                if abs(change) > threshold:
+                reasons = [key for key, threshold in thresholds.items()
+                           if threshold is not None and values[key] > threshold]
+                if reasons:
                     events.setdefault(day, []).append({"boardId": board["id"], "name": board["name"],
                                                        "code": board["code"], "change": float(change),
-                                                       "direction": "up" if change > 0 else "down"})
-        return {"year": year, "threshold": float(threshold), "start": start, "end": cutoff,
+                                                       "amplitude": float(values["amplitude"]), "reasons": reasons,
+                                                       "direction": "up" if change > 0 else "down" if change < 0 else "flat"})
+        legacy_threshold = thresholds["up"] if thresholds["up"] == thresholds["down"] else None
+        return {"year": year, "threshold": float(legacy_threshold) if legacy_threshold is not None else None,
+                "thresholds": {key: float(value) if value is not None else None for key, value in thresholds.items()},
+                "start": start, "end": cutoff,
                 "markers": [{"date": day, "sources": events[day]} for day in sorted(events)],
                 "boards": boards, "issues": issues, "meta": {"source": "通达信指数日线", "cutoff": cutoff}}
 

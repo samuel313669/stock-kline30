@@ -2,67 +2,116 @@
 "use strict";
 window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
   const storageKey = "kline30.chart-reference-markers.v1";
-  let settings = { enabled: true, threshold: 5, boardIds: null };
+  const labels = { up: "上涨", down: "下跌", amplitude: "振幅" };
+  const defaultThresholds = () => ({ up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 } });
+  let settings = { enabled: true, thresholds: defaultThresholds(), boardIds: null };
   let boards = [], markers = [], controller = null, generation = 0, timer = null, ready = false;
+  let stockContext = null, automaticSources = true;
   let storageAvailable = true;
+  function normalizeSettings(value) {
+    if (!value || typeof value.enabled !== "boolean" || !Array.isArray(value.boardIds)
+      || value.boardIds.length > 1000 || value.boardIds.some(id => typeof id !== "string")) throw new Error("竖线设置无效。");
+    let thresholds = value.thresholds;
+    if (thresholds === undefined) {
+      if (!Number.isFinite(value.threshold) || value.threshold < 0) throw new Error("竖线设置无效。");
+      thresholds = defaultThresholds();
+      thresholds.up.value = thresholds.down.value = value.threshold;
+    }
+    if (!thresholds || Object.keys(thresholds).some(key => !Object.hasOwn(labels, key)) || Object.keys(labels).some(key =>
+      typeof thresholds[key]?.enabled !== "boolean" || !Number.isFinite(thresholds[key]?.value) || thresholds[key].value < 0)) throw new Error("竖线筛选条件无效。");
+    return { enabled: value.enabled, boardIds: [...new Set(value.boardIds)],
+      thresholds: Object.fromEntries(Object.keys(labels).map(key => [key, { ...thresholds[key] }])) };
+  }
   function validate(value) {
-    if (!value || typeof value.enabled !== "boolean" || !Number.isFinite(value.threshold) || value.threshold < 0
-      || !Array.isArray(value.boardIds) || value.boardIds.length > 1000 || value.boardIds.some(id => typeof id !== "string")) throw new Error("竖线设置无效。");
+    const normalized = normalizeSettings(value);
+    if (ready && normalized.boardIds.some(id => !boards.some(board => board.id === id))) throw new Error("竖线设置包含已不存在的参考指数，请刷新指数列表。");
   }
   try {
     const value = JSON.parse(localStorage.getItem(storageKey));
-    if (value) { validate(value); settings = value; }
+    if (value) { settings = normalizeSettings(value); automaticSources = value.sourceMode === "stock"; }
   } catch { /* Missing or old preferences use defaults. */ }
   root.innerHTML = `<div class="section-heading"><h3>参考指数触发日竖线</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示竖线</label></div>
-    <div class="marker-controls"><div class="marker-main-indices"></div><label>单日涨跌幅绝对值超过 <input class="marker-threshold" type="number" min="0" step="any" required aria-label="竖线涨跌幅阈值百分比"> %</label><button class="btn marker-refresh" type="button">刷新指数及竖线</button>
-    <details class="marker-industry-picker"><summary>行业指数 <span class="marker-industry-count">0</span></summary><input class="marker-industry-search" type="search" placeholder="行业名称 / 拼音 / 首字母" aria-label="搜索竖线行业指数"><div class="marker-industry-actions"><button class="text-button marker-industry-all" type="button">选中搜索结果</button><button class="text-button marker-industry-clear" type="button">清空行业</button></div><div class="marker-industry-list"></div></details></div>
+    <p class="marker-source-summary section-note" aria-live="polite"></p>
+    <div class="marker-controls"><div class="marker-main-indices"></div>
+    <details class="marker-index-picker"><summary>更多指数 <span class="marker-index-count">0</span> 个已选</summary>
+      <div class="marker-index-filters"><label>指数分类 <select class="marker-index-category" aria-label="竖线指数分类"><option value="all">全部指数</option><option value="沪市指数">沪市指数</option><option value="深市指数">深市指数</option><option value="北证指数">北交所指数</option><option value="行业">行业指数</option><option value="概念">概念指数</option><option value="风格">风格指数</option><option value="地域">地域指数</option></select></label>
+      <input class="marker-index-search" type="search" placeholder="指数名称 / 代码 / 拼音 / 首字母" aria-label="搜索竖线参考指数"></div>
+      <div class="marker-index-actions"><button class="text-button marker-index-all" type="button">选中筛选结果</button><button class="text-button marker-index-clear" type="button">取消筛选结果</button><button class="text-button marker-index-clear-all" type="button">清空全部</button></div><div class="marker-index-list"></div></details>
+    <button class="btn marker-refresh" type="button">刷新指数及竖线</button></div>
+    <div class="marker-conditions">${Object.entries(labels).map(([key, label]) => `<div><label><input class="marker-trigger-${key}" type="checkbox" aria-label="启用竖线${label}筛选"> ${label}超过</label><input class="marker-threshold-${key}" type="number" min="0" step="any" required aria-label="竖线${label}阈值百分比"><span>%</span></div>`).join("")}</div>
     <p class="marker-status section-note" role="status"></p><details class="marker-issues" hidden><summary>查看日线缺失及异常</summary><ul></ul></details>
-    <p class="marker-method section-note">任一所选指数的单日涨跌幅严格超过阈值即标线，等于阈值不触发。科创板默认使用科创综指；行业可多选。同一天多指数合并，悬浮K线查看来源；区间结束日包含触发日。</p>`;
+    <details class="marker-method section-note"><summary>竖线规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标线，严格超过阈值才触发。涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。同日多来源优先涨跌幅达标来源，再取对应幅度最大者；悬浮K线查看依据与全部来源。区间结束日包含触发日。</p></details>`;
   const el = name => root.querySelector(".marker-" + name);
-  const normalize = text => String(text).normalize("NFKC").toLowerCase().replace(/[\s'’\-]+/g, "");
-  const isIndustry = board => board.category?.startsWith("行业");
+  const normalize = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
   const chosen = () => new Set(settings.boardIds || []);
-  function matchingIndustries() {
-    const query = normalize(el("industry-search").value);
-    return boards.filter(board => isIndustry(board) && [board.name, board.code, ...(board.searchKeys || [])].some(text => normalize(text).includes(query)));
+  function matchingBoards() {
+    const query = normalize(el("index-search").value), category = el("index-category").value;
+    return boards.filter(board => (category === "all" || board.category === category || (category === "行业" && board.category?.startsWith("行业")))
+      && [board.name, board.code, ...(board.aliases || []), ...(board.searchKeys || [])].some(text => normalize(text).includes(query)));
   }
   function save() {
-    try { localStorage.setItem(storageKey, JSON.stringify(settings)); storageAvailable = true; }
+    try { localStorage.setItem(storageKey, JSON.stringify({ ...settings, sourceMode: automaticSources ? "stock" : "manual" })); storageAvailable = true; }
     catch { storageAvailable = false; }
   }
   function publish(next) { markers = next; onChange(markers); }
-  function renderChoices() {
+  function renderConditions() {
     el("enabled").checked = settings.enabled;
-    if (document.activeElement !== el("threshold")) el("threshold").value = settings.threshold;
+    for (const [key, condition] of Object.entries(settings.thresholds)) {
+      el("trigger-" + key).checked = condition.enabled;
+      const input = el("threshold-" + key);
+      if (document.activeElement !== input) input.value = condition.value;
+      input.disabled = !condition.enabled;
+    }
+  }
+  function renderChoices() {
+    renderConditions();
     const selected = chosen();
+    const sourceNames = boards.filter(board => selected.has(board.id)).map(board => board.name);
+    const hasIndustry = boards.some(board => selected.has(board.id) && board.category?.startsWith("行业"));
+    el("source-summary").textContent = (stockContext ? stockContext.stock.name + " · " : "")
+      + (automaticSources ? "默认来源：" : "当前来源：") + (sourceNames.join("、") || "未选择")
+      + (stockContext && automaticSources && !hasIndustry ? " · 未匹配到行业指数" : "");
     const star = boards.find(board => board.id === "sh:000680") || boards.find(board => board.id === "sh:000688");
-    const main = [["创业板", boards.find(board => board.id === "sz:399006")], ["科创板", star]];
+    const main = [["上证指数", boards.find(board => board.id === "sh:000001")], ["深证成指", boards.find(board => board.id === "sz:399001")],
+      ["创业板", boards.find(board => board.id === "sz:399006")], ["科创板", star], ["北交所", boards.find(board => board.id === "bj:899050")]];
     el("main-indices").innerHTML = main.map(([label, board]) => board
-      ? `<label title="${esc(board.name)} ${esc(board.code)}"><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}>${label} · ${esc(board.name)}${board.hasDailyData ? "" : "（缺日线）"}</label>`
+      ? `<label title="${esc(board.name)} ${esc(board.code)}"><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}>${label === board.name ? esc(board.name) : label + " · " + esc(board.name)}${board.hasDailyData ? "" : "（缺日线）"}</label>`
       : `<span class="section-note">${label}：目录未找到</span>`).join("");
-    el("industry-count").textContent = boards.filter(board => isIndustry(board) && selected.has(board.id)).length;
-    el("industry-list").innerHTML = matchingIndustries().map(board => `<label><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}><span>${esc(board.name)} <small>${esc(board.code)} · ${esc(board.category)}${board.hasDailyData ? "" : " · 缺日线"}</small></span></label>`).join("") || '<p class="section-note">没有匹配的行业指数。</p>';
+    el("index-count").textContent = selected.size;
+    el("index-list").innerHTML = matchingBoards().map(board => `<label><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}><span>${esc(board.name)} <small>${esc(board.code)} · ${esc(board.category)}${board.hasDailyData ? "" : " · 缺日线"}</small></span></label>`).join("") || '<p class="section-note">没有匹配的参考指数。</p>';
   }
   function invalidate() {
     generation++; controller?.abort(); clearTimeout(timer); timer = null;
     publish([]); el("issues").hidden = true;
   }
+  function readThresholds() {
+    const thresholds = {};
+    for (const [key, condition] of Object.entries(settings.thresholds)) {
+      const input = el("threshold-" + key);
+      if (condition.enabled && (!input.checkValidity() || !Number.isFinite(input.valueAsNumber))) throw new Error(`请填写非负有限的${labels[key]}阈值。`);
+      thresholds[key] = condition.enabled ? condition.value : null;
+    }
+    if (Object.values(thresholds).every(value => value === null)) throw new Error("至少启用一个竖线筛选条件。");
+    return thresholds;
+  }
   async function load() {
     invalidate();
     if (!settings.enabled) { el("status").textContent = "竖线已关闭。"; return; }
-    if (!el("threshold").checkValidity() || !Number.isFinite(el("threshold").valueAsNumber)) { el("status").textContent = "请填写非负有限的涨跌幅阈值。"; return; }
+    let thresholds;
+    try { thresholds = readThresholds(); } catch (error) { el("status").textContent = error.message; return; }
     if (!ready) return;
-    if (!settings.boardIds.length) { el("status").textContent = "请选择创业板、科创板或行业指数。"; return; }
+    if (!settings.boardIds.length) { el("status").textContent = "请选择至少一个参考指数。"; return; }
     const version = generation;
     controller = new AbortController();
     el("status").textContent = "正在读取参考指数日线…";
     try {
-      const result = await request("/api/board-indices/markers", { method: "POST", body: { year: Number(year), boardIds: settings.boardIds, threshold: settings.threshold }, signal: controller.signal });
+      const result = await request("/api/board-indices/markers", { method: "POST", body: { year: Number(year), boardIds: settings.boardIds, thresholds }, signal: controller.signal });
       if (version !== generation) return;
       if (!Array.isArray(result.markers) || result.markers.some(marker => !/^\d{4}-\d{2}-\d{2}$/.test(marker.date) || !Array.isArray(marker.sources))) throw new Error("竖线日期数据无效。");
       publish(result.markers);
       const ends = (result.boards || []).filter(board => board.dataEnd).map(board => board.dataEnd).sort();
-      el("status").textContent = `${year}年共 ${markers.length} 个触发日 · 阈值 > ±${settings.threshold}%${ends.length ? " · 日线截至 " + ends[0] + (ends.at(-1) !== ends[0] ? "—" + ends.at(-1) : "") : ""}${result.issues?.length ? " · " + result.issues.length + " 项日线缺失或异常" : ""}${storageAvailable ? " · 设置已保存" : " · 设置仅在本次打开页面内保留"}`;
+      const conditions = Object.entries(thresholds).filter(([, value]) => value !== null).map(([key, value]) => `${labels[key]} > ${value}%`).join(" / ");
+      el("status").textContent = `${year}年共 ${markers.length} 个触发日 · ${conditions}${ends.length ? " · 日线截至 " + ends[0] + (ends.at(-1) !== ends[0] ? "—" + ends.at(-1) : "") : ""}${result.issues?.length ? " · " + result.issues.length + " 项日线缺失或异常" : ""}${storageAvailable ? " · 设置已保存" : " · 设置仅在本次打开页面内保留"}`;
       el("issues").hidden = !result.issues?.length;
       el("issues").querySelector("ul").innerHTML = (result.issues || []).map(issue => `<li>${esc(issue.boardName)}${issue.date ? " · " + esc(issue.date) : ""}：${esc(issue.reason)}</li>`).join("");
     } catch (error) { if (version === generation && !error.cancelled) el("status").textContent = error.message + "，可点击刷新重试。"; }
@@ -76,14 +125,38 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
       if (!Array.isArray(result.indices)) throw new Error("参考指数目录无效。");
       boards = result.indices;
       const valid = new Set(boards.map(board => board.id));
-      if (settings.boardIds === null) settings.boardIds = ["sz:399006", valid.has("sh:000680") ? "sh:000680" : "sh:000688"].filter(id => valid.has(id));
+      if (stockContext && automaticSources) settings.boardIds = stockBoardIds();
+      else if (settings.boardIds === null) settings.boardIds = [];
       else settings.boardIds = settings.boardIds.filter(id => valid.has(id));
       ready = true; save(); renderChoices(); await load();
     } catch (error) { el("status").textContent = error.message + "，可点击刷新指数及竖线重试。"; }
     finally { el("refresh").disabled = false; }
   }
   function changeSelection(selected) {
+    if (selected.size > 1000) { renderChoices(); el("status").textContent = "最多选择1000个指数，请缩小分类或搜索范围。"; return; }
+    automaticSources = false;
     settings.boardIds = [...selected]; save(); renderChoices(); load();
+  }
+  function stockBoardIds() {
+    const marketId = { sh: "sh:000001", sz: "sz:399001", bj: "bj:899050" }[stockContext.stock.exchange];
+    const industries = [...stockContext.industries].sort((a, b) => b.id.length - a.id.length || a.id.localeCompare(b.id));
+    const candidates = boards.filter(board => board.category?.startsWith("行业"))
+      .sort((a, b) => (a.category === "行业" ? 0 : 1) - (b.category === "行业" ? 0 : 1) || a.id.localeCompare(b.id));
+    const industry = industries.map(group => candidates.find(board => normalize(board.name) === normalize(group.name))).find(Boolean);
+    return [industry?.id, boards.find(board => board.id === marketId)?.id].filter(Boolean);
+  }
+  function setStockContext(stock, industries, preserveSelection = false) {
+    if (preserveSelection) automaticSources = false;
+    else if (stockContext && stockContext.stock.key !== stock.key) automaticSources = true;
+    stockContext = { stock, industries };
+    if (!ready) { if (automaticSources) invalidate(); return; }
+    if (automaticSources) {
+      const ids = stockBoardIds();
+      if (ids.join(",") !== (settings.boardIds || []).join(",")) {
+        settings.boardIds = ids; save(); renderChoices(); load(); return;
+      }
+    }
+    renderChoices();
   }
   root.addEventListener("change", event => {
     const id = event.target.dataset.markerBoard;
@@ -92,19 +165,34 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     changeSelection(selected);
   });
   el("enabled").addEventListener("change", () => { settings.enabled = el("enabled").checked; save(); load(); });
-  el("threshold").addEventListener("input", () => {
-    invalidate();
-    const input = el("threshold"), value = input.valueAsNumber;
-    if (!input.checkValidity() || !Number.isFinite(value) || value < 0) { el("status").textContent = "请填写非负有限的涨跌幅阈值。"; return; }
-    settings.threshold = value; save();
-    el("status").textContent = "正在更新竖线…";
-    timer = setTimeout(load, 250);
+  for (const key of Object.keys(labels)) {
+    el("trigger-" + key).addEventListener("change", () => {
+      settings.thresholds[key].enabled = el("trigger-" + key).checked;
+      save(); renderConditions(); load();
+    });
+    el("threshold-" + key).addEventListener("input", () => {
+      invalidate();
+      const input = el("threshold-" + key), value = input.valueAsNumber;
+      if (!input.checkValidity() || !Number.isFinite(value) || value < 0) { el("status").textContent = `请填写非负有限的${labels[key]}阈值。`; return; }
+      settings.thresholds[key].value = value; save();
+      el("status").textContent = "正在更新竖线…";
+      timer = setTimeout(load, 250);
+    });
+  }
+  el("index-search").addEventListener("input", renderChoices);
+  el("index-category").addEventListener("change", renderChoices);
+  el("index-all").addEventListener("click", () => changeSelection(new Set([...chosen(), ...matchingBoards().map(board => board.id)])));
+  el("index-clear").addEventListener("click", () => {
+    const matching = new Set(matchingBoards().map(board => board.id));
+    changeSelection(new Set([...chosen()].filter(id => !matching.has(id))));
   });
-  el("industry-search").addEventListener("input", renderChoices);
-  el("industry-all").addEventListener("click", () => changeSelection(new Set([...chosen(), ...matchingIndustries().map(board => board.id)])));
-  el("industry-clear").addEventListener("click", () => changeSelection(new Set((settings.boardIds || []).filter(id => !boards.find(board => board.id === id && isIndustry(board))))));
+  el("index-clear-all").addEventListener("click", () => changeSelection(new Set()));
   el("refresh").addEventListener("click", loadCatalog);
   renderChoices(); loadCatalog();
-  return { getSettings: () => ({ ...settings, boardIds: [...(settings.boardIds || [])] }), validateSettings: validate,
-    async restoreSettings(value) { validate(value); settings = { ...value, boardIds: [...value.boardIds] }; save(); el("threshold").value = settings.threshold; renderChoices(); await load(); } };
+  return { getSettings: () => normalizeSettings({ ...settings, boardIds: settings.boardIds || [] }), validateSettings: validate, setStockContext,
+    async restoreSettings(value) {
+      validate(value); settings = normalizeSettings(value); automaticSources = false; save();
+      for (const [key, condition] of Object.entries(settings.thresholds)) el("threshold-" + key).value = condition.value;
+      renderChoices(); await load();
+    } };
 };

@@ -43,17 +43,22 @@
       <div class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span><span id="load-status" role="status">正在加载历史数据</span><small>30分钟周期 · 高于昨收红 / 低于昨收绿</small></div>
     </aside>
     <main class="workspace">
-      <header class="page-header"><div><p class="eyebrow">行情研究 / 分时统计</p><h1>30分钟K线分析</h1></div><span class="history-tag">历史行情</span></header>
-      <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">个股图表</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">全市场时段统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
-      <div class="data-toolbar"><span class="section-note">沪深北 A 股 · 通达信行情 / Tushare 复权</span><div><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 加入自选</button><label for="adjustment">复权方式</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新行情</button><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键 <kbd aria-hidden="true">?</kbd></button></div></div>
-      <section id="research-tools" class="research-toolbar" aria-label="研究方案"></section>
-      <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
-      <section id="chart-reference-markers" class="panel reference-markers" aria-label="参考指数触发日竖线"></section>
-      <div id="app" aria-busy="true">
-        <section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载行情数据</h2><p>数据准备好后，将显示股票导航、K线及统计指标。</p></section>
+      <div class="workspace-grid">
+        <div class="workspace-content">
+          <div id="app" aria-busy="true">
+            <section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载行情数据</h2><p>数据准备好后，将显示股票导航、K线及统计指标。</p></section>
+          </div>
+          <section id="market-statistics" aria-label="全市场时段统计" hidden></section>
+          <noscript><p class="state-panel">请启用 JavaScript 以加载行情数据和图表。</p></noscript>
+        </div>
+        <aside class="workspace-tools" aria-label="图表设置与筛选">
+          <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">个股图表</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">全市场时段统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
+          <div class="data-toolbar"><div><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 加入自选</button><label for="adjustment">复权方式</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新行情</button><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键 <kbd aria-hidden="true">?</kbd></button></div></div>
+          <section id="chart-reference-markers" class="panel reference-markers" aria-label="参考指数触发日竖线"></section>
+          <section id="research-tools" class="research-toolbar" aria-label="研究方案"></section>
+          <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
+        </aside>
       </div>
-      <section id="market-statistics" aria-label="全市场时段统计" hidden></section>
-      <noscript><p class="state-panel">请启用 JavaScript 以加载行情数据和图表。</p></noscript>
     </main>
   </div>
   <dialog id="shortcut-help" aria-labelledby="shortcut-title" aria-describedby="shortcut-note">

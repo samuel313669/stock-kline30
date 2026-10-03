@@ -48,6 +48,9 @@
   const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const direction = value => value > 0 ? "up" : value < 0 ? "down" : "flat";
   const signed = value => (value > 0 ? "+" : "") + (Math.abs(value) < .005 ? 0 : value).toFixed(2);
+  const markerSourceText = source => source.name + " " + signed(source.change) + "%"
+    + (Number.isFinite(source.amplitude) ? " · 振幅 " + source.amplitude.toFixed(2) + "%" : "")
+    + (source.reasons?.length ? "（" + source.reasons.map(key => ({ up: "上涨", down: "下跌", amplitude: "振幅" })[key]).join("、") + "触发）" : "");
   const percent = value => value === null ? "—" : value.toFixed(2) + "%";
   const normalizeSearch = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
   const matchesSearch = (texts, query) => texts.some(text => normalizeSearch(text).includes(query));
@@ -56,14 +59,44 @@
     up: ["#f6b8bd", "#f3959e", "#ee6d79", "#dd4b5c", "#bd273c", "#951f35"],
     down: ["#a8e6ca", "#84d9b4", "#58c994", "#36b57a", "#238956", "#17653f"]
   };
-  function returnColor(change, side = change > 0 ? "up" : "down") {
+  const AMPLITUDE_COLORS = {
+    up: ["#ffe0ad", "#ffd08a", "#ffbd61", "#efa43b", "#c78020", "#965b12"],
+    down: ["#c7dcff", "#a4c8ff", "#77aaff", "#548de0", "#3567b5", "#244a87"],
+    flat: ["#e6d8ff", "#d4bbfa", "#be99ef", "#a77ddc", "#8258b5", "#603d89"]
+  };
+  function returnColor(change, side = change > 0 ? "up" : "down", palettes = PRICE_COLORS) {
     const magnitude = Math.min(20, Math.abs(change));
     const upper = Math.max(1, COLOR_LEVELS.findIndex(level => level >= magnitude));
     const fraction = (magnitude - COLOR_LEVELS[upper - 1]) / (COLOR_LEVELS[upper] - COLOR_LEVELS[upper - 1]);
     const rgb = color => [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16));
-    const lowerColor = rgb(PRICE_COLORS[side][upper - 1]), upperColor = rgb(PRICE_COLORS[side][upper]);
+    const palette = palettes[side];
+    const lowerColor = rgb(palette[upper - 1]), upperColor = rgb(palette[upper]);
     return "#" + lowerColor.map((channel, i) => Math.round(channel + (upperColor[i] - channel) * fraction).toString(16).padStart(2, "0")).join("");
   }
+  const amplitudeOnly = source => Array.isArray(source?.reasons) && source.reasons.includes("amplitude")
+    && !source.reasons.includes("up") && !source.reasons.includes("down");
+  const markerColorValue = source => amplitudeOnly(source) ? source.amplitude : source?.change;
+  function markerSourceColor(source) {
+    const value = markerColorValue(source);
+    if (!Number.isFinite(value)) return "#91a1b8";
+    if (amplitudeOnly(source)) {
+      return Number.isFinite(source.change) ? returnColor(value, direction(source.change), AMPLITUDE_COLORS) : "#91a1b8";
+    }
+    return value === 0 ? "#91a1b8" : returnColor(value);
+  }
+  function markerColorSource(marker) {
+    const valid = marker.sources.filter(source => Number.isFinite(markerColorValue(source)));
+    const priceTriggers = valid.filter(source => !amplitudeOnly(source));
+    return (priceTriggers.length ? priceTriggers : valid).reduce((strongest, source) => {
+      const magnitude = Math.abs(markerColorValue(source)), previous = strongest ? Math.abs(markerColorValue(strongest)) : -1;
+      if (magnitude > previous || (magnitude === previous && String(source.boardId) < String(strongest.boardId))) return source;
+      return strongest;
+    }, null);
+  }
+  const markerColorBasis = source => source ? "线色依据：" + source.name
+    + (amplitudeOnly(source) ? " 仅振幅达标 · 振幅 " + source.amplitude.toFixed(2) + "% · 当日"
+      + (Number.isFinite(source.change) ? ({ up: "上涨（橙色）", down: "下跌（蓝色）", flat: "平盘（紫色）" })[direction(source.change)] + " " + signed(source.change) + "%" : "涨跌数据缺失（灰色）")
+      : " " + signed(source.change) + "%") : "缺少有效幅度，使用灰色";
   function fmtVol(value) {
     if (value >= 1e8) return (value / 1e8).toFixed(2) + "亿";
     if (value >= 1e4) return (value / 1e4).toFixed(2) + "万";
@@ -281,7 +314,11 @@
       groupsState = "error";
       groupsError = error.message;
     } finally {
-      if (version === groupsVersion) renderGroupControls();
+      if (version === groupsVersion) {
+        renderGroupControls();
+        const stock = stocks.find(item => item.key === activeKey);
+        if (stock) chartMarkers.setStockContext(stock, groups.industry.filter(group => group.members.has(stock.key)));
+      }
     }
   }
 
@@ -366,7 +403,7 @@
     }
   }
 
-  async function selectStock(key, refresh = false, reveal = true) {
+  async function selectStock(key, refresh = false, reveal = true, preserveMarkerSources = false) {
     const stock = stocks.find(item => item.key === key);
     if (!stock) return;
     if (reveal && activeView !== "chart") showView("chart");
@@ -378,6 +415,7 @@
     const mode = adjustment;
     const cacheKey = key + ":" + mode;
     activeKey = key;
+    chartMarkers.setStockContext(stock, groups.industry.filter(group => group.members.has(key)), preserveMarkerSources);
     window.KlineDataStatus?.setContext({ stock: key });
     if (activeView === "chart") document.title = stock.name + " · 30分钟K线分析";
     renderNavigation();
@@ -471,7 +509,7 @@
       <div class="range-toolbar" role="group" aria-label="缩放日期范围"><div class="range-presets"><span class="section-note">范围 / 交易日</span>${[1, 5, 20, 60, 120].filter(days => days < dates.length).map(days => `<button class="btn range-preset" type="button" data-days="${days}" aria-pressed="false">${days}天</button>`).join("")}<button class="btn range-preset" type="button" data-days="${dates.length}" aria-pressed="false">全年</button></div><div class="zoom-actions"><span class="zoom-size"></span><button class="btn zoom-in" type="button" aria-label="放大图表" title="减少显示天数，查看细节">＋ 放大</button><button class="btn zoom-out" type="button" aria-label="缩小图表" title="增加显示天数，查看更多行情">－ 缩小</button><button class="btn reset-zoom" type="button" title="恢复最近60个交易日">重置范围</button></div></div>
       <section class="metrics-grid" aria-label="当前日期窗口统计"></section>
       <section class="panel" aria-label="K线图表">
-        <div class="section-heading"><h3>价格走势 <span class="period-tag">30分钟</span></h3><div class="chart-legend"><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span><i class="reference-marker-dot"></i>指数触发日</span></div></div>
+        <div class="section-heading"><h3>价格走势 <span class="period-tag">30分钟</span></h3><div class="chart-legend"><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span title="涨跌幅条件达标时按当日涨跌幅着色，幅度越大越深；多来源优先涨跌幅达标来源"><i class="reference-marker-dot"></i>指数涨跌触发 · 红涨绿跌</span><span title="仅振幅达标时按来源指数当天涨跌分色：橙涨、蓝跌、紫色平盘；振幅越大越深，多来源取最大振幅"><i class="reference-amplitude-dot"></i>仅振幅触发 · 橙涨蓝跌</span><span><i class="reference-amplitude-flat-dot"></i>振幅触发 · 平盘</span></div></div>
         <div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="拖动或按左右方向键移动日期窗口"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}30分钟K线与成交量"></svg></div><div class="tooltip"></div></div>
         <p class="gap-location" role="status" hidden></p>
         <p class="chart-help">每天的黄色虚线为当日昨收，实体与影线上红下绿 · 相对昨收的幅度越大，颜色越深（20%及以上最深） · 切股保留缩放 · 滚轮缩放 · 左右拖动 / 横向滑动 / Shift+滚轮平移 · 点击K线隐藏时段 · 1–8 切换时段 · ? 查看快捷键</p>
@@ -499,6 +537,11 @@
     const svg = card.querySelector("svg");
     const tip = card.querySelector(".tooltip");
     const plot = card.querySelector(".chart-scroll");
+    let dateCursor = null, cursorLine = null, cursorBackground = null, cursorLabel = null, chartGeometry = null;
+    function hideChartCursor() {
+      tip.style.display = "none";
+      dateCursor?.setAttribute("display", "none");
+    }
     const slider = card.querySelector(".date-slider");
     const panel = card.querySelector(".slot-panel");
     card.querySelector(".gap-rows").addEventListener("click", event => {
@@ -566,7 +609,7 @@
         plot.setPointerCapture(event.pointerId);
         plot.classList.add("dragging");
       }
-      tip.style.display = "none";
+      hideChartCursor();
       moveWindow(drag.start - dx / drag.pixelsPerDay);
     });
     function endDrag(event) {
@@ -745,6 +788,7 @@
       const py = p => PT + (hi - p) / (hi - lo) * priceH;
       const vy = v => volTop + volH - v / (volumeMax || 1) * volH;
       const x = i => PL + (i - firstIndex + .5) * slot;
+      chartGeometry = { width: W, height: H, left: PL, right: W - PR, top: PT, bottom: H - PB, slot, firstIndex };
       function el(tag, attrs, text, identity, parent = svg) {
         const key = identity || "decoration:" + tag + ":" + nodeCursor++;
         keep.add(key);
@@ -761,7 +805,7 @@
         el("text", { x: PL - 10, y: y + 3, "text-anchor": "end", class: "axis-text" }, price.toFixed(2));
       }
       el("text", { x: PL, y: 12, class: "axis-text" }, "价格 / 元");
-      el("text", { x: PL, y: volTop - 9, class: "axis-text" }, "成交量 / 股");
+      el("text", { x: PL, y: volTop - 9, class: "axis-text" }, "成交量 / 股（阳线空心 · 阴线实心）");
       el("text", { x: PL - 10, y: volTop + 8, "text-anchor": "end", class: "axis-text" }, fmtVol(volumeMax));
       el("line", { x1: PL, y1: volTop, x2: W - PR, y2: volTop, class: "grid-line" });
       const dateStep = Math.max(1, Math.ceil(windowDates.length / Math.max(2, Math.floor((W - PL - PR) / 80))));
@@ -783,10 +827,11 @@
       for (const day of windowDates) {
         const marker = referenceMarkers.get(day);
         if (!marker) continue;
+        const source = markerColorSource(marker);
         const gx = x(dateBounds.get(day).start);
-        const line = el("line", { x1: gx, x2: gx, y1: PT, y2: H - PB, stroke: "var(--reference-marker)",
+        const line = el("line", { x1: gx, x2: gx, y1: PT, y2: H - PB, stroke: markerSourceColor(source),
           "stroke-width": 1.5, "stroke-dasharray": "6,4", "pointer-events": "none", "data-reference-marker-date": day }, undefined, "decoration:reference-marker:" + day);
-        el("title", {}, day + " · " + marker.sources.map(source => source.name + " " + signed(source.change) + "%").join("；"), "reference-marker-title:" + day, line);
+        el("title", {}, day + " · " + marker.sources.map(markerSourceText).join("；") + " · " + markerColorBasis(source), "reference-marker-title:" + day, line);
       }
       // A hard color boundary in price coordinates splits both body and wick.
       // Price-based depth is fixed across zoom levels and shared within each day.
@@ -829,31 +874,58 @@
           "stroke-width": 1, display }, undefined, "wick:" + b.i);
         el("rect", { x: cx - bw / 2, y: y1, width: bw, height: Math.max(1, y2 - y1),
           fill: b.o === b.c && b.c === b.previousClose ? "#91a1b8" : paint, display }, undefined, "body:" + b.i);
-        el("rect", { x: cx - bw / 2, y: vy(b.v), width: bw, height: volTop + volH - vy(b.v), fill: color, opacity: .6, display }, undefined, "volume:" + b.i);
+        const hollowVolume = b.c > b.o;
+        el("rect", { x: cx - bw / 2, y: vy(b.v), width: bw, height: volTop + volH - vy(b.v),
+          fill: hollowVolume ? "none" : color, stroke: hollowVolume && b.v > 0 ? color : "none", "stroke-width": 1,
+          opacity: .6, display, "data-volume-bar-index": b.i, "data-volume-direction": direction(b.c - b.o) }, undefined, "volume:" + b.i);
         el("rect", { x: PL + (b.i - firstIndex) * slot, y: PT, width: slot, height: H - PB - PT, fill: "transparent", display,
           "data-bar-index": b.i, "data-date": b.date, "data-time": b.time }, undefined, "hit:" + b.i);
       }
       if (!visible.length) el("text", { x: W / 2, y: PT + priceH / 2, "text-anchor": "middle", class: "axis-text" }, "所有K线已隐藏，请选择时段或点击“全部显示”");
+      dateCursor = el("g", { class: "chart-date-cursor", display: "none", "pointer-events": "none" }, undefined, "cursor:group");
+      cursorLine = el("line", { class: "chart-date-cursor-line", y1: PT, y2: H - PB }, undefined, "cursor:line", dateCursor);
+      cursorBackground = el("rect", { class: "chart-date-cursor-background", y: H - PB + 3, width: 128, height: 24, rx: 4 }, undefined, "cursor:background", dateCursor);
+      cursorLabel = el("text", { class: "chart-date-cursor-label", y: H - PB + 19, "text-anchor": "middle" }, undefined, "cursor:label", dateCursor);
+      hideChartCursor();
       for (const [key, node] of chartNodes) if (!keep.has(key)) { node.remove(); chartNodes.delete(key); }
       // Keep gap annotations behind candles when a growing window adds nodes.
       const order = [...chartNodes].filter(([key]) => key.startsWith("decoration:"));
       for (let i = order.length - 1; i >= 0; i--) svg.insertBefore(order[i][1], svg.firstChild);
+      svg.appendChild(dateCursor);
     }
     svg.addEventListener("mousemove", event => {
-      if (drag?.active) { tip.style.display = "none"; return; }
+      if (drag?.active || !chartGeometry) { hideChartCursor(); return; }
       const hit = event.target.closest("[data-bar-index]");
-      const bar = hit ? bars[Number(hit.dataset.barIndex)] : null;
-      if (!bar || !selected.has(bar.time)) { tip.style.display = "none"; return; }
+      const svgRect = svg.getBoundingClientRect();
+      const pointerX = (event.clientX - svgRect.left) / svgRect.width * chartGeometry.width;
+      const pointerY = (event.clientY - svgRect.top) / svgRect.height * chartGeometry.height;
+      const inside = pointerX >= chartGeometry.left && pointerX < chartGeometry.right
+        && pointerY >= chartGeometry.top && pointerY <= chartGeometry.bottom;
+      const bar = hit ? bars[Number(hit.dataset.barIndex)] : inside
+        ? windowBars[Math.floor((pointerX - chartGeometry.left) / chartGeometry.slot)] : null;
+      if (!bar || !selected.has(bar.time)) { hideChartCursor(); return; }
+      const cursorX = chartGeometry.left + (bar.i - chartGeometry.firstIndex + .5) * chartGeometry.slot;
+      const labelWidth = Math.min(128, chartGeometry.right - chartGeometry.left);
+      const labelX = Math.max(chartGeometry.left, Math.min(cursorX - labelWidth / 2, chartGeometry.right - labelWidth));
+      dateCursor.setAttribute("display", "inline");
+      dateCursor.setAttribute("data-cursor-date", bar.date);
+      dateCursor.setAttribute("data-cursor-time", bar.time);
+      cursorLine.setAttribute("x1", cursorX); cursorLine.setAttribute("x2", cursorX);
+      cursorBackground.setAttribute("x", labelX); cursorBackground.setAttribute("width", labelWidth);
+      cursorLabel.setAttribute("x", labelX + labelWidth / 2);
+      cursorLabel.textContent = bar.date + " " + bar.time;
       const yesterday = bar.previousClose === null ? "昨收缺失" : `昨收 ${bar.previousClose.toFixed(2)}（${bar.previousCloseDate}）<br><span class="${direction(bar.c - bar.previousClose)}">较昨收 ${signed((bar.c - bar.previousClose) / bar.previousClose * 100)}%</span>`;
       const marker = referenceMarkers.get(bar.date);
-      const reference = marker ? "<br><span class=\"reference-marker-tip\">竖线：" + marker.sources.map(source => escapeHTML(source.name) + " " + signed(source.change) + "%").join("；") + "</span>" : "";
+      const reference = marker ? "<br><span class=\"reference-marker-tip\">竖线："
+        + marker.sources.map(source => `<span style="color:${markerSourceColor(source)}">${escapeHTML(markerSourceText(source))}</span>`).join("；")
+        + "<br>" + escapeHTML(markerColorBasis(markerColorSource(marker))) + "</span>" : "";
       tip.innerHTML = `<b>${bar.date} ${bar.time}</b> · 30分钟<br>开 ${bar.o.toFixed(2)}　高 ${bar.h.toFixed(2)}<br>低 ${bar.l.toFixed(2)}　收 ${bar.c.toFixed(2)}<br>${yesterday}<br>本根涨跌 ${signed((bar.c - bar.o) / bar.o * 100)}%　量 ${fmtVol(bar.v)} 股${reference}`;
       tip.style.display = "block";
       const rect = card.querySelector(".chart-wrap").getBoundingClientRect();
       tip.style.left = Math.max(0, Math.min(event.clientX - rect.left + 14, rect.width - tip.offsetWidth)) + "px";
       tip.style.top = Math.max(0, Math.min(event.clientY - rect.top - 10, rect.height - tip.offsetHeight)) + "px";
     });
-    svg.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+    svg.addEventListener("mouseleave", hideChartCursor);
     svg.addEventListener("click", event => {
       const hit = event.target.closest("[data-bar-index]");
       if (hit && !drag?.active) { selected.delete(hit.dataset.time); scheduleRender(); }
@@ -866,7 +938,7 @@
     });
     resizeObserver.observe(plot);
     card.captureState = () => ({ windowDays: sharedWindowDays, anchorStart: dates[windowStart], dailyComparison: dailyReturns.getComparison() });
-    card.pause = () => dailyReturns.pause();
+    card.pause = () => { hideChartCursor(); dailyReturns.pause(); };
     card.syncVisibility = () => { zoomWindow(sharedWindowDays, 1, false); dailyReturns.resume(); scheduleRender(); };
     card.syncReferenceMarkers = scheduleRender;
     card.dispose = () => { dailyReturns.dispose(); resizeObserver.disconnect(); if (renderFrame !== null) cancelAnimationFrame(renderFrame); };
@@ -1015,7 +1087,6 @@
     }
   });
   search.addEventListener("input", filterNavigation);
-  document.querySelector(".history-tag").textContent = YEAR + "年行情";
   try {
     const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY));
     if (Array.isArray(saved) && saved.every(key => typeof key === "string" && /^\d{6}$/.test(key))) {
@@ -1081,7 +1152,7 @@
       document.getElementById("stock-count").textContent = stocks.length;
       renderGroupControls(); renderNavigation();
       await marketStatistics.restoreState(value.statistics);
-      await selectStock(value.stock, false, false); showView(value.view);
+      await selectStock(value.stock, false, false, value.referenceMarkers !== undefined); showView(value.view);
       preparedScheme = null;
     }
   });
