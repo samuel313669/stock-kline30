@@ -1,0 +1,6 @@
+{
+  "name": "kline30-tests",
+  "private": true,
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "jsdom": "28.1.0" }
+}

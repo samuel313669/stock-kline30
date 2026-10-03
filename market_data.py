@@ -1,0 +1,362 @@
+"""Tongdaxin local A-share catalogue/minute files + Tushare adjustment factors."""
+from __future__ import annotations
+
+import datetime as dt
+from fractions import Fraction
+import json
+import math
+import os
+from pathlib import Path
+import re
+import struct
+import threading
+import time
+from runtime_support import NetworkGate
+from search_utils import pinyin_search_keys
+
+ROOT = Path(__file__).resolve().parent
+TZ = dt.timezone(dt.timedelta(hours=8))
+EXCHANGES = {"sh": "上海", "sz": "深圳", "bj": "北京"}
+PATTERNS = {"sh": r"6[08]\d{4}", "sz": r"(?:00[0-3]|30[01])\d{3}", "bj": r"(?:92|83|87|88|43)\d{4}"}
+ADJUSTMENTS = {"qfq": "前复权", "hfq": "后复权", "none": "不复权"}
+ENDS = (600, 630, 660, 690, 810, 840, 870, 900)
+
+
+class DataError(Exception):
+    pass
+
+
+def now():
+    return dt.datetime.now(TZ)
+
+
+def find_tdx_home():
+    configured = os.environ.get("TDX_HOME")
+    candidates = [Path(configured)] if configured else [Path("D:/new_tdx"), Path("C:/new_tdx"), Path("D:/通达信")]
+    for candidate in candidates:
+        if (candidate / "T0002/hq_cache").is_dir():
+            return candidate
+    raise DataError("未找到通达信目录，请设置 TDX_HOME 后重启服务。")
+
+
+def read_tnf(path, exchange, *, pattern=None):
+    """Read TDX securities; default to A-shares, or an explicit index pattern.
+
+    s.tnf: 50-byte header, 360-byte records; m.tnf: 314-byte records.
+    """
+    size, name_offset = (360, 31) if path.name.endswith("s.tnf") else (314, 23)
+    blob = path.read_bytes()
+    if len(blob) < 50 or (len(blob) - 50) % size:
+        raise DataError(f"通达信股票目录格式不完整：{path.name}，请更新通达信行情后重试。")
+    rows = []
+    for offset in range(50, len(blob), size):
+        row = blob[offset:offset + size]
+        code = row[:6].decode("ascii", errors="ignore")
+        if not re.fullmatch(PATTERNS[exchange] if pattern is None else pattern, code):
+            continue
+        name = row[name_offset:name_offset + 32].split(b"\0", 1)[0].decode("gbk", errors="replace").strip()
+        if name:
+            rows.append({"key": code, "code": f"{code}.{exchange.upper()}", "name": name,
+                         "exchange": exchange, "market": EXCHANGES[exchange],
+                         "searchKeys": list(pinyin_search_keys(name))})
+    return rows
+
+
+def read_minute_bars(path, year, as_of=None, metadata=None):
+    """Aggregate six complete, unadjusted 5-minute records per 30-minute candle.
+
+    Modern TDX .lc5 stores float OHLC, float amount and uint32 volume (shares).
+    Do not bridge missing 5-minute intervals or fabricate an unfinished candle.
+    """
+    as_of = as_of or now()
+    if metadata is not None:
+        metadata["nextRecordAt"] = None
+    blob = path.read_bytes()
+    if len(blob) % 32:
+        raise DataError("通达信分钟文件正在写入或不完整，请稍后重试。")
+    points = {}
+    for packed, minute, o, h, low, c, amount, volume, reserved in struct.iter_unpack("<HHfffffII", blob):
+        record_year = packed // 2048 + 2004
+        if record_year != year:
+            continue
+        md = packed % 2048
+        try:
+            day = dt.date(record_year, md // 100, md % 100)
+        except ValueError as exc:
+            raise DataError("通达信分钟文件含无效日期。") from exc
+        if day > as_of.date() or (day == as_of.date() and minute > as_of.hour * 60 + as_of.minute):
+            if metadata is not None and 0 <= minute < 1440:
+                record_at = dt.datetime.combine(day, dt.time(minute // 60, minute % 60), TZ).isoformat()
+                previous = metadata["nextRecordAt"]
+                if previous is None or record_at < previous:
+                    metadata["nextRecordAt"] = record_at
+            continue
+        if not ((570 < minute <= 690) or (780 < minute <= 900)) or minute % 5:
+            continue
+        prices = [round(p, 4) for p in (o, h, low, c)]
+        o, h, low, c = prices
+        if not all(math.isfinite(p) and p > 0 for p in prices) or low > min(o, c) or h < max(o, c) or low > h:
+            raise DataError("通达信分钟文件含无效价格，请重新下载该股票的分钟数据。")
+        points[(day.isoformat(), minute)] = (o, h, low, c, volume)
+    buckets = {}
+    for (day, minute), values in sorted(points.items()):
+        end = next(end for end in ENDS if minute <= end)
+        buckets.setdefault((day, end), {})[minute] = values
+    bars, incomplete = [], 0
+    for (day, end), points_in_bar in sorted(buckets.items()):
+        expected = list(range(end - 25, end + 1, 5))
+        if sorted(points_in_bar) != expected:
+            incomplete += 1
+            continue
+        rows = [points_in_bar[m] for m in expected]
+        bars.append([day, f"{end // 60:02}:{end % 60:02}", rows[0][0], max(r[1] for r in rows),
+                     min(r[2] for r in rows), rows[-1][3], sum(r[4] for r in rows)])
+    return bars, incomplete
+
+
+def adjust_bars(bars, factors, adjustment):
+    if adjustment == "none" or not bars:
+        return [b[:] for b in bars]
+    missing = sorted({b[0] for b in bars} - factors.keys())
+    if missing:
+        raise DataError(f"Tushare 缺少 {missing[0]} 等 {len(missing)} 个交易日的复权因子，不能生成复权行情；可切换不复权查看。")
+    anchor = factors[bars[-1][0]] if adjustment == "qfq" else 1
+    return [b[:2] + [round(p * factors[b[0]] / anchor, 6) for p in b[2:6]] + b[6:] for b in bars]
+
+
+class MarketData:
+    def __init__(self, home=None, cache_dir=None):
+        self.home = Path(home) if home else find_tdx_home()
+        self.cache_dir = Path(cache_dir) if cache_dir else ROOT / ".cache" / "factors"
+        self._catalog = None
+        self._catalog_signature = None
+        self._catalog_lock = threading.Lock()
+        self._factor_lock = threading.Lock()
+        self._factor_locks = {}
+        self.network_gate = NetworkGate()
+        self._groups = None
+        self._groups_signature = None
+        self._groups_lock = threading.Lock()
+
+    def catalog(self):
+        with self._catalog_lock:
+            paths = []
+            for exchange in EXCHANGES:
+                directory = self.home / "T0002/hq_cache"
+                path = directory / f"{exchange}s.tnf"
+                if not path.is_file():
+                    path = directory / f"{exchange}m.tnf"
+                if not path.is_file():
+                    raise DataError(f"通达信缺少{EXCHANGES[exchange]}市场股票目录，请先在通达信更新股票列表。")
+                paths.append((exchange, path))
+            signature = (now().year, tuple((p.stat().st_mtime_ns, p.stat().st_size) for _, p in paths))
+            if signature == self._catalog_signature:
+                return self._catalog
+            stocks = {}
+            for exchange, path in paths:
+                for row in read_tnf(path, exchange):
+                    stocks[row["key"]] = row
+            result = sorted(stocks.values(), key=lambda row: row["key"])
+            self._catalog = {"stocks": result, "meta": {
+                "source": "通达信本地股票目录", "total": len(result), "year": now().year,
+                "counts": {key: sum(row["exchange"] == key for row in result) for key in EXCHANGES},
+                "catalogUpdatedAt": min(dt.datetime.fromtimestamp(p.stat().st_mtime, TZ).isoformat(timespec="seconds") for _, p in paths),
+                "adjustmentSource": "Tushare", "defaultAdjustment": "qfq"}}
+            self._catalog_signature = signature
+            return self._catalog
+
+    def groups(self):
+        from stock_groups import group_paths, load_groups
+        catalog = self.catalog()
+        with self._groups_lock:
+            paths = group_paths(self.home)
+            signature = (self._catalog_signature, [(str(p), p.stat().st_mtime_ns, p.stat().st_size) if p.is_file() else (str(p), None, None) for p in paths])
+            if signature != self._groups_signature:
+                self._groups = load_groups(self.home, catalog["stocks"])
+                self._groups_signature = signature
+            return self._groups
+
+    def factors(self, code, year, dates, refresh=False):
+        cache_file = self.cache_dir / f"{code}-{year}.json"
+        # Serialize factor requests and writes, deduplicating concurrent reads.
+        with self._factor_lock:
+            lock = self._factor_locks.setdefault((code, year), threading.Lock())
+        waited = not lock.acquire(blocking=False)
+        if waited:
+            lock.acquire()
+        try:
+            cached = {}
+            try:
+                cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            if not isinstance(cached, dict):
+                cached = {}
+            factors = cached.get("factors", {})
+            valid = (cached.get("source") == "Tushare" and cached.get("code") == code
+                     and isinstance(factors, dict) and set(dates) <= factors.keys()
+                     and all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in factors.values()))
+            if valid and (not refresh or waited) and cached.get("fetchedDate") == now().date().isoformat():
+                return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+            token = os.environ.get("TUSHARE_TOKEN") or os.environ.get("TS_TOKEN")
+            failure = None
+            if not token:
+                failure = "未设置 TUSHARE_TOKEN（或 TS_TOKEN）；配置后重启服务，或切换不复权查看。"
+            else:
+                try:
+                    import tushare as ts
+                    # Include the prior-year close used by the first daily return.
+                    start_date = min([f"{year}-01-01", *dates]).replace("-", "")
+                    with self.network_gate.request():
+                        table = ts.pro_api(token, timeout=20).adj_factor(
+                            ts_code=code, start_date=start_date, end_date=now().strftime("%Y%m%d"),
+                            fields="ts_code,trade_date,adj_factor")
+                    factors = {}
+                    for row in table.to_dict("records"):
+                        day, value = str(row["trade_date"]), float(row["adj_factor"])
+                        if row.get("ts_code") != code or not re.fullmatch(r"\d{8}", day) or not math.isfinite(value) or value <= 0:
+                            raise DataError("Tushare 返回了无效的复权因子。")
+                        factors[f"{day[:4]}-{day[4:6]}-{day[6:]}"] = value
+                    if not set(dates) <= factors.keys():
+                        raise DataError("Tushare 返回的复权因子未覆盖全部行情日期；可切换不复权查看。")
+                    stamp = now().isoformat(timespec="seconds")
+                    payload = {"source": "Tushare", "code": code, "fetchedAt": stamp,
+                               "fetchedDate": now().date().isoformat(), "factors": factors}
+                    self.cache_dir.mkdir(parents=True, exist_ok=True)
+                    temporary = cache_file.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                    temporary.replace(cache_file)
+                    return factors, {"factorFetchedAt": stamp, "factorCache": False}
+                except Exception as exc:
+                    failure = "Tushare 复权因子获取失败：" + str(exc).replace(token, "[已隐藏]")[:240]
+            if valid and not refresh:
+                return cached["factors"], {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                                          "factorWarning": "Tushare 暂不可用，使用已缓存且覆盖全部行情日期的复权因子。"}
+            raise DataError(failure)
+        finally:
+            lock.release()
+
+    def daily_returns(self, key, year=None, adjustment="qfq", refresh=False):
+        from board_indices import parse_daily
+        as_of = now()
+        year = year or as_of.year
+        if year != as_of.year or adjustment not in ADJUSTMENTS:
+            raise DataError("请选择今年的行情及有效复权方式。")
+        stock = next((s for s in self.catalog()["stocks"] if s["key"] == key), None)
+        if not stock:
+            raise KeyError(key)
+        path = self.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{key}.day"
+        cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
+        try:
+            stat = path.stat()
+            rows = parse_daily(path.read_bytes(), cutoff, since=dt.date(year, 1, 1))
+            after = path.stat()
+            if (stat.st_size, stat.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise DataError("个股日线正在更新，请重试。")
+        except FileNotFoundError:
+            raise DataError("缺少通达信个股日线，请下载日线后重试。") from None
+        except DataError as exc:
+            raise DataError(str(exc).replace("指数日线", "个股日线").replace("该指数", "该股票")) from None
+        meta = {"source": "通达信个股日线", "year": year, "adjustment": ADJUSTMENTS[adjustment],
+                "cutoff": cutoff.isoformat(), "dataEnd": rows[-1]["date"] if rows else None,
+                "localUpdatedAt": dt.datetime.fromtimestamp(stat.st_mtime, TZ).isoformat(timespec="seconds")}
+        factors = {}
+        if rows and adjustment != "none":
+            factors, details = self.factors(stock["code"], year, {r["date"] for r in rows}, refresh)
+            meta.update(details)
+        result = []
+        for i, row in enumerate(rows):
+            if row["date"] < f"{year}-01-01":
+                continue
+            prev = rows[i - 1] if i else None
+            value = None
+            if prev:
+                before, after = Fraction(prev["close"]), Fraction(row["close"])
+                if adjustment != "none":
+                    before *= Fraction(str(factors[prev["date"]]))
+                    after *= Fraction(str(factors[row["date"]]))
+                value = (after - before) * 100 / before
+            result.append({"date": row["date"], "baselineDate": prev["date"] if prev else None,
+                           "returnPct": float(value) if value is not None else None,
+                           # Exact ratios keep threshold/bucket boundaries independent of display rounding.
+                           "returnRatio": [str(value.numerator), str(value.denominator)] if value is not None else None,
+                           "reason": None if prev else "缺少前一条有效个股日线收盘"})
+        meta["validDays"] = sum(r["returnPct"] is not None for r in result)
+        return {**stock, "rows": result, "meta": meta}
+
+    def _previous_closes(self, stock, bars, as_of):
+        """Use the preceding trading day's close, including the year boundary.
+
+        Daily closes take precedence; a complete 15:00 minute candle is usable
+        when daily files are unavailable. An unfinished prior day stays unknown.
+        """
+        from board_indices import parse_daily
+        closes = {bar[0]: bar[5] for bar in bars if bar[1] == "15:00"}
+        dates = {bar[0] for bar in bars}
+        path = self.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{stock['key']}.day"
+        try:
+            before = path.stat()
+            cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
+            daily = parse_daily(path.read_bytes(), cutoff, since=dt.date(as_of.year, 1, 1))
+            after = path.stat()
+            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise DataError("个股日线正在更新。")
+            closes.update({row["date"]: row["close"] / 100 for row in daily})
+            dates.update(row["date"] for row in daily)
+        except (OSError, DataError):
+            pass
+        previous = None
+        result = {}
+        bar_dates = {bar[0] for bar in bars}
+        for day in sorted(dates):
+            if day in bar_dates:
+                result[day] = {"date": previous, "close": closes.get(previous)}
+            previous = day
+        return result
+
+    def stock(self, key, year=None, adjustment="qfq", refresh=False):
+        year = year or now().year
+        if year != now().year:
+            raise DataError("当前仅提供今年的行情。")
+        if adjustment not in ADJUSTMENTS:
+            raise DataError("复权方式无效。")
+        stock = next((s for s in self.catalog()["stocks"] if s["key"] == key), None)
+        if not stock:
+            raise KeyError(key)
+        path = self.home / "vipdoc" / stock["exchange"] / "fzline" / f"{stock['exchange']}{key}.lc5"
+        meta = {"source": "通达信本地5分钟数据聚合", "adjustment": ADJUSTMENTS[adjustment],
+                "adjustmentSource": "Tushare" if adjustment != "none" else None,
+                "volumeUnit": "股", "year": year, "updatedAt": now().isoformat(timespec="seconds")}
+        if not path.is_file():
+            return {**stock, "bars": [], "meta": {**meta, "notice": "通达信尚未下载该股票的5分钟数据，请在通达信补充下载后点击刷新行情。"}}
+        before = path.stat()
+        bars, incomplete = read_minute_bars(path, year)
+        after = path.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise DataError("分钟文件正在更新，请稍后重试。")
+        meta["localUpdatedAt"] = dt.datetime.fromtimestamp(path.stat().st_mtime, TZ).isoformat(timespec="seconds")
+        meta["incompleteBars"] = incomplete
+        if bars:
+            meta["dataStart"], meta["dataEnd"] = bars[0][0], bars[-1][0] + " " + bars[-1][1]
+            previous_closes = self._previous_closes(stock, bars, now())
+            if adjustment != "none":
+                bar_dates = {b[0] for b in bars}
+                baseline_dates = {value["date"] for value in previous_closes.values() if value["close"] is not None}
+                try:
+                    factors, factor_meta = self.factors(stock["code"], year, bar_dates | baseline_dates, refresh)
+                except DataError:
+                    # A missing prior-year factor may leave only the first day's
+                    # color unknown; valid minute adjustment can still be shown.
+                    if not baseline_dates - bar_dates:
+                        raise
+                    factors, factor_meta = self.factors(stock["code"], year, bar_dates, refresh=False)
+                anchor = factors[bars[-1][0]] if adjustment == "qfq" else 1
+                for value in previous_closes.values():
+                    factor = factors.get(value["date"])
+                    value["close"] = round(value["close"] * factor / anchor, 6) if value["close"] is not None and factor is not None else None
+                bars = adjust_bars(bars, factors, adjustment)
+                meta.update(factor_meta)
+                meta["factorAnchorDate"] = bars[-1][0]
+        else:
+            meta["notice"] = f"本地分钟文件暂无{year}年的完整30分钟K线，请在通达信补充下载。"
+        return {**stock, "bars": bars, "previousCloses": previous_closes if bars else {}, "meta": meta}

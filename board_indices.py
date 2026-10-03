@@ -1,0 +1,337 @@
+"""Read-only TDX market/board indices and exact daily threshold segmentation."""
+from collections import OrderedDict
+import datetime as dt
+import hashlib
+from fractions import Fraction
+import math
+from pathlib import Path
+import re
+import struct
+import threading
+import time
+
+from market_data import DataError, now, read_tnf
+from period_metrics import period_metrics, INDEX_FIELDS
+from search_utils import pinyin_search_keys
+
+CATEGORIES = {"12": "行业", "2": "行业（旧版）", "3": "地域", "4": "概念", "5": "风格"}
+INDEX_PATTERNS = {"sh": r"000[0-9]{3}", "sz": r"399[0-9]{3}", "bj": r"899[0-9]{3}"}
+INDEX_CATEGORIES = {"sh": "沪市指数", "sz": "深市指数", "bj": "北证指数"}
+# Ranking only: names and availability always come from the local TDX directory.
+MAIN_INDICES = ("sh:000001", "sz:399001", "sz:399006", "sh:000688", "sh:000680",
+                "sh:000698", "sh:000699", "sh:000300", "sh:000016", "sh:000010",
+                "sh:000905", "sh:000852", "sh:000510", "sh:000903", "sz:399330",
+                "sz:399106", "sz:399102", "sz:399673", "bj:899050")
+INDEX_ALIASES = {"sh:000001": ["上证综指", "上证综合指数"],
+                 "sz:399001": ["深证成份指数"], "sz:399006": ["创业板指数"],
+                 "sh:000680": ["科创板指", "科创板指数", "科创板综合指数"],
+                 "sh:000688": ["科创板指", "科创板指数", "上证科创板50成份指数"]}
+
+
+def parse_daily(blob, cutoff, since=None):
+    """Validate the requested history plus its immediate preceding daily record.
+
+    Decades-old index records can have inconsistent OHLC. They do not affect
+    this year's signals; an invalid record within the needed window still fails.
+    """
+    if len(blob) % 32:
+        raise DataError("指数日线文件正在写入或不完整，请更新通达信日线后重试。")
+    def checked(day, o, high, low, close, volume):
+        if min(o, high, low, close) <= 0 or low > min(o, close) or high < max(o, close):
+            raise DataError("指数日线含无效价格，请重新下载该指数日线。")
+        return {"date": day.isoformat(), "open": o, "high": high, "low": low, "close": close, "volume": volume}
+
+    rows, previous = {}, None
+    for packed, o, high, low, close, amount, volume, reserved in struct.iter_unpack("<IIIIIfII", blob):
+        try:
+            day = dt.date(packed // 10000, packed // 100 % 100, packed % 100)
+        except ValueError:
+            raise DataError("指数日线文件含无效日期。") from None
+        if day > cutoff:
+            continue
+        if since is not None and day < since:
+            if previous is None or day >= previous[0]:
+                previous = (day, o, high, low, close, volume)
+            continue
+        # Keep prices in their integer storage units; ratios need no scaling.
+        rows[day.isoformat()] = checked(day, o, high, low, close, volume)
+    if previous is not None:
+        rows[previous[0].isoformat()] = checked(*previous)
+    return [rows[day] for day in sorted(rows)]
+
+
+def thresholds_from(payload):
+    values = payload.get("thresholds", {"up": 3, "down": 3, "amplitude": 5})
+    if not isinstance(values, dict) or set(values) - {"up", "down", "amplitude"}:
+        raise DataError("阈值须包含上涨、下跌或振幅数值。")
+    thresholds = {}
+    for key in ("up", "down", "amplitude"):
+        value = values.get(key)
+        if value is None:
+            thresholds[key] = None
+            continue
+        try:
+            valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise DataError("阈值必须是非负有限百分比；不启用的条件请设为 null。")
+        thresholds[key] = Fraction(str(value))
+    if all(value is None for value in thresholds.values()):
+        raise DataError("至少启用一个分割条件。")
+    return thresholds
+
+
+def daily_signals(rows, calendar, start, end):
+    """Inclusive partitions of the common calendar, with trigger day in old segment.
+
+    Missing board days and the immediately following day cannot supply a daily
+    close-to-close signal. Report these instead of treating a multi-day move as
+    a one-day return. Calendar is the full market calendar, not the scope list.
+    """
+    if not rows:
+        raise DataError("该指数没有已收盘的有效日线，请下载日线后重试。")
+    days = [day for day in calendar if max(start, rows[0]["date"]) <= day <= min(end, rows[-1]["date"])]
+    if not days:
+        raise DataError("所选范围内指数日线与30分钟行情没有重叠的交易日。")
+    by_date = {row["date"]: row for row in rows}
+    previous = {row["date"]: rows[i - 1] if i else None for i, row in enumerate(rows)}
+    indices = {day: i for i, day in enumerate(calendar)}
+    issues, signals = [], {}
+    for day in days:
+        row = by_date.get(day)
+        prev = previous.get(day)
+        market_index = indices[day]
+        expected = calendar[market_index - 1] if market_index else None
+        reason = None
+        if not row:
+            reason = "缺少指数日线，无法判断阈值"
+        elif not prev or (expected and prev["date"] < expected):
+            reason = "缺少上一交易日收盘，无法判断阈值"
+        if reason:
+            issues.append({"date": day, "reason": reason})
+            continue
+        change = Fraction((row["close"] - prev["close"]) * 100, prev["close"])
+        amplitude = Fraction((row["high"] - row["low"]) * 100, prev["close"])
+        signals[day] = {"up": change, "down": -change, "amplitude": amplitude}
+    return days, signals, issues
+
+
+def split_dates(rows, calendar, start, end, thresholds):
+    days, signals, issues = daily_signals(rows, calendar, start, end)
+    segments, begin = [], 0
+    for i, day in enumerate(days):
+        measures = signals.get(day)
+        if measures is None:
+            continue
+        triggers = [key for key, threshold in thresholds.items() if threshold is not None and measures[key] > threshold]
+        if triggers:
+            segments.append({"start": days[begin], "end": day, "tradingDays": i - begin + 1,
+                             "triggerDate": day, "reasons": triggers,
+                             "change": float(measures["up"]), "amplitude": float(measures["amplitude"])})
+            begin = i + 1
+    if begin < len(days):
+        segments.append({"start": days[begin], "end": days[-1], "tradingDays": len(days) - begin,
+                         "triggerDate": None, "reasons": [], "change": None, "amplitude": None})
+    for i, segment in enumerate(segments):
+        segment.update(id=segment["start"] + ":" + segment["end"], number=i + 1,
+                       uncertainDays=sum(segment["start"] <= issue["date"] <= segment["end"] for issue in issues))
+    return {"start": days[0], "end": days[-1], "tradingDays": len(days), "segments": segments, "issues": issues}
+
+
+class BoardIndices:
+    def __init__(self, home, clock=now):
+        self.home = Path(home)
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.cache = OrderedDict()
+        self.catalog_lock = threading.Lock()
+        self.catalog_cache = None
+        self.catalog_signature = None
+        self.catalog_at = 0.
+
+    def catalog(self):
+        directory = self.home / "T0002/hq_cache"
+        paths = [directory / f"{exchange}{kind}.tnf" for exchange in INDEX_PATTERNS for kind in ("s", "m")]
+        paths += [directory / "tdxzs3.cfg", directory / "tdxzs.cfg"]
+        signature = (self.clock().year, tuple((str(path), path.stat().st_size, path.stat().st_mtime_ns)
+                                             if path.is_file() else (str(path), None, None) for path in paths))
+        with self.catalog_lock:
+            if signature == self.catalog_signature and self.catalog_cache is not None and time.monotonic() - self.catalog_at < 5:
+                return self.catalog_cache
+            result = self._load_catalog()
+            self.catalog_cache, self.catalog_signature, self.catalog_at = result, signature, time.monotonic()
+            return result
+
+    def _load_catalog(self):
+        directory = self.home / "T0002/hq_cache"
+        found, warnings = {}, []
+
+        def add(exchange, code, name, category):
+            identity = exchange + ":" + code
+            aliases = list(INDEX_ALIASES.get(identity, []))
+            if "科创" in name:
+                aliases.append(name.replace("科创", "科创板"))
+            found[identity] = {"id": identity, "code": code + "." + exchange.upper(),
+                               "exchange": exchange, "name": name, "category": category,
+                               "aliases": aliases,
+                               "searchKeys": list(dict.fromkeys(key for text in (name, *aliases, category)
+                                                                 for key in pinyin_search_keys(text))),
+                               "hasDailyData": (self.home / "vipdoc" / exchange / "lday" / f"{exchange}{code}.day").is_file()}
+
+        for exchange, pattern in INDEX_PATTERNS.items():
+            paths = [directory / f"{exchange}{kind}.tnf" for kind in ("s", "m")]
+            paths = [path for path in paths if path.is_file()]
+            if not paths:
+                warnings.append(f"缺少{INDEX_CATEGORIES[exchange]}目录，请更新通达信行情。")
+                continue
+            for path in paths:
+                try:
+                    rows = read_tnf(path, exchange, pattern=pattern)
+                    break
+                except (DataError, OSError):
+                    warnings.append(f"无法完整读取 {path.name} 指数目录，已尝试其他可用来源。")
+            else:
+                continue
+            for row in rows:
+                category = "主要指数" if exchange + ":" + row["key"] in MAIN_INDICES else INDEX_CATEGORIES[exchange]
+                add(exchange, row["key"], row["name"], category)
+
+        path = directory / "tdxzs3.cfg"
+        if not path.is_file():
+            path = directory / "tdxzs.cfg"
+        try:
+            lines = path.read_bytes().decode("gbk", errors="replace").splitlines()
+        except OSError:
+            lines = []
+            warnings.append("缺少或无法读取板块指数配置，请更新通达信板块数据。")
+        for line in lines:
+            fields = line.split("|")
+            if len(fields) < 3:
+                continue
+            name, code, kind = (field.strip() for field in fields[:3])
+            if name and kind in CATEGORIES and re.fullmatch(r"88[0-9]{4}", code):
+                add("sh", code, name, CATEGORIES[kind])
+        if not found:
+            raise DataError("未读取到通达信指数目录，请更新通达信行情与板块数据。")
+        categories = ["主要指数", *INDEX_CATEGORIES.values(), *CATEGORIES.values()]
+        return {"indices": sorted(found.values(), key=lambda row: (
+                    categories.index(row["category"]),
+                    MAIN_INDICES.index(row["id"]) if row["id"] in MAIN_INDICES else len(MAIN_INDICES), row["code"])),
+                "meta": {"source": "通达信沪深北指数与板块指数日线", "year": self.clock().year,
+                         "warnings": warnings}}
+
+    def daily(self, board_id):
+        board = next((row for row in self.catalog()["indices"] if row["id"] == board_id), None)
+        if not board:
+            raise DataError("请选择有效的通达信参考指数。")
+        exchange = board["exchange"]
+        path = self.home / "vipdoc" / exchange / "lday" / (exchange + board["code"][:6] + ".day")
+        if not path.is_file():
+            raise DataError(f"{board['name']}（{board['code']}）缺少本地日线文件，请在通达信下载该指数日线。")
+        as_of = self.clock()
+        cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
+        with self.lock:
+            stat = path.stat()
+            signature = (board_id, stat.st_size, stat.st_mtime_ns, as_of.year, cutoff.isoformat())
+            if signature not in self.cache:
+                rows = parse_daily(path.read_bytes(), cutoff, since=dt.date(as_of.year, 1, 1))
+                updated = path.stat()
+                if (updated.st_size, updated.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
+                    raise DataError("指数日线正在更新，请稍后重新生成分段。")
+                self.cache[signature] = rows
+                while len(self.cache) > 8:
+                    self.cache.popitem(last=False)
+            self.cache.move_to_end(signature)
+            rows = self.cache[signature]
+        return {**board, "dailySignature": hashlib.sha256(repr(signature).encode()).hexdigest(),
+                "localUpdatedAt": dt.datetime.fromtimestamp(stat.st_mtime, as_of.tzinfo).isoformat(timespec="seconds")}, rows
+
+    def marker_dates(self, payload):
+        """Daily threshold events for charts, independent of market-statistics jobs."""
+        as_of = self.clock()
+        year = payload.get("year", as_of.year)
+        if type(year) is not int or year != as_of.year:
+            raise DataError("竖线只支持北京时间今年的指数日线。")
+        identities = payload.get("boardIds", [])
+        if not isinstance(identities, list) or len(identities) > 1000 or any(not isinstance(key, str) for key in identities):
+            raise DataError("请选择不超过1000个有效参考指数。")
+        threshold = thresholds_from({"thresholds": {"up": payload.get("threshold", 5)}})["up"]
+        catalog = {row["id"]: row for row in self.catalog()["indices"]}
+        if any(key not in catalog for key in identities):
+            raise DataError("竖线包含已不存在的参考指数，请刷新指数列表。")
+        start = f"{year}-01-01"
+        cutoff = (as_of.date() - dt.timedelta(days=as_of.hour < 15)).isoformat()
+        series, boards, issues, calendar = {}, [], [], set()
+        # A broad-market calendar detects missing index days without a statistics build.
+        calendar_ids = [key for key in ("sh:000001", "sz:399006") if key in catalog]
+        for key in dict.fromkeys([*calendar_ids, *identities]):
+            try:
+                board, rows = self.daily(key)
+                calendar.update(row["date"] for row in rows)
+                if key in identities:
+                    series[key] = rows
+                    boards.append({**board, "dataEnd": rows[-1]["date"] if rows else None})
+            except (DataError, OSError) as exc:
+                if key in identities:
+                    issues.append({"boardId": key, "boardName": catalog[key]["name"], "reason": str(exc)})
+        events = {}
+        for board in boards:
+            rows = series[board["id"]]
+            if not rows or not any(start <= row["date"] <= cutoff for row in rows):
+                issues.append({"boardId": board["id"], "boardName": board["name"], "reason": "今年没有已收盘的指数日线。"})
+                continue
+            _, signals, missing = daily_signals(rows, sorted(calendar), start, cutoff)
+            issues.extend({**issue, "boardId": board["id"], "boardName": board["name"]} for issue in missing)
+            for day, values in signals.items():
+                change = values["up"]
+                if abs(change) > threshold:
+                    events.setdefault(day, []).append({"boardId": board["id"], "name": board["name"],
+                                                       "code": board["code"], "change": float(change),
+                                                       "direction": "up" if change > 0 else "down"})
+        return {"year": year, "threshold": float(threshold), "start": start, "end": cutoff,
+                "markers": [{"date": day, "sources": events[day]} for day in sorted(events)],
+                "boards": boards, "issues": issues, "meta": {"source": "通达信指数日线", "cutoff": cutoff}}
+
+    def segments(self, payload, context):
+        thresholds = thresholds_from(payload)
+        board, rows = self.daily(payload.get("boardId"))
+        if payload.get("boardSignature") is not None and payload["boardSignature"] != board["dailySignature"]:
+            from market_stats import StatsNotReady
+            raise StatsNotReady("指数日线已变化，请重新寻找参数。")
+        result = split_dates(rows, context["dates"], context["start"], context["end"], thresholds)
+        as_of = self.clock()
+        cutoff = (as_of.date() - dt.timedelta(days=as_of.hour < 15)).isoformat()
+        for segment in result["segments"]:
+            segment["indexStats"] = self.range_metrics(rows, context["dates"], segment["start"], segment["end"])
+            segment["following"] = self.following_metrics(rows, context["dates"], segment["triggerDate"], cutoff)
+        return {**result, "version": context["version"], "board": board,
+                "baseStart": context["start"], "baseEnd": context["end"],
+                "boardDataEnd": rows[-1]["date"], "marketDataEnd": context["dates"][-1],
+                "dataMeta": {"source": "通达信指数日线", "localUpdatedAt": board["localUpdatedAt"]},
+                "thresholds": {key: float(value) if value is not None else None for key, value in thresholds.items()}}
+
+    @staticmethod
+    def following_metrics(rows, calendar, trigger, cutoff):
+        if not trigger:
+            return []
+        following = [day for day in calendar if trigger < day <= cutoff]
+        result = []
+        mapped = {row["date"]: row for row in rows}
+        for horizon in (1, 3, 6, 10):
+            days = following[:horizon]
+            complete = len(days) == horizon
+            metrics, reason = period_metrics(mapped, days, trigger) if complete else (None, f"未满{horizon}个交易日，已观察{len(days)}日")
+            result.append({"horizon": horizon, "triggerDate": trigger, "start": days[0] if days else None,
+                           "end": days[-1] if days else None, "observedDays": len(days), "complete": complete,
+                           "indexStats": {**(metrics or {key: None for key in INDEX_FIELDS}), "reason": reason}})
+        return result
+
+    @staticmethod
+    def range_metrics(rows, calendar, start, end):
+        days = [day for day in calendar if start <= day <= end]
+        first = days[0] if days else start
+        earlier = [day for day in calendar if day < first]
+        previous = earlier[-1] if earlier else max((r["date"] for r in rows if r["date"] < first), default=None)
+        metrics, reason = period_metrics({r["date"]: r for r in rows}, days, previous)
+        return {**(metrics or {key: None for key in INDEX_FIELDS}), "reason": reason}

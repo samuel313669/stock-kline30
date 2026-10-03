@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>30分钟K线分析</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="request-client.js" defer></script>
+  <script src="data-status.js" defer></script>
+  <script src="exports.js" defer></script>
+  <script src="research-tools.js" defer></script>
+  <script src="period-stats.js" defer></script>
+  <script src="period-comparison.js" defer></script>
+  <script src="segment-search.js" defer></script>
+  <script src="market-stats.js" defer></script>
+  <script src="daily-returns.js" defer></script>
+  <script src="chart-markers.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" aria-label="股票导航">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">▥</span><div><strong>K线研究台</strong><small>30 MINUTE ANALYSIS</small></div></div>
+      <div class="nav-heading"><h2>股票列表</h2><span id="stock-count" class="badge">—</span></div>
+      <label class="search-label" for="stock-search">搜索股票</label>
+      <input id="stock-search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" title="支持拼音全拼和首字母，如 pinganyinhang / payh" autocomplete="off" aria-keyshortcuts="/" disabled>
+      <div class="category-tabs" role="group" aria-label="股票分类">
+        <button type="button" data-category="all" aria-pressed="true">全部</button><button type="button" data-category="favorites" aria-pressed="false">自选 <span id="favorites-count">0</span></button><button type="button" data-category="industry" aria-pressed="false">行业</button><button type="button" data-category="concept" aria-pressed="false">概念</button><button type="button" data-category="board" aria-pressed="false">板块</button><button type="button" data-category="style" aria-pressed="false">风格</button>
+      </div>
+      <section id="group-panel" class="group-panel" aria-label="分类筛选" hidden>
+        <div id="group-picker"><label id="group-label" for="stock-group">选择分类</label><input id="group-search" type="search" aria-label="搜索分类名称" placeholder="搜索分类名称" autocomplete="off"><select id="stock-group" disabled><option value="">正在读取分类…</option></select></div>
+        <p id="group-note" class="section-note" role="status"></p>
+        <div class="group-actions"><button id="import-watchlist" type="button" class="btn" hidden>导入通达信自选</button><button id="reload-groups" type="button" class="btn">刷新分类</button></div>
+      </section>
+      <div class="market-tabs" role="group" aria-label="筛选交易市场"><button type="button" data-market="all" aria-pressed="true">全部</button><button type="button" data-market="sh" aria-pressed="false">沪市</button><button type="button" data-market="sz" aria-pressed="false">深市</button><button type="button" data-market="bj" aria-pressed="false">北市</button></div>
+      <div class="list-filter-summary"><p id="market-counts" class="section-note"></p><button id="clear-list-filters" class="text-button" type="button">清除筛选</button></div>
+      <p id="favorite-status" class="section-note" role="status"></p>
+      <div class="list-caption"><span>股票 / 最新收盘</span><span>年内涨跌</span></div>
+      <nav id="stock-list" aria-label="选择股票" aria-busy="true"><p class="nav-message">正在加载股票列表…</p></nav>
+      <p id="search-empty" class="nav-message" hidden>没有匹配的股票</p>
+      <div id="nav-pagination" class="nav-pagination" hidden><button id="nav-prev" class="btn" type="button" aria-label="上一页股票">←</button><span id="nav-page"></span><button id="nav-next" class="btn" type="button" aria-label="下一页股票">→</button></div>
+      <div class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span><span id="load-status" role="status">正在加载历史数据</span><small>30分钟周期 · 高于昨收红 / 低于昨收绿</small></div>
+    </aside>
+    <main class="workspace">
+      <header class="page-header"><div><p class="eyebrow">行情研究 / 分时统计</p><h1>30分钟K线分析</h1></div><span class="history-tag">历史行情</span></header>
+      <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">个股图表</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">全市场时段统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
+      <div class="data-toolbar"><span class="section-note">沪深北 A 股 · 通达信行情 / Tushare 复权</span><div><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 加入自选</button><label for="adjustment">复权方式</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新行情</button><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键 <kbd aria-hidden="true">?</kbd></button></div></div>
+      <section id="research-tools" class="research-toolbar" aria-label="研究方案"></section>
+      <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
+      <section id="chart-reference-markers" class="panel reference-markers" aria-label="参考指数触发日竖线"></section>
+      <div id="app" aria-busy="true">
+        <section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载行情数据</h2><p>数据准备好后，将显示股票导航、K线及统计指标。</p></section>
+      </div>
+      <section id="market-statistics" aria-label="全市场时段统计" hidden></section>
+      <noscript><p class="state-panel">请启用 JavaScript 以加载行情数据和图表。</p></noscript>
+    </main>
+  </div>
+  <dialog id="shortcut-help" aria-labelledby="shortcut-title" aria-describedby="shortcut-note">
+    <header class="shortcut-heading"><h2 id="shortcut-title">键盘快捷键</h2><button id="close-shortcuts" type="button" class="btn" autofocus>关闭 <kbd aria-hidden="true">Esc</kbd></button></header>
+    <p id="shortcut-note" class="section-note">按键随当前视图生效，无需先点击图表。输入框、下拉框、输入法组词和此说明打开时，操作快捷键暂停。统计页不改变图表的时段显隐状态。</p>
+    <div class="shortcut-grid">
+      <section><h3>个股图表 · 股票与时段</h3><dl class="shortcut-list">
+        <div><dt><kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>上一只 / 下一只股票</dd></div>
+        <div><dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>切换对应时段显示 / 隐藏</dd></div>
+        <div><dt><kbd>A</kbd> / <kbd>H</kbd></dt><dd>全部显示 / 全部隐藏</dd></div>
+        <div><dt><kbd>R</kbd></dt><dd>刷新当前股票行情</dd></div>
+      </dl><p class="section-note">按当前自选、分类、搜索及市场筛选结果切换，自动跨页；时段编号按图表下方从左到右的顺序。</p></section>
+      <section><h3>个股图表 · 日期与缩放</h3><dl class="shortcut-list">
+        <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>向前 / 向后移动1个交易日</dd></div>
+        <div><dt><kbd>PgUp</kbd> / <kbd>PgDn</kbd></dt><dd>向前 / 向后移动10个交易日</dd></div>
+        <div><dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>最早数据 / 最新数据</dd></div>
+        <div><dt><kbd>+</kbd> / <kbd>−</kbd></dt><dd>放大 / 缩小范围（= 也可放大）</dd></div>
+        <div><dt><kbd>0</kbd></dt><dd>恢复最近60个交易日</dd></div>
+      </dl></section>
+      <section><h3>全市场统计 · 分段与对比</h3><dl class="shortcut-list">
+        <div><dt><kbd>A</kbd> / <kbd>B</kbd></dt><dd>定位对比区间 A / B，有分段时定位分段选择</dd></div>
+        <div><dt><kbd>C</kbd> / <kbd>X</kbd></dt><dd>比较 A / B，或交换两个区间</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>退出对比日期或分段编辑，保留输入；随后按 C 比较</dd></div>
+        <div><dt><kbd>G</kbd></dt><dd>生成分段（需先启用按参考指数日线分段）</dd></div>
+        <div><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>上一段 / 下一段，保留排名口径，到达首尾后停止</dd></div>
+        <div><dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>切回30分钟排名，查看10:00至15:00对应时段</dd></div>
+        <div><dt><kbd>/</kbd> / <kbd>R</kbd></dt><dd>搜索排名 / 刷新全市场统计</dd></div>
+      </dl></section>
+      <section><h3>搜索与帮助</h3><dl class="shortcut-list">
+        <div><dt><kbd>/</kbd></dt><dd>图表页搜索股票；统计页搜索排名</dd></div>
+        <div><dt><kbd>Enter</kbd></dt><dd>搜索框中打开第一个结果</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>清空并退出搜索 / 关闭此说明</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>打开快捷键说明（Shift + /）</dd></div>
+      </dl></section>
+    </div>
+    <label class="shortcut-setting"><input id="shortcuts-enabled" type="checkbox" checked> 启用键盘快捷键</label>
+  </dialog>
+</body>
+</html>

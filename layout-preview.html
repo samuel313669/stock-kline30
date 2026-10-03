@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>K线研究台 · 布局效果预览</title>
+<style>
+  :root { --bg:#0b111b; --side:#101927; --card:#141e2c; --card2:#192638; --line:#2b394d; --text:#eaf1fa; --muted:#95a5b9; --faint:#62758c; --blue:#7caeff; --red:#f2747d; --green:#4ecb9a; font-family:"Microsoft YaHei","PingFang SC",sans-serif; color:var(--text); background:var(--bg); }
+  * { box-sizing:border-box; }
+  body { margin:0; font-size:13px; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  .shell { min-height:100vh; display:grid; grid-template-columns:218px minmax(0,1fr); }
+  .side { background:var(--side); border-right:1px solid var(--line); padding:24px 14px; min-width:0; }
+  .brand { display:flex; align-items:center; gap:10px; padding:0 8px; }
+  .brand-mark { width:34px; height:34px; display:grid; place-items:center; border:1px solid #416ca5; border-radius:9px; color:var(--blue); background:#21364f; font-size:24px; line-height:1; }
+  .brand strong { display:block; font-size:15px; letter-spacing:.7px; }
+  .brand small { display:block; color:var(--faint); font-size:9px; letter-spacing:1.5px; margin-top:2px; }
+  .side-title { display:flex; justify-content:space-between; align-items:center; margin:34px 7px 12px; font-size:12px; font-weight:700; }
+  .count { color:var(--blue); background:#20334d; border-radius:5px; padding:2px 6px; font-size:10px; }
+  .search { display:flex; align-items:center; gap:8px; height:37px; padding:0 10px; border:1px solid var(--line); border-radius:7px; color:var(--muted); background:#0d1724; font-size:11px; }
+  .search svg { flex:none; }
+  .filters { display:flex; flex-wrap:wrap; gap:5px; margin-top:12px; }
+  .filter { background:#182436; border:1px solid var(--line); border-radius:5px; padding:5px 8px; color:var(--muted); font-size:10px; }
+  .filter.active { background:#213956; color:#b8d5ff; border-color:#456b99; }
+  .market-line { margin:15px 3px 8px; color:var(--faint); font-size:10px; }
+  .stock-list { margin-top:10px; display:grid; gap:3px; }
+  .stock { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border:1px solid transparent; border-radius:7px; min-height:48px; }
+  .stock.active { background:#203550; border-color:#4d80b7; box-shadow:inset 3px 0 var(--blue); }
+  .stock strong { display:block; font-size:11px; }
+  .stock small { display:block; color:var(--faint); font-size:9px; margin-top:2px; }
+  .stock > span { color:var(--faint); font-size:13px; }
+  .stock.active > span { color:var(--green); font-size:10px; font-weight:700; }
+  .side-foot { margin:22px 7px 0; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:10px; }
+  .dot { display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:var(--green); }
+  .main { min-width:0; padding:0 28px 28px; }
+  .topbar { height:69px; display:flex; align-items:center; justify-content:space-between; gap:20px; border-bottom:1px solid var(--line); }
+  .topbar-left { display:flex; align-items:center; gap:26px; }
+  .breadcrumb { color:var(--muted); font-size:11px; white-space:nowrap; }
+  .breadcrumb b { color:var(--text); font-size:14px; margin-left:5px; }
+  .switch { display:flex; align-items:center; padding:4px; border:1px solid var(--line); border-radius:8px; background:#111b29; }
+  .switch span { padding:7px 13px; border-radius:5px; color:var(--muted); white-space:nowrap; font-size:11px; }
+  .switch .selected { background:#294564; color:#d9e9ff; font-weight:700; }
+  .topbar-right { display:flex; align-items:center; gap:12px; color:var(--muted); white-space:nowrap; font-size:11px; }
+  .preview-pill { padding:5px 9px; border:1px solid #50648a; border-radius:5px; color:#c2d9fb; background:#1b2b40; }
+  .stock-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; padding:22px 0 18px; }
+  .stock-name { display:flex; align-items:baseline; gap:12px; }
+  .stock-name h1 { font-size:25px; line-height:1.2; letter-spacing:.5px; margin:0; }
+  .stock-name span { font:12px Consolas,monospace; color:var(--muted); }
+  .subline { margin:7px 0 0; color:var(--muted); font-size:11px; }
+  .price-block { display:flex; align-items:baseline; gap:10px; white-space:nowrap; }
+  .price-block strong { font:700 31px Consolas,monospace; letter-spacing:-1px; }
+  .price-block small { color:var(--muted); font-size:11px; }
+  .price-block .delta { color:var(--green); font:700 12px Consolas,monospace; }
+  .toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 16px; }
+  .range-label { color:var(--muted); font-size:11px; }
+  .range-label b { color:var(--text); font-weight:600; }
+  .tool-actions { display:flex; align-items:center; gap:7px; }
+  .btn { background:#1a2a3f; border:1px solid #31465f; border-radius:6px; padding:7px 10px; font-size:11px; white-space:nowrap; }
+  .btn.primary { background:#2b4d75; border-color:#507cac; color:#e4f0ff; }
+  .kpis { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin-bottom:16px; }
+  .kpi { min-width:0; border:1px solid var(--line); border-radius:8px; background:var(--card); padding:13px 15px; }
+  .kpi span { display:block; color:var(--muted); font-size:10px; }
+  .kpi strong { display:block; margin:6px 0 3px; font:700 20px Consolas,monospace; }
+  .kpi small { color:var(--faint); font-size:9px; }
+  .up { color:var(--red)!important; } .down { color:var(--green)!important; }
+  .content { display:grid; grid-template-columns:minmax(0,1.92fr) minmax(315px,1fr); gap:16px; align-items:stretch; }
+  .card { min-width:0; border:1px solid var(--line); border-radius:10px; background:var(--card); overflow:hidden; }
+  .card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; min-height:55px; padding:12px 17px; border-bottom:1px solid var(--line); }
+  .card-head h2 { margin:0; font-size:13px; }
+  .card-head p { margin:3px 0 0; color:var(--muted); font-size:10px; }
+  .mini-tabs { display:flex; gap:4px; }
+  .mini-tabs span { padding:5px 7px; border-radius:4px; color:var(--muted); font:10px Consolas,monospace; }
+  .mini-tabs .on { background:#294564; color:#d5e8ff; }
+  .chart-area { padding:13px 16px 7px; }
+  .chart-area svg { display:block; width:100%; height:350px; }
+  .chart-footer { border-top:1px solid var(--line); padding:10px 16px 13px; }
+  .footer-line { display:flex; justify-content:space-between; gap:12px; color:var(--muted); font-size:10px; }
+  .slot-row { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:5px; margin-top:10px; }
+  .slot { text-align:center; border:1px solid #39516c; border-radius:5px; background:#20344d; color:#acd0ff; padding:5px 1px; font:10px Consolas,monospace; }
+  .distribution { padding:14px 17px 10px; }
+  .daily-summary { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; padding-bottom:14px; border-bottom:1px solid var(--line); }
+  .daily-summary div + div { border-left:1px solid var(--line); padding-left:12px; }
+  .daily-summary span { display:block; color:var(--muted); font-size:10px; }
+  .daily-summary strong { display:block; margin-top:5px; font:700 18px Consolas,monospace; }
+  .dist-note { margin:12px 0 12px; color:var(--muted); font-size:10px; }
+  .dist { display:grid; gap:10px; }
+  .dist-row { display:grid; grid-template-columns:70px minmax(30px,1fr) 60px; align-items:center; gap:8px; font-size:10px; }
+  .dist-row label { color:var(--muted); white-space:nowrap; }
+  .dist-row em { font-style:normal; text-align:right; color:var(--muted); font:10px Consolas,monospace; }
+  .track { height:12px; border-radius:3px; background:#202d40; overflow:hidden; }
+  .bar { display:block; height:100%; border-radius:3px; }
+  .bar.red { background:var(--red); } .bar.green { background:var(--green); } .bar.gray { background:#74859b; }
+  .threshold { border-top:1px solid var(--line); background:#152336; padding:12px 17px; color:var(--muted); font-size:10px; line-height:1.8; }
+  .threshold strong { color:var(--text); }
+  .lower { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; margin-top:16px; }
+  .lower .body { padding:16px 17px; }
+  .gap-row { display:grid; grid-template-columns:74px 58px 1fr 65px; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid #26364b; color:var(--muted); font-size:10px; }
+  .gap-row:last-child { border:0; }
+  .gap-row strong { color:var(--text); font-weight:600; }
+  .gap-tag { color:var(--green); background:#193a37; border-radius:4px; padding:4px; text-align:center; }
+  .times { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .times div { padding:9px 10px; border:1px solid var(--line); border-radius:6px; background:#172538; }
+  .times span { color:var(--muted); font:10px Consolas,monospace; }
+  .times strong { display:block; margin-top:4px; font:700 14px Consolas,monospace; }
+  @media(max-width:1180px) { .content { grid-template-columns:minmax(0,1fr); } .distribution { padding-bottom:18px; } .dist { grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px 18px; } .dist-row { grid-template-columns:70px minmax(30px,1fr) 60px; } .kpis { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+  @media(max-width:760px) { .shell { display:block; } .side { padding:12px 14px; } .side-title,.side .search,.side .filters,.market-line,.stock-list,.side-foot { display:none; } .main { padding:0 14px 22px; } .topbar { height:auto; padding:14px 0; } .topbar-left { gap:8px; flex-wrap:wrap; } .breadcrumb b { font-size:12px; } .switch span { padding:5px 8px; } .topbar-right { display:none; } .stock-head { align-items:flex-start; } .price-block { display:block; text-align:right; } .price-block strong { font-size:23px; } .price-block .delta { display:block; } .toolbar { align-items:flex-start; flex-wrap:wrap; } .tool-actions { flex-wrap:wrap; } .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .kpi { padding:11px; } .kpi strong { font-size:17px; } .chart-area svg { height:280px; } .slot-row { grid-template-columns:repeat(4,1fr); } .dist { grid-template-columns:1fr; } .lower { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><div class="brand-mark">▥</div><div><strong>K线研究台</strong><small>30 MINUTE ANALYSIS</small></div></div>
+    <div class="side-title">股票列表 <span class="count">5577</span></div>
+    <div class="search"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg> 股票名称 / 代码搜索</div>
+    <div class="filters"><span class="filter active">全部</span><span class="filter">自选 312</span><span class="filter">行业</span><span class="filter">概念</span><span class="filter">板块</span><span class="filter">风格</span></div>
+    <div class="market-line">沪 2320 · 深 2906 · 北 351</div>
+    <div class="stock-list">
+      <div class="stock"><div><strong>航天彩虹</strong><small>002389.SZ</small></div><span>☆</span></div>
+      <div class="stock"><div><strong>信邦制药</strong><small>002390.SZ</small></div><span>☆</span></div>
+      <div class="stock"><div><strong>长青股份</strong><small>002391.SZ</small></div><span>☆</span></div>
+      <div class="stock"><div><strong>北京利尔</strong><small>002392.SZ</small></div><span>☆</span></div>
+      <div class="stock"><div><strong>力生制药</strong><small>002393.SZ</small></div><span>☆</span></div>
+      <div class="stock"><div><strong>双象股份</strong><small>002395.SZ</small></div><span>☆</span></div>
+      <div class="stock"><div><strong>远东传动</strong><small>002406.SZ</small></div><span>☆</span></div>
+      <div class="stock active"><div><strong>多氟多</strong><small>002407.SZ</small></div><span>-13.66%</span></div>
+      <div class="stock"><div><strong>齐翔腾达</strong><small>002408.SZ</small></div><span>☆</span></div>
+      <div class="stock"><div><strong>雅克科技</strong><small>002409.SZ</small></div><span>☆</span></div>
+    </div>
+    <div class="side-foot"><i class="dot"></i>通达信行情已连接</div>
+  </aside>
+  <main class="main">
+    <div class="topbar"><div class="topbar-left"><div class="breadcrumb">行情研究 <span style="color:#53667d">/</span> <b>个股分析</b></div><div class="switch"><span class="selected">个股图表</span><span>全市场时段统计</span></div></div><div class="topbar-right"><span>2026年行情</span><span class="preview-pill">布局效果预览</span></div></div>
+    <div class="stock-head"><div><div class="stock-name"><h1>多氟多</h1><span>002407.SZ · 深圳 A 股</span></div><p class="subline">通达信本地行情 · 前复权（Tushare） · 更新至 2026-09-29 15:00</p></div><div class="price-block"><strong>29.78</strong><small>元</small><span class="delta">年内 -13.66%</span></div></div>
+    <div class="toolbar"><div class="range-label">当前窗口 <b>2026-07-07 — 2026-09-29</b> · 60 个交易日</div><div class="tool-actions"><button class="btn">☆ 加入自选</button><button class="btn">前复权 ⌄</button><button class="btn primary">刷新行情</button></div></div>
+    <div class="kpis"><div class="kpi"><span>窗口涨跌幅</span><strong class="down">-35.60%</strong><small>含隔夜涨跌</small></div><div class="kpi"><span>窗口最高 / 元</span><strong>47.17</strong><small>当前窗口最高价</small></div><div class="kpi"><span>窗口最低 / 元</span><strong>25.49</strong><small>当前窗口最低价</small></div><div class="kpi"><span>窗口成交量</span><strong>79.54亿</strong><small>股 · 日均 1.33 亿</small></div><div class="kpi"><span>窗口最大回撤</span><strong>42.61%</strong><small>按30分钟收盘价计算</small></div></div>
+    <div class="content">
+      <section class="card"><div class="card-head"><div><h2>价格走势 <span style="color:var(--blue);font-size:10px;margin-left:5px">30分钟</span></h2><p>前复权 · 成交量 · 最近 60 个交易日</p></div><div class="mini-tabs"><span>1日</span><span>5日</span><span>20日</span><span class="on">60日</span><span>全年</span></div></div><div class="chart-area"><svg id="price-chart" viewBox="0 0 900 350" preserveAspectRatio="none" aria-label="多氟多30分钟K线效果预览"><text x="400" y="170" fill="#95a5b9" text-anchor="middle">正在读取本地行情…</text></svg></div><div class="chart-footer"><div class="footer-line"><span>显示时段 <b style="color:var(--text)">8 / 8</b> · 480 根K线</span><span>拖动平移 · 滚轮缩放</span></div><div class="slot-row"><span class="slot">10:00</span><span class="slot">10:30</span><span class="slot">11:00</span><span class="slot">11:30</span><span class="slot">13:30</span><span class="slot">14:00</span><span class="slot">14:30</span><span class="slot">15:00</span></div></div></section>
+      <section class="card"><div class="card-head"><div><h2>每日涨跌分布</h2><p>随图表日期窗口更新 · 有效 60 日</p></div><span style="color:var(--blue);font-size:10px">日线统计</span></div><div class="distribution"><div class="daily-summary"><div><span>上涨</span><strong class="up">29 天</strong></div><div><span>下跌</span><strong class="down">31 天</strong></div><div><span>日均涨跌</span><strong class="down">-0.63%</strong></div></div><p class="dist-note">柱长按最多天数档位缩放 · 右侧为有效日占比</p><div class="dist">
+        <div class="dist-row"><label>跌 ≥5%</label><div class="track"><i class="bar green" style="width:73%"></i></div><em>8 · 13.3%</em></div>
+        <div class="dist-row"><label>跌 3–5%</label><div class="track"><i class="bar green" style="width:91%"></i></div><em>10 · 16.7%</em></div>
+        <div class="dist-row"><label>跌 1–3%</label><div class="track"><i class="bar green" style="width:100%"></i></div><em>11 · 18.3%</em></div>
+        <div class="dist-row"><label>跌 0–1%</label><div class="track"><i class="bar green" style="width:18%"></i></div><em>2 · 3.3%</em></div>
+        <div class="dist-row"><label>平盘 0%</label><div class="track"><i class="bar gray" style="width:0%"></i></div><em>0 · 0%</em></div>
+        <div class="dist-row"><label>涨 0–1%</label><div class="track"><i class="bar red" style="width:91%"></i></div><em>10 · 16.7%</em></div>
+        <div class="dist-row"><label>涨 1–3%</label><div class="track"><i class="bar red" style="width:82%"></i></div><em>9 · 15.0%</em></div>
+        <div class="dist-row"><label>涨 3–5%</label><div class="track"><i class="bar red" style="width:45%"></i></div><em>5 · 8.3%</em></div>
+        <div class="dist-row"><label>涨 ≥5%</label><div class="track"><i class="bar red" style="width:45%"></i></div><em>5 · 8.3%</em></div>
+      </div></div><div class="threshold"><strong>阈值观察</strong><br>上涨 &gt; 3%：<span class="up">10 日</span>　下跌 &gt; 3%：<span class="down">18 日</span><br><span style="color:#7f91a7">查看命中日期明细　›</span></div></section>
+    </div>
+    <div class="lower"><section class="card"><div class="card-head"><div><h2>最近价格缺口</h2><p>当前窗口 · 5 / 11</p></div><span style="color:var(--blue);font-size:10px">查看全部 ›</span></div><div class="body"><div class="gap-row"><strong>09-22 10:00</strong><span class="down">↓ 向下</span><span>33.00 — 33.11 · 0.33%</span><span class="gap-tag">已回补</span></div><div class="gap-row"><strong>09-19 11:00</strong><span class="down">↓ 向下</span><span>32.98 — 33.68 · 2.08%</span><span class="gap-tag">已回补</span></div></div></section><section class="card"><div class="card-head"><div><h2>时段统计</h2><p>8 个时段 · 按当前日期范围</p></div><span style="color:var(--blue);font-size:10px">完整统计 ›</span></div><div class="body"><div class="times"><div><span>10:00</span><strong class="up">56.67%</strong></div><div><span>10:30</span><strong class="down">43.33%</strong></div><div><span>11:00</span><strong class="up">50.00%</strong></div><div><span>11:30</span><strong class="up">51.67%</strong></div></div></div></section></div>
+  </main>
+</div>
+<script>
+  (async () => {
+    const svg = document.getElementById("price-chart");
+    try {
+      const response = await fetch("http://127.0.0.1:8765/api/stocks/002407?year=2026&adjust=qfq");
+      const data = await response.json();
+      const bars = data.bars.filter(b => b[0] >= "2026-07-07" && b[0] <= "2026-09-29");
+      if (!bars.length) throw new Error("无行情");
+      const left = 48, right = 884, top = 23, bottom = 259, volTop = 278, volBottom = 321;
+      const low = Math.min(...bars.map(b => b[3])), high = Math.max(...bars.map(b => b[2]));
+      const pad = (high - low) * .06, min = low - pad, max = high + pad;
+      const yy = p => top + (max - p) / (max - min) * (bottom - top);
+      const maxVol = Math.max(...bars.map(b => b[6]));
+      const step = (right-left) / bars.length, body = Math.max(.7, step * .56);
+      let parts = [];
+      for (let i=0; i<5; i++) { const y=top+i*(bottom-top)/4, v=max-i*(max-min)/4; parts.push(`<line x1="${left}" y1="${y}" x2="${right}" y2="${y}" stroke="#27374a" stroke-dasharray="2 5"/><text x="4" y="${y+3}" fill="#7f91a7" font-size="9" font-family="Consolas">${v.toFixed(2)}</text>`); }
+      parts.push(`<line x1="${left}" y1="${volTop}" x2="${right}" y2="${volTop}" stroke="#32435a"/><text x="5" y="${volTop+3}" fill="#7f91a7" font-size="9">成交量</text>`);
+      bars.forEach((b,i) => { const x=left+(i+.5)*step, rising=b[4]>=b[1], color=rising?"#f2747d":"#4ecb9a", a=yy(b[1]), z=yy(b[4]); parts.push(`<line x1="${x.toFixed(2)}" y1="${yy(b[2]).toFixed(2)}" x2="${x.toFixed(2)}" y2="${yy(b[3]).toFixed(2)}" stroke="${color}" stroke-width=".8"/>`); parts.push(`<rect x="${(x-body/2).toFixed(2)}" y="${Math.min(a,z).toFixed(2)}" width="${body.toFixed(2)}" height="${Math.max(1,Math.abs(a-z)).toFixed(2)}" fill="${color}"/>`); parts.push(`<rect x="${(x-body/2).toFixed(2)}" y="${(volBottom-b[6]/maxVol*(volBottom-volTop)).toFixed(2)}" width="${body.toFixed(2)}" height="${(b[6]/maxVol*(volBottom-volTop)).toFixed(2)}" fill="${color}" opacity=".7"/>`); });
+      const dayStarts=bars.map((b,i)=>[b[0],i]).filter(([d,i])=>i===0 || d!==bars[i-1][0]);
+      [0,10,20,30,40,50,59].forEach(n=>{const [d,i]=dayStarts[Math.min(n,dayStarts.length-1)]; const x=left+(i+.5)*step; parts.push(`<text x="${x.toFixed(1)}" y="343" fill="#7f91a7" font-size="9" font-family="Consolas" text-anchor="middle">${d.slice(5)}</text>`);});
+      const last=bars.at(-1)[4], ly=yy(last); parts.push(`<line x1="${left}" y1="${ly.toFixed(2)}" x2="${right}" y2="${ly.toFixed(2)}" stroke="#7caeff" stroke-dasharray="3 4" opacity=".55"/>`);
+      svg.innerHTML=parts.join("");
+    } catch { svg.innerHTML='<text x="450" y="170" fill="#95a5b9" text-anchor="middle">布局示意图 · 本地行情暂不可用</text>'; }
+  })();
+</script>
+</body>
+</html>

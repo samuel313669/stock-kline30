@@ -1,0 +1,234 @@
+"""Local-only HTTP app; Tushare credentials stay in the Python process."""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+import uuid
+from runtime_support import configure_logging, request_context
+from csv_exports import export_csv
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from market_data import DataError, MarketData, ROOT, now
+from market_stats import MarketStats, StatsNotReady
+from board_indices import BoardIndices
+from period_stats import PeriodStats
+from period_metrics import difference, INDEX_FIELDS
+from segment_search import SegmentSearch
+
+STATIC = {"/exports.js": ("exports.js", "text/javascript"),
+          "/research-tools.js": ("research-tools.js", "text/javascript"),
+          "/request-client.js": ("request-client.js", "text/javascript"),
+          "/data-status.js": ("data-status.js", "text/javascript"),
+          "/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
+          "/app.js": ("app.js", "text/javascript"), "/market-stats.js": ("market-stats.js", "text/javascript"),
+          "/period-comparison.js": ("period-comparison.js", "text/javascript"),
+          "/period-stats.js": ("period-stats.js", "text/javascript"),
+          "/daily-returns.js": ("daily-returns.js", "text/javascript"),
+          "/chart-markers.js": ("chart-markers.js", "text/javascript"),
+          "/segment-search.js": ("segment-search.js", "text/javascript"),
+          "/styles.css": ("styles.css", "text/css")}
+
+
+def make_handler(provider, statistics=None, periods=None):
+    statistics = statistics or MarketStats(provider)
+    boards = BoardIndices(provider.home, clock=statistics.clock)
+    periods = periods or PeriodStats(provider, statistics)
+    search = SegmentSearch(boards, statistics)
+    logger = configure_logging(ROOT / ".cache")
+    def compare_payload(payload):
+        with statistics.read_snapshot():
+            result = statistics.compare(payload)
+            if payload.get("includePeriodStats") is True:
+                if payload.get("boardId"):
+                    try:
+                        board, rows = boards.daily(payload["boardId"])
+                        if payload.get("boardSignature") is not None and payload["boardSignature"] != board["dailySignature"]:
+                            raise StatsNotReady("参考指数日线已更新，请重新比较后导出。")
+                        result["referenceIndex"] = board
+                        for key in ("a", "b"):
+                            result[key]["indexStats"] = boards.range_metrics(rows, statistics.snapshot["dates"], result[key]["start"], result[key]["end"])
+                        result["indexDifference"] = difference(result["a"]["indexStats"], result["b"]["indexStats"], INDEX_FIELDS)
+                    except StatsNotReady:
+                        raise
+                    except DataError as exc:
+                        result["indexError"] = str(exc)
+                try:
+                    result["periodStats"] = periods.compare({**payload, "version": result["version"]})
+                    result["periodStatus"] = "complete"
+                except StatsNotReady:
+                    if payload.get("periodVersion"):
+                        raise
+                    result["periodStatus"] = "pending"
+            return result
+    class Handler(BaseHTTPRequestHandler):
+        def handle_one_request(self):
+            self.request_id = uuid.uuid4().hex
+            request_context.request_id = self.request_id
+            self.response_status = None
+            started = time.monotonic()
+            try:
+                super().handle_one_request()
+            finally:
+                logger.info("request id=%s method=%s path=%s status=%s elapsed_ms=%.1f",
+                            self.request_id, getattr(self, "command", "?"), urlparse(getattr(self, "path", "")).path,
+                            self.response_status, (time.monotonic() - started) * 1000)
+                del request_context.request_id
+
+        def local_request(self):
+            host = self.headers.get("Host", "").split(":")[0]
+            origin = self.headers.get("Origin")
+            allowed = origin in (None, "null") or origin == f"http://{self.headers.get('Host')}"
+            if host not in {"127.0.0.1", "localhost"} or not allowed:
+                self.json(403, {"error": "仅允许本机页面访问。"})
+                return False
+            return True
+
+        def send_body(self, status, body, mime="application/json"):
+            self.response_status = status
+            self.send_response(status)
+            self.send_header("X-Request-ID", self.request_id)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            # Direct file:// opening is supported via the loopback API.
+            origin = self.headers.get("Origin")
+            if origin == "null":
+                self.send_header("Access-Control-Allow-Origin", "null")
+                self.send_header("Vary", "Origin")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+        def json(self, status, payload):
+            self.send_body(status, json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+
+        def do_OPTIONS(self):
+            if self.local_request():
+                self.send_body(204, b"")
+
+        def do_POST(self):
+            if not self.local_request():
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 300000 or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                    raise DataError("请提交不超过300KB的 JSON 查询。")
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise DataError("请求必须为 JSON 对象。")
+                path = urlparse(self.path).path
+                if path == "/api/market-stats/jobs":
+                    self.json(202, statistics.start())
+                elif path == "/api/market-stats/query":
+                    self.json(200, statistics.query(payload))
+                elif path == "/api/board-indices/markers":
+                    self.json(200, boards.marker_dates(payload))
+                elif path == "/api/market-stats/compare":
+                    self.json(200, compare_payload(payload))
+                elif path == "/api/exports/csv":
+                    self.send_body(200, export_csv(payload, statistics, periods, compare_payload), "text/csv")
+                elif path == "/api/period-stats/jobs":
+                    self.json(202, periods.start(payload))
+                elif path == "/api/period-stats/query":
+                    self.json(200, periods.query(payload))
+                elif path == "/api/market-stats/segment-search/jobs":
+                    self.json(202, search.start(payload))
+                elif path.startswith("/api/market-stats/segment-search/jobs/") and path.endswith("/cancel"):
+                    identity = path.removeprefix("/api/market-stats/segment-search/jobs/").removesuffix("/cancel")
+                    self.json(200, search.cancel(identity))
+                elif path == "/api/market-stats/segments":
+                    result = boards.segments(payload, statistics.segment_context(payload))
+                    if payload.get("includeSummaries") is True:
+                        result = statistics.with_segment_summaries(result, payload)
+                    self.json(200, result)
+                else:
+                    self.json(404, {"error": "接口不存在。"})
+            except KeyError:
+                self.json(404, {"error": "统计任务不存在。"})
+            except StatsNotReady as exc:
+                self.json(409, {"error": str(exc)})
+            except (DataError, ValueError, UnicodeDecodeError) as exc:
+                self.json(422, {"error": str(exc)})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception:
+                logger.exception("request failed id=%s", self.request_id)
+                self.json(500, {"error": "统计请求失败，请刷新统计后重试。"})
+
+        def do_GET(self):
+            # Reject non-loopback hostnames; never expose arbitrary workspace files.
+            if not self.local_request():
+                return
+            parsed = urlparse(self.path)
+            try:
+                if parsed.path in STATIC:
+                    filename, mime = STATIC[parsed.path]
+                    self.send_body(200, (ROOT / filename).read_bytes(), mime)
+                elif parsed.path == "/api/health":
+                    self.json(200, {"ok": True, "app": "kline30", "year": now().year})
+                elif parsed.path == "/api/stocks":
+                    self.json(200, provider.catalog())
+                elif parsed.path == "/api/groups":
+                    self.json(200, provider.groups())
+                elif parsed.path == "/api/board-indices":
+                    self.json(200, boards.catalog())
+                elif parsed.path.startswith("/api/market-stats/jobs/"):
+                    self.json(200, statistics.status(parsed.path.removeprefix("/api/market-stats/jobs/")))
+                elif parsed.path.startswith("/api/period-stats/jobs/"):
+                    self.json(200, periods.status(parsed.path.removeprefix("/api/period-stats/jobs/")))
+                elif parsed.path.startswith("/api/market-stats/segment-search/jobs/"):
+                    self.json(200, search.status(parsed.path.removeprefix("/api/market-stats/segment-search/jobs/")))
+                elif parsed.path.startswith("/api/stocks/"):
+                    key = parsed.path.removeprefix("/api/stocks/")
+                    daily = key.endswith("/daily-returns")
+                    if daily:
+                        key = key.removesuffix("/daily-returns")
+                    if len(key) != 6 or not key.isascii() or not key.isdigit():
+                        self.json(404, {"error": "股票不存在。"})
+                        return
+                    query = parse_qs(parsed.query)
+                    year = int(query.get("year", [str(now().year)])[0])
+                    mode = query.get("adjust", ["qfq"])[0]
+                    method = provider.daily_returns if daily else provider.stock
+                    self.json(200, method(key, year, mode, query.get("refresh") == ["1"]))
+                else:
+                    self.json(404, {"error": "页面不存在。"})
+            except KeyError:
+                self.json(404, {"error": "股票或统计任务不存在。"})
+            except (DataError, ValueError) as exc:
+                self.json(422, {"error": str(exc)})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception:
+                logger.exception("request failed id=%s", self.request_id)
+                self.json(500, {"error": "行情读取失败，请检查通达信本地文件后重试。"})
+
+        def log_message(self, format, *args):
+            pass
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description="通达信行情 + Tushare复权，本地30分钟K线研究台")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    provider = MarketData()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(provider))
+    print(f"K线研究台：http://127.0.0.1:{args.port} · 通达信 {provider.home}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

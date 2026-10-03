@@ -1,0 +1,141 @@
+"""Snapshot reads, shared network pacing and credential-safe local diagnostics."""
+from contextlib import contextmanager, ExitStack
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import threading
+import time
+
+request_context = threading.local()
+
+
+def redact(value):
+    message = str(value)
+    for name in ("TUSHARE_TOKEN", "TS_TOKEN"):
+        token = os.environ.get(name)
+        if token:
+            message = message.replace(token, "[已隐藏]")
+    return message
+
+
+class SecretFilter(logging.Filter):
+    def filter(self, record):
+        record.request_id = getattr(request_context, "request_id", "-")
+        record.msg = redact(record.getMessage())
+        record.args = ()
+        if record.exc_info:
+            record.exc_text = redact(logging.Formatter().formatException(record.exc_info))
+            record.exc_info = None
+        return True
+
+
+def configure_logging(directory):
+    logger = logging.getLogger("kline30")
+    if not logger.handlers:
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(Path(directory) / "requests.log", maxBytes=5 * 1024 * 1024,
+                                      backupCount=3, encoding="utf-8")
+        handler.addFilter(SecretFilter())
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s id=%(request_id)s %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    return logger
+
+
+class NetworkGate:
+    """Pace starts across both factor clients without holding any data locks."""
+    def __init__(self, interval=.35, concurrency=2):
+        self.interval = interval
+        self.slots = threading.BoundedSemaphore(concurrency)
+        self.lock = threading.Lock()
+        self.last_request = 0.
+
+    @contextmanager
+    def request(self):
+        with self.slots:
+            with self.lock:
+                delay = self.interval - (time.monotonic() - self.last_request)
+                if delay > 0:
+                    time.sleep(delay)
+                self.last_request = time.monotonic()
+            yield
+
+
+class SnapshotReader:
+    """Pin a SQLite WAL read lazily; publish/cache locks stay short.
+
+    Nested reads reuse the captured snapshot and connection. A refresh invalidates
+    the response at exit, even if all calculations came from an in-memory cache.
+    """
+    def init_reads(self):
+        self._reads = threading.local()
+        self._snapshot = None
+
+    @property
+    def snapshot(self):
+        return getattr(self._reads, "snapshot", self._snapshot)
+
+    @snapshot.setter
+    def snapshot(self, value):
+        self._snapshot = value
+
+    @contextmanager
+    def state_guard(self):
+        with ExitStack() as stack:
+            for lock in self.read_locks():
+                stack.enter_context(lock)
+            yield
+
+    def read_locks(self):
+        return (self.lock,)
+
+    def snapshot_current(self, captured):
+        return captured is not None and self._snapshot is captured and captured["year"] == self.clock().year
+
+    def assert_current(self, captured):
+        if not self.snapshot_current(captured):
+            raise self.read_error("数据正在刷新或版本已变化，请等待完成后重新查询。")
+
+    @contextmanager
+    def read_snapshot(self):
+        if hasattr(self._reads, "snapshot"):
+            yield self._reads.snapshot
+            return
+        with self.state_guard():
+            captured = self._snapshot
+            self.assert_current(captured)
+            self._reads.snapshot = captured
+            self._reads.connection = None
+        try:
+            yield captured
+            with self.state_guard():
+                self.assert_current(captured)
+        finally:
+            connection = self._reads.connection
+            if connection is not None:
+                connection.close()
+            del self._reads.connection
+            del self._reads.snapshot
+
+    def read_connection(self):
+        if not hasattr(self._reads, "snapshot"):
+            raise RuntimeError("A database query must capture its snapshot first")
+        if self._reads.connection is None:
+            with self.state_guard():
+                self.assert_current(self._reads.snapshot)
+                connection = self._connect()
+                try:
+                    connection.execute("BEGIN")
+                    # BEGIN alone does not pin the main database's WAL version.
+                    connection.execute("SELECT value FROM meta WHERE key='identity'").fetchone()
+                except BaseException:
+                    connection.close()
+                    raise
+                self._reads.connection = connection
+        return self._reads.connection
+
+    @contextmanager
+    def connection_scope(self):
+        yield self.read_connection()
