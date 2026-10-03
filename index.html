@@ -16,11 +16,12 @@
   <script src="market-stats.js" defer></script>
   <script src="daily-returns.js" defer></script>
   <script src="chart-markers.js" defer></script>
+  <script src="chart-indicators.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="layout">
-    <aside class="sidebar" aria-label="股票导航">
+    <aside id="stock-navigation" class="sidebar" aria-label="股票导航">
       <div class="brand"><span class="brand-mark" aria-hidden="true">▥</span><div><strong>K线研究台</strong><small>30 MINUTE ANALYSIS</small></div></div>
       <div class="nav-heading"><h2>股票列表</h2><span id="stock-count" class="badge">—</span></div>
       <label class="search-label" for="stock-search">搜索股票</label>
@@ -40,7 +41,7 @@
       <nav id="stock-list" aria-label="选择股票" aria-busy="true"><p class="nav-message">正在加载股票列表…</p></nav>
       <p id="search-empty" class="nav-message" hidden>没有匹配的股票</p>
       <div id="nav-pagination" class="nav-pagination" hidden><button id="nav-prev" class="btn" type="button" aria-label="上一页股票">←</button><span id="nav-page"></span><button id="nav-next" class="btn" type="button" aria-label="下一页股票">→</button></div>
-      <div class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span><span id="load-status" role="status">正在加载历史数据</span><small>30分钟周期 · 高于昨收红 / 低于昨收绿</small></div>
+      <div class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span><span id="load-status" role="status">正在加载历史数据</span><small>30分钟周期 · 上红下绿 · 配色基准可切换</small></div>
     </aside>
     <main class="workspace">
       <div class="workspace-grid">
@@ -51,9 +52,10 @@
           <section id="market-statistics" aria-label="全市场时段统计" hidden></section>
           <noscript><p class="state-panel">请启用 JavaScript 以加载行情数据和图表。</p></noscript>
         </div>
-        <aside class="workspace-tools" aria-label="图表设置与筛选">
+        <aside id="chart-tools" class="workspace-tools" aria-label="图表设置与筛选">
           <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">个股图表</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">全市场时段统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
           <div class="data-toolbar"><div><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 加入自选</button><label for="adjustment">复权方式</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新行情</button><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键 <kbd aria-hidden="true">?</kbd></button></div></div>
+          <section id="chart-indicators" class="panel chart-settings" aria-label="图表指标与配色"></section>
           <section id="chart-reference-markers" class="panel reference-markers" aria-label="参考指数触发日竖线"></section>
           <section id="research-tools" class="research-toolbar" aria-label="研究方案"></section>
           <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
@@ -61,6 +63,7 @@
       </div>
     </main>
   </div>
+  <div class="layout-controls" role="group" aria-label="侧栏显示设置"><span>布局</span><button id="toggle-left-sidebar" type="button" class="btn" aria-controls="stock-navigation" aria-pressed="true">左侧栏</button><button id="toggle-right-sidebar" type="button" class="btn" aria-controls="chart-tools" aria-pressed="true">右侧栏</button></div>
   <dialog id="shortcut-help" aria-labelledby="shortcut-title" aria-describedby="shortcut-note">
     <header class="shortcut-heading"><h2 id="shortcut-title">键盘快捷键</h2><button id="close-shortcuts" type="button" class="btn" autofocus>关闭 <kbd aria-hidden="true">Esc</kbd></button></header>
     <p id="shortcut-note" class="section-note">按键随当前视图生效，无需先点击图表。输入框、下拉框、输入法组词和此说明打开时，操作快捷键暂停。统计页不改变图表的时段显隐状态。</p>
@@ -72,7 +75,9 @@
         <div><dt><kbd>R</kbd></dt><dd>刷新当前股票行情</dd></div>
       </dl><p class="section-note">按当前自选、分类、搜索及市场筛选结果切换，自动跨页；时段编号按图表下方从左到右的顺序。</p></section>
       <section><h3>个股图表 · 日期与缩放</h3><dl class="shortcut-list">
-        <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>向前 / 向后移动1个交易日</dd></div>
+        <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>游标前后移动1根K线，自动跳过隐藏时段并滚动窗口</dd></div>
+        <div><dt><kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dt><dd>日期窗口向前 / 向后移动1个交易日</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>关闭K线游标及悬浮数据</dd></div>
         <div><dt><kbd>PgUp</kbd> / <kbd>PgDn</kbd></dt><dd>向前 / 向后移动10个交易日</dd></div>
         <div><dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>最早数据 / 最新数据</dd></div>
         <div><dt><kbd>+</kbd> / <kbd>−</kbd></dt><dd>放大 / 缩小范围（= 也可放大）</dd></div>

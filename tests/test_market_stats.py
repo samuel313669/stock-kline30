@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import re
 from pathlib import Path
 import tempfile
 import sqlite3
@@ -315,6 +316,15 @@ class StatisticsTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(base + "/") as response:
+            page = response.read().decode("utf-8")
+        scripts = re.findall(r'<script src="([^"]+)"', page)
+        self.assertTrue(scripts)
+        for script in scripts:
+            with self.subTest(script=script), urlopen(base + "/" + script) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get_content_type(), "text/javascript")
+                self.assertTrue(response.read())
         req = Request(base + "/api/market-stats/query", method="OPTIONS", headers={"Origin": "null"})
         with urlopen(req) as response:
             self.assertEqual(response.status, 204)

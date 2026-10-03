@@ -27,6 +27,7 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/period-stats.js": ("period-stats.js", "text/javascript"),
           "/daily-returns.js": ("daily-returns.js", "text/javascript"),
           "/chart-markers.js": ("chart-markers.js", "text/javascript"),
+          "/chart-indicators.js": ("chart-indicators.js", "text/javascript"),
           "/segment-search.js": ("segment-search.js", "text/javascript"),
           "/styles.css": ("styles.css", "text/css")}
 

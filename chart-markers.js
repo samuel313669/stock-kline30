@@ -46,7 +46,10 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
   const chosen = () => new Set(settings.boardIds || []);
   function matchingBoards() {
     const query = normalize(el("index-search").value), category = el("index-category").value;
-    return boards.filter(board => (category === "all" || board.category === category || (category === "行业" && board.category?.startsWith("行业")))
+    const exchange = { "沪市指数": "sh", "深市指数": "sz", "北证指数": "bj" }[category];
+    return boards.filter(board => (category === "all" || (exchange
+      ? board.exchange === exchange && ["主要指数", "沪市指数", "深市指数", "北证指数"].includes(board.category)
+      : board.category === category || (category === "行业" && board.category?.startsWith("行业"))))
       && [board.name, board.code, ...(board.aliases || []), ...(board.searchKeys || [])].some(text => normalize(text).includes(query)));
   }
   function save() {
@@ -146,16 +149,18 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     return [industry?.id, boards.find(board => board.id === marketId)?.id].filter(Boolean);
   }
   function setStockContext(stock, industries, preserveSelection = false) {
+    const previousMode = automaticSources;
     if (preserveSelection) automaticSources = false;
     else if (stockContext && stockContext.stock.key !== stock.key) automaticSources = true;
     stockContext = { stock, industries };
-    if (!ready) { if (automaticSources) invalidate(); return; }
+    if (!ready) { if (previousMode !== automaticSources) save(); if (automaticSources) invalidate(); return; }
     if (automaticSources) {
       const ids = stockBoardIds();
       if (ids.join(",") !== (settings.boardIds || []).join(",")) {
         settings.boardIds = ids; save(); renderChoices(); load(); return;
       }
     }
+    if (previousMode !== automaticSources) save();
     renderChoices();
   }
   root.addEventListener("change", event => {

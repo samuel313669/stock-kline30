@@ -1,0 +1,8 @@
+Use case: ui-mockup. Edit the supplied K线研究台 interface concept with a small, precise control-state and label correction. Keep the overall layout, proportions, chart composition, dark navy style, Chinese typography, spacing, price values, sidebar widths, indicators and tooltip unchanged.
+Correct only these details to match the existing application:
+1. The main chart time axis should show exactly five concise date labels, in order: "09-23", "09-24", "09-28", "09-29", "09-30". Remove the current "09-25", "09-26" and "09:30" labels. Do not add new days.
+2. All eight time-slot buttons "10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00" represent visible slots and should all have the same selected blue treatment currently used on "10:30". Keep the tooltip date/time unchanged.
+3. All three "日背景" period buttons "5日", "20日", "60日" are simultaneously enabled and should all have the same selected blue treatment currently used on "5日".
+4. In "参考指数", the editable trigger values should read "上涨 5 %" "下跌 5 %" "振幅 5 %". Both direction thresholds are positive magnitudes; remove the minus sign from the down field.
+5. The "30分钟" timeframe is a fixed label, so remove its dropdown chevron while keeping the pill in the same position.
+Preserve all other details including the full visible main chart and MACD panel, four background categories, pin close ×, summary strip, stock list, existing section names and the bottom concept/data illustration note. Return the corrected interface image only.

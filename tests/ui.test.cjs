@@ -19,7 +19,7 @@ const coverage = { total: 2, participating: 2, success: 2, missing: 0, empty: 0,
 const overallSummary = { ...summary[0], slot: undefined, count: 160, up: 96, down: 48, flat: 16, totalVolume: 16000 };
 const dailySummary = { stocks: 2, scopeTotal: 2, up: 2, down: 0, flat: 0, upRate: 100,
   avgReturn: 3, medianReturn: 3, avgAmplitude: 5, totalVolume: 2000, avgDailyVolume: 100 };
-const indices = [{ id: 'sh:000001', code: '000001.SH', name: '上证指数', category: '沪市指数',
+const indices = [{ id: 'sh:000001', code: '000001.SH', name: '上证指数', category: '主要指数',
   hasDailyData: true, exchange: 'sh', searchKeys: ['shangzhengzhishu', 'szzs'] }];
 
 async function waitFor(check, message = 'UI did not settle') {
@@ -104,11 +104,12 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
 }
 
 const markerBoards = [
-  { id: 'sz:399006', code: '399006.SZ', name: '创业板指', category: '深市指数', hasDailyData: true },
-  { id: 'sh:000680', code: '000680.SH', name: '科创综指', category: '沪市指数', hasDailyData: true },
-  { id: 'sh:000001', code: '000001.SH', name: '上证指数', category: '沪市指数', hasDailyData: true },
-  { id: 'sz:399001', code: '399001.SZ', name: '深证成指', category: '深市指数', hasDailyData: true },
-  { id: 'bj:899050', code: '899050.BJ', name: '北证50', category: '北证指数', hasDailyData: true },
+  { id: 'sz:399006', code: '399006.SZ', name: '创业板指', exchange: 'sz', category: '主要指数', hasDailyData: true },
+  { id: 'sh:000680', code: '000680.SH', name: '科创综指', exchange: 'sh', category: '主要指数', hasDailyData: true },
+  { id: 'sh:000001', code: '000001.SH', name: '上证指数', exchange: 'sh', category: '主要指数', hasDailyData: true },
+  { id: 'sz:399001', code: '399001.SZ', name: '深证成指', exchange: 'sz', category: '主要指数', hasDailyData: true },
+  { id: 'bj:899050', code: '899050.BJ', name: '北证50', exchange: 'bj', category: '主要指数', hasDailyData: true },
+  { id: 'sh:000300', code: '000300.SH', name: '沪深300', exchange: 'sh', category: '主要指数', hasDailyData: true },
   { id: 'sh:881001', code: '881001.SH', name: '煤炭', category: '行业', hasDailyData: true, searchKeys: ['meitan', 'mt'] },
   { id: 'sh:880301', code: '880301.SH', name: '旧版煤炭', category: '行业（旧版）', hasDailyData: true },
   { id: 'sh:880501', code: '880501.SH', name: '测试概念', category: '概念', hasDailyData: true, searchKeys: ['ceshigainian', 'csgn'] },
@@ -184,6 +185,53 @@ test('marker sources include main markets, concepts and styles with searchable c
   assert.deepEqual(saved().boardIds, []);
   assert.equal(window.document.querySelectorAll('[data-reference-marker-date]').length, 0);
   assert.deepEqual(ui.errors, []);
+});
+
+test('exchange filters include major indices in search and bulk selection while excluding industry baskets', async t => {
+  const ui = setup(t, referenceFixture), { $, window } = ui;
+  await waitFor(() => $('.marker-status').textContent.includes('个触发日'));
+  const selectCategory = category => {
+    $('.marker-index-category').value = category;
+    $('.marker-index-category').dispatchEvent(new window.Event('change'));
+  };
+  const ids = () => [...window.document.querySelectorAll('.marker-index-list [data-marker-board]')].map(input => input.dataset.markerBoard);
+  selectCategory('沪市指数');
+  assert.deepEqual(ids(), ['sh:000680', 'sh:000001', 'sh:000300']);
+  $('.marker-index-clear-all').click(); $('.marker-index-all').click();
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-reference-markers.v1')).boardIds, ids());
+  $('.marker-index-search').value = '沪深300'; $('.marker-index-search').dispatchEvent(new window.Event('input'));
+  assert.deepEqual(ids(), ['sh:000300']);
+  $('.marker-index-search').value = ''; $('.marker-index-search').dispatchEvent(new window.Event('input'));
+  selectCategory('深市指数'); assert.deepEqual(ids(), ['sz:399006', 'sz:399001']);
+  selectCategory('北证指数'); assert.deepEqual(ids(), ['bj:899050']);
+  $('.marker-index-clear-all').click(); $('.marker-index-all').click();
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-reference-markers.v1')).boardIds, ['bj:899050']);
+  $('.marker-index-clear').click();
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-reference-markers.v1')).boardIds, []);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('switching from manual to default sources persists stock mode even when index IDs stay identical', async t => {
+  const preferences = { enabled: true, sourceMode: 'manual', boardIds: ['sh:000001'], thresholds: {
+    up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 }
+  } };
+  const ui = setup(t, req => {
+    if (req.route === '/api/stocks') return Promise.resolve(jsonResponse({ stocks: [stocks[0], { ...stocks[1], exchange: 'sh' }], meta: {} }));
+    return referenceFixture(req);
+  }, preferences);
+  const { $, window } = ui;
+  await waitFor(() => $('.stock-name h2')?.textContent === '股票甲' && $('.marker-status').textContent.includes('个触发日'));
+  const reads = ui.requests.filter(req => req.route === '/api/board-indices/markers').length;
+  $('.stock-nav[data-key="000002"]').click();
+  await waitFor(() => $('.stock-name h2')?.textContent === '股票乙');
+  const saved = JSON.parse(window.localStorage.getItem('kline30.chart-reference-markers.v1'));
+  assert.equal(saved.sourceMode, 'stock');
+  assert.deepEqual(saved.boardIds, ['sh:000001']);
+  assert.equal(ui.requests.filter(req => req.route === '/api/board-indices/markers').length, reads);
+  const reopened = setup(t, referenceFixture, saved);
+  await waitFor(() => reopened.$('.marker-source-summary').textContent.includes('默认来源：深证成指'));
+  assert.deepEqual(JSON.parse(reopened.window.localStorage.getItem('kline30.chart-reference-markers.v1')).boardIds, ['sz:399001']);
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
 });
 
 test('amplitude-only markers update intervals, explain flat triggers, reject invalid inputs and restore schemes', async t => {
@@ -590,6 +638,139 @@ test('chart retains candle nodes, gaps and statistics when visibility changes', 
   assert.deepEqual(ui.errors, []);
 });
 
+test('keyboard candle cursor follows the mouse, skips hidden slots, scrolls dates and preserves input shortcuts', async t => {
+  const ui = setup(t), { $, window } = ui;
+  await waitFor(() => $('[data-bar-index]'));
+  const press = (key, options = {}, target = window.document) => {
+    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+    target.dispatchEvent(event); return event;
+  };
+  const label = () => $('.chart-date-cursor-label').textContent;
+  const hover = (date, time) => $(`[data-date="${date}"][data-time="${time}"]`).dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, clientX: 100, clientY: 100 }));
+  const reads = ui.requests.filter(req => req.route === '/api/stocks/000001').length;
+  hover(dates[0], '10:00');
+  $('[data-bar-index="0"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 }));
+  assert.equal($('[data-bar-index="0"]').getAttribute('display'), 'inline');
+  assert.equal(window.document.activeElement, $('.chart-scroll'));
+  assert.equal(press('ArrowRight').defaultPrevented, true);
+  assert.equal(label(), dates[0] + ' 10:30');
+  assert.match($('.tooltip').textContent, /10:30/);
+  window.document.querySelectorAll('.slot-toggle')[1].click();
+  await waitFor(() => $('[data-bar-index="1"]').getAttribute('display') === 'none');
+  hover(dates[0], '10:00'); press('ArrowRight');
+  assert.equal(label(), dates[0] + ' 11:00');
+  assert.equal(press('ArrowRight', {}, $('#stock-search')).defaultPrevented, false);
+  assert.equal(label(), dates[0] + ' 11:00');
+  press('ArrowRight', { ctrlKey: true }); press('ArrowRight', { isComposing: true });
+  assert.equal(label(), dates[0] + ' 11:00');
+  $('#shortcuts-enabled').checked = false; press('ArrowRight');
+  assert.equal(label(), dates[0] + ' 11:00'); $('#shortcuts-enabled').checked = true;
+  $('.range-preset[data-days="1"]').click();
+  await waitFor(() => $('.zoom-size').textContent === '1 / 10 天');
+  hover(dates.at(-1), '10:00'); press('ArrowLeft');
+  assert.equal(label(), dates.at(-2) + ' 15:00');
+  assert.match($('.window-range').textContent, new RegExp(dates.at(-2)));
+  press('ArrowRight'); assert.equal(label(), dates.at(-1) + ' 10:00');
+  press('ArrowRight', { repeat: true }); assert.equal(label(), dates.at(-1) + ' 11:00');
+  $('.candle-color-button[data-color-mode="firstHigh"]').click();
+  await waitFor(() => $('.tooltip').textContent.includes('配色基准：首根最高'));
+  assert.equal(label(), dates.at(-1) + ' 11:00');
+  $('.chart-svg').dispatchEvent(new window.MouseEvent('mouseleave'));
+  assert.equal($('.chart-date-cursor').getAttribute('display'), 'inline');
+  press('Escape'); assert.equal($('.chart-date-cursor').getAttribute('display'), 'none');
+  assert.equal($('.tooltip').style.display, 'none');
+  press('ArrowLeft', { shiftKey: true });
+  await waitFor(() => $('.window-range').textContent.includes(dates.at(-2)));
+  assert.equal($('.chart-date-cursor').getAttribute('display'), 'none');
+  press('ArrowRight', { shiftKey: true });
+  await waitFor(() => $('.window-range').textContent.includes(dates.at(-1)));
+  hover(dates.at(-1), '15:00'); press('ArrowRight');
+  assert.equal(label(), dates.at(-1) + ' 15:00');
+  $('.tooltip-close').click();
+  assert.equal($('.tooltip').style.display, 'none');
+  assert.equal($('.chart-date-cursor').getAttribute('display'), 'none');
+  assert.equal(window.document.activeElement, $('.chart-scroll'));
+  press('ArrowRight'); assert.equal($('.chart-date-cursor').getAttribute('display'), 'inline');
+  $('.hide-all').click(); await waitFor(() => $('[data-bar-index="79"]').getAttribute('display') === 'none');
+  press('ArrowLeft'); assert.equal($('.chart-date-cursor').getAttribute('display'), 'none');
+  assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('pinned candle cursor ignores hover and remains interactive until closed or explicitly relocated', async t => {
+  const ui = setup(t), { $, window } = ui;
+  await waitFor(() => $('[data-bar-index]'));
+  const cursor = $('.chart-date-cursor'), tip = $('.tooltip');
+  const hit = index => $(`[data-bar-index="${index}"]`);
+  const move = (index, x) => hit(index).dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: 100 }));
+  move(0, 100);
+  hit(0).dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 }));
+  const pinnedText = tip.innerHTML;
+  tip.scrollTop = 90;
+  move(0, 101); move(1, 114);
+  $('.chart-svg').dispatchEvent(new window.MouseEvent('mouseleave'));
+  assert.equal(cursor.getAttribute('display'), 'inline');
+  assert.equal(cursor.dataset.cursorTime, '10:00');
+  assert.equal(tip.dataset.pinned, 'true');
+  assert.equal(tip.innerHTML, pinnedText);
+  assert.equal(tip.scrollTop, 90);
+  assert.ok($('.tooltip-close'));
+  hit(1).dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 114, clientY: 100 }));
+  assert.equal(cursor.dataset.cursorTime, '10:30');
+  assert.equal(tip.scrollTop, 0);
+  $('.tooltip-close').click();
+  assert.equal(cursor.getAttribute('display'), 'none');
+  move(0, 100);
+  assert.equal(cursor.dataset.cursorTime, '10:00');
+  assert.equal(tip.dataset.pinned, 'false');
+  assert.equal($('.tooltip-close'), null);
+  $('.chart-svg').dispatchEvent(new window.MouseEvent('mouseleave'));
+  assert.equal(tip.style.display, 'none');
+  assert.deepEqual(ui.errors, []);
+});
+
+test('keyboard cursor resets tooltip scroll for another candle within the current window', async t => {
+  const ui = setup(t), { $, window } = ui;
+  await waitFor(() => $('[data-bar-index]'));
+  const press = key => $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const tip = $('.tooltip');
+  $('[data-bar-index="0"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const range = $('.window-range').textContent;
+  tip.scrollTop = 120; press('ArrowRight');
+  assert.equal($('.chart-date-cursor').dataset.cursorTime, '10:30');
+  assert.equal(tip.scrollTop, 0);
+  assert.equal($('.window-range').textContent, range);
+  tip.scrollTop = 90; press('ArrowLeft');
+  assert.equal($('.chart-date-cursor').dataset.cursorTime, '10:00');
+  assert.equal(tip.scrollTop, 0);
+  tip.scrollTop = 90; press('ArrowLeft');
+  assert.equal(tip.scrollTop, 90, 'the same candle at the history boundary keeps its scroll position');
+  assert.deepEqual(ui.errors, []);
+});
+
+test('keyboard cursor uses only observed candles and starts fresh on another stock', async t => {
+  const ui = setup(t, req => req.route === '/api/stocks/000001' ? Promise.resolve(jsonResponse({ ...stocks[0],
+    bars: [[dates[0], '10:00', 10, 11, 9, 10.5, 100], [dates[0], '11:00', 11, 12, 10, 11.5, 100],
+      [dates[1], '13:30', 12, 13, 11, 12.5, 100], [dates[1], '15:00', 13, 14, 12, 13.5, 100]], meta: {} })) : undefined);
+  const { $, window } = ui;
+  const press = key => window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true }));
+  const label = () => $('.chart-date-cursor-label').textContent;
+  await waitFor(() => $('[data-bar-index]'));
+  $('.range-preset[data-days="1"]').click();
+  await waitFor(() => $('.zoom-size').textContent === '1 / 2 天');
+  press('ArrowRight'); assert.equal(label(), dates[1] + ' 13:30');
+  press('ArrowLeft'); assert.equal(label(), dates[0] + ' 11:00');
+  press('ArrowLeft'); press('ArrowLeft'); assert.equal(label(), dates[0] + ' 10:00');
+  press('ArrowRight'); press('ArrowRight'); press('ArrowRight');
+  assert.equal(label(), dates[1] + ' 15:00');
+  press('ArrowRight'); assert.equal(label(), dates[1] + ' 15:00');
+  $('.stock-nav[data-key="000002"]').click();
+  await waitFor(() => $('.stock-name h2')?.textContent === '股票乙' && $('#app').getAttribute('aria-busy') === 'false');
+  assert.equal($('.chart-date-cursor').getAttribute('display'), 'none');
+  press('ArrowLeft'); assert.equal(label(), dates.at(-1) + ' 15:00');
+  assert.deepEqual(ui.errors, []);
+});
+
 test('daily previous-close lines remain visible when yesterday lies outside candle prices', async t => {
   const bars = dates.slice(0, 2).map(date => [date, '10:00', 11, 12, 10, 11.5, 100]);
   const ui = setup(t, req => req.route === '/api/stocks/000001' ? Promise.resolve(new Response(JSON.stringify({
@@ -786,6 +967,197 @@ test('color depth increases with absolute return and stays fixed when zooming', 
   assert.deepEqual(colors(), before);
   assert.notEqual(colorStop().getAttribute('offset'), beforeOffset);
   assert.equal(colorStop().getAttribute('stop-color'), beforeStopColor);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('chart overlays and every sub-indicator switch without refetching prices and survive scheme restoration', async t => {
+  const ui = setup(t), { $, window } = ui;
+  await waitFor(() => $('.chart-svg [data-bar-index]'));
+  const reads = ui.requests.filter(req => req.route === '/api/stocks/000001').length;
+  const choose = (kind, key) => $(`.${kind}-indicator-button[data-${kind}-mode="${key}"]`).click();
+  for (const [key, count] of [['sma', 4], ['ema', 4], ['wma', 4], ['gmma', 12], ['regression', 1], ['boll', 3], ['none', 0]]) {
+    choose('main', key);
+    await waitFor(() => window.document.querySelectorAll('[data-main-indicator]').length === count);
+    assert.equal($('.main-indicator-button[aria-pressed="true"]').dataset.mainMode, key);
+  }
+  for (const key of ['sma', 'ema', 'gmma', 'regression', 'boll']) {
+    const input = $(`.chart-overlay[data-overlay="${key}"]`);
+    input.checked = true; input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  }
+  await waitFor(() => window.document.querySelectorAll('[data-main-indicator]').length === 24);
+  assert.equal($('.main-indicator-custom').hidden, false);
+  assert.equal(window.document.querySelectorAll('[data-main-indicator^="gmma"]').length, 12);
+  assert.match($('[data-main-indicator="sma60"]').getAttribute('d'), /^M/);
+  const longAverage = $('[data-main-indicator="sma60"]');
+  $('.range-preset[data-days="1"]').click();
+  await waitFor(() => $('.zoom-size').textContent === '1 / 10 天');
+  assert.equal($('[data-main-indicator="sma60"]'), longAverage);
+  assert.match(longAverage.getAttribute('d'), /^M/); // Uses the earlier 59 bars beyond the one-day viewport.
+  for (const [key, lines] of [['macd', 2], ['kdj', 3], ['rsi', 1], ['cci', 1], ['wr', 1], ['obv', 1], ['atr', 1], ['bias', 3], ['volume', 0]]) {
+    choose('sub', key);
+    await waitFor(() => $('[data-sub-indicator]')?.dataset.subIndicator === key);
+    assert.equal(window.document.querySelectorAll('[data-sub-series]').length, lines);
+    assert.equal(window.document.querySelectorAll('[data-volume-bar-index]').length, key === 'volume' ? 8 : 0);
+    assert.equal(window.document.querySelectorAll('[data-sub-empty]').length, 0);
+    for (const line of window.document.querySelectorAll('[data-sub-series]')) assert.ok(!/NaN|Infinity/.test(line.getAttribute('d')));
+    if (key === 'macd') assert.equal(window.document.querySelectorAll('[data-sub-histogram-index]').length, 8);
+    else assert.equal(window.document.querySelectorAll('[data-sub-histogram-index]').length, 0);
+  }
+  choose('sub', 'macd'); $('.candle-color-button[data-color-mode="firstLow"]').click();
+  await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'macd');
+  $('.scheme-name').value = '指标与配色'; $('.scheme-save').click();
+  choose('sub', 'volume'); $('.candle-color-button[data-color-mode="previousClose"]').click();
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $('[data-sub-indicator]').dataset.subIndicator === 'macd');
+  assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'firstLow');
+  assert.equal(window.document.querySelectorAll('.chart-overlay:checked').length, 5);
+  assert.equal(window.document.querySelectorAll('[data-main-indicator]').length, 24);
+  assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads + 1); // Scheme restores fresh prices.
+  $('.stock-nav[data-key="000002"]').click();
+  await waitFor(() => $('.stock-name h2')?.textContent === '股票乙' && $('[data-sub-indicator]').dataset.subIndicator === 'macd');
+  assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'firstLow');
+  assert.equal(window.document.querySelectorAll('[data-main-indicator]').length, 24);
+  $('.indicator-periods').value = '0,5'; $('.indicator-apply').click();
+  assert.match($('.indicator-status').textContent, /周期/);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v1')).periods, [5, 10, 20, 60]);
+  $('.indicator-periods').value = '3，6'; $('.indicator-regression-period').value = '6'; $('.indicator-apply').click();
+  await waitFor(() => $('[data-main-indicator="sma3"]'));
+  assert.equal($('[data-main-indicator="sma60"]'), null);
+  assert.equal(window.document.querySelectorAll('[data-main-indicator]').length, 20);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('indicator buttons handle keyboard focus without moving the stock or cursor and preserve parameter drafts', async t => {
+  const ui = setup(t), { $, window } = ui;
+  await waitFor(() => $('[data-bar-index]'));
+  const reads = ui.requests.filter(req => req.route === '/api/stocks/000001').length;
+  const main = $('.main-indicator-button[data-main-mode="none"]');
+  main.focus();
+  const next = new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+  main.dispatchEvent(next);
+  assert.equal(next.defaultPrevented, true);
+  assert.equal(window.document.activeElement.dataset.mainMode, 'sma');
+  assert.equal($('.chart-date-cursor').getAttribute('display'), 'none');
+  assert.equal(window.document.querySelectorAll('.indicator-options[aria-label="主图指标"] button[tabindex="0"]').length, 1);
+  assert.equal($('.indicator-advanced').open, false);
+  $('.indicator-advanced').open = true;
+  $('.indicator-periods').value = '3,6'; $('.indicator-regression-period').value = '7';
+  $('.main-indicator-button[data-main-mode="wma"]').click();
+  const volume = $('.sub-indicator-button[data-sub-mode="volume"]');
+  volume.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement.dataset.subMode, 'rsi');
+  assert.equal($('.stock-name h2').textContent, '股票甲');
+  assert.equal($('.indicator-periods').value, '3,6');
+  assert.equal($('.indicator-regression-period').value, '7');
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v1')).periods, [5, 10, 20, 60]);
+  $('.indicator-apply').click(); await waitFor(() => $('[data-main-indicator="wma3"]'));
+  assert.equal(window.document.querySelectorAll('[data-main-indicator]').length, 2);
+  $('.indicator-reset').click();
+  await waitFor(() => $('.indicator-legend').hidden && $('[data-sub-indicator]').dataset.subIndicator === 'volume');
+  assert.equal($('.main-indicator-button[aria-pressed="true"]').dataset.mainMode, 'none');
+  assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'previousClose');
+  assert.equal($('.indicator-periods').value, '5,10,20,60');
+  assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('daily record backgrounds retain history across hiding and zooming and persist independent display choices', async t => {
+  const ui = setup(t), { $, window } = ui;
+  await waitFor(() => $('.chart-svg [data-record-type="high"]'));
+  const reads = ui.requests.filter(req => req.route === '/api/stocks/000001').length;
+  assert.equal($('.record-legend').hidden, false);
+  assert.equal(window.document.querySelectorAll('.chart-svg [data-record-type="high"]').length, 5);
+  const day = dates.at(-1), key = `[data-record-day="${day}"][data-record-type="high"]`;
+  const band = $(key), opacity = band.getAttribute('fill-opacity');
+  assert.equal(band.dataset.recordPeriod, '5');
+  const hover = () => $(`[data-date="${day}"][data-time="11:00"]`).dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+  hover(); assert.match($('.tooltip').textContent, /新高（5日）/);
+  $('.slot-toggle').click(); $('.range-preset[data-days="1"]').click();
+  await waitFor(() => $('.zoom-size').textContent === '1 / 10 天');
+  assert.equal($(key), band);
+  assert.equal(band.getAttribute('fill-opacity'), opacity);
+  assert.ok(Number(band.getAttribute('width')) > 1000);
+  $('.sub-indicator-button[data-sub-mode="macd"]').click();
+  await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'macd');
+  assert.equal($(key), band);
+  const change = input => { input.checked = !input.checked; input.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  change($('.record-period[data-record-period="5"]'));
+  await waitFor(() => !$(key));
+  change($('.record-period[data-record-period="5"]'));
+  await waitFor(() => $(key));
+  change($('.record-type[data-record-type="high"]'));
+  await waitFor(() => !$(key)); hover(); assert.doesNotMatch($('.tooltip').textContent, /日背景/);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v1')).records.types, ['low', 'volumeLow', 'volumeHigh']);
+  change($('.record-enabled'));
+  await waitFor(() => $('.record-legend').hidden);
+  $('.indicator-reset').click();
+  await waitFor(() => $(key) && !$('.record-legend').hidden);
+  assert.equal($('.record-enabled').checked, true);
+  assert.equal(window.document.querySelectorAll('.record-type:checked').length, 4);
+  assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('first-high and first-low candle colors use the same baseline in body, wick, volume, and tooltip', async t => {
+  const ui = setup(t), { $, window } = ui;
+  await waitFor(() => $('.chart-svg [data-bar-index]'));
+  const volumeColor = index => $(`[data-volume-bar-index="${index}"]`).getAttribute('stroke');
+  const previousColor = volumeColor(1);
+  const body = $('[data-candle-body-index="1"]');
+  assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'previousClose');
+  const priceRequests = () => ui.requests.filter(req => req.route === '/api/stocks/000001').length;
+  const reads = priceRequests();
+  $('.candle-color-button[data-color-mode="firstHigh"]').click();
+  await waitFor(() => body.dataset.colorReferenceKind === 'firstHigh');
+  assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'firstHigh');
+  assert.match($('.candle-color-rule').textContent, /其余比首根最高价/);
+  assert.equal(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v1')).colorMode, 'firstHigh');
+  assert.equal($('[data-candle-body-index="0"]').dataset.colorReferenceValue, '10');
+  assert.equal(body.dataset.colorReferenceValue, '10.1');
+  const paintId = body.getAttribute('fill').slice(5, -1);
+  assert.equal($(`[id="${paintId}"]`).dataset.colorReferenceValue, '10.1');
+  assert.equal($('[data-candle-wick-index="1"]').getAttribute('stroke'), body.getAttribute('fill'));
+  assert.notEqual(volumeColor(1), previousColor);
+  let rgb = [1, 3, 5].map(offset => parseInt(volumeColor(1).slice(offset, offset + 2), 16));
+  assert.ok(rgb[1] > rgb[0]);
+  $('[data-bar-index="1"]').dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, clientX: 100, clientY: 100 }));
+  assert.match($('.tooltip').textContent, /配色基准：首根最高 10.10/);
+  $('.slot-toggle').click(); await waitFor(() => $('[data-bar-index="0"]').getAttribute('display') === 'none');
+  assert.equal(body.dataset.colorReferenceValue, '10.1'); // A hidden first candle is still the reference.
+  $('.candle-color-button[data-color-mode="firstLow"]').click();
+  await waitFor(() => body.dataset.colorReferenceKind === 'firstLow');
+  assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'firstLow');
+  assert.match($('.candle-color-rule').textContent, /其余比首根最低价/);
+  assert.equal(body.dataset.colorReferenceValue, '9.95');
+  rgb = [1, 3, 5].map(offset => parseInt(volumeColor(1).slice(offset, offset + 2), 16));
+  assert.ok(rgb[0] > rgb[1]);
+  assert.equal($('[data-candle-body-index="0"]').dataset.colorReferenceKind, 'previousClose');
+  $('.candle-color-button[data-color-mode="previousClose"]').click();
+  await waitFor(() => body.dataset.colorReferenceKind === 'previousClose');
+  assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'previousClose');
+  assert.equal(priceRequests(), reads);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('missing 10:00 candles remain gray and short indicator history shows an explicit empty state', async t => {
+  const ui = setup(t, req => req.route === '/api/stocks/000001' ? Promise.resolve(jsonResponse({ ...stocks[0],
+    bars: [[dates[0], '10:30', 10, 11, 9, 10.5, 100], [dates[0], '11:00', 10.5, 12, 10, 11, 100]],
+    previousCloses: { [dates[0]]: { date: `${year}-01-02`, close: 10 } }, meta: {} })) : undefined);
+  const { $, window } = ui;
+  await waitFor(() => $('[data-candle-body-index="0"]'));
+  for (const mode of ['firstHigh', 'firstLow']) {
+    $(`.candle-color-button[data-color-mode="${mode}"]`).click();
+    await waitFor(() => $('[data-candle-body-index="0"]').dataset.colorReferenceKind === mode);
+    assert.equal($('[data-candle-body-index="0"]').getAttribute('fill'), '#91a1b8');
+    assert.equal($('[data-volume-bar-index="0"]').getAttribute('stroke'), '#91a1b8');
+    assert.equal($('[data-first-bar-reference-day]'), null);
+    $('[data-bar-index="0"]').dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, clientX: 100, clientY: 100 }));
+    assert.match($('.tooltip').textContent, /配色基准：首根.*缺失（灰色）/);
+  }
+  $('.sub-indicator-button[data-sub-mode="macd"]').click();
+  await waitFor(() => $('[data-sub-empty="macd"]'));
+  assert.match($('[data-sub-empty]').textContent, /样本不足/);
+  assert.equal(window.document.querySelectorAll('[data-sub-histogram-index]').length, 0);
   assert.deepEqual(ui.errors, []);
 });
 

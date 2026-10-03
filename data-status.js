@@ -11,9 +11,10 @@ window.KlineDataStatus = (() => {
     const daily = records.get(context.view === "chart" ? "daily:" + context.stock : "period");
     const board = records.get("board:" + context.board);
     const factor = context.view === "chart" ? daily?.factorFetchedAt ? daily : minute : daily;
+    const factorWarning = [...new Set([factor?.factorWarning, context.view === "chart" ? minute?.factorWarning : null].filter(Boolean))].join(" ");
     const groups = [["分钟行情", minute], ["个股日线", daily], ["参考指数", board]];
     root.querySelector("summary").textContent = "数据状态 · 行情截至 " + (minute?.dataEnd || "等待加载") + (minute?.status === "running" ? " · 刷新中" : "");
-    root.querySelector(".data-status-grid").innerHTML = groups.map(([label, item]) => `<div><strong>${label}</strong><span>截至 ${esc(item?.dataEnd)}</span><small>${esc(item?.status === "running" ? "刷新中" : item?.error || item?.notice || (item ? "已加载" : "等待加载"))}</small><small>文件/缓存更新 ${esc(item?.localUpdatedAt || item?.updatedAt)}</small></div>`).join("") + `<div><strong>复权因子</strong><span>${esc(factor?.factorFetchedAt || "尚未获取 / 当前口径无需复权")}</span><small>${esc(factor?.factorWarning || factor?.warnings?.join(" ") || (factor?.factorCache ? "使用有效缓存" : factor?.factorFetchedAt ? "已同步" : ""))}</small></div>`;
+    root.querySelector(".data-status-grid").innerHTML = groups.map(([label, item]) => `<div><strong>${label}</strong><span>截至 ${esc(item?.dataEnd)}</span><small>${esc(item?.status === "running" ? "刷新中" : item?.error || item?.notice || (item ? "已加载" : "等待加载"))}</small>${item?.incompleteBars > 0 ? `<small>已略过 ${esc(item.incompleteBars)} 个不完整30分钟区间</small>` : ""}<small>文件/缓存更新 ${esc(item?.localUpdatedAt || item?.updatedAt)}</small></div>`).join("") + `<div><strong>复权因子</strong><span>${esc(factor?.factorFetchedAt || "尚未获取 / 当前口径无需复权")}</span><small>${esc(factorWarning || factor?.warnings?.join(" ") || (factor?.factorCache ? "使用有效缓存" : factor?.factorFetchedAt ? "已同步" : ""))}</small></div>`;
   }
   function observe(path, data) {
     if (!data || typeof data !== "object") return;
