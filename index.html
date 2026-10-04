@@ -6,6 +6,19 @@
   <meta name="color-scheme" content="dark">
   <title>30分钟K线分析</title>
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // A stale local service can serve the HTML but reject newly added scripts.
+    document.addEventListener("DOMContentLoaded", () => {
+      if (window.KlineAppReady) return;
+      const root = document.getElementById("app"), status = document.getElementById("load-status");
+      if (!root) return;
+      root.setAttribute("aria-busy", "false");
+      root.innerHTML = '<section class="state-panel" role="alert"><h2>页面初始化失败</h2><p>页面文件未能完整加载，行情服务可能仍在运行旧版本。请重启本机行情服务，再重新加载页面。</p><button class="btn startup-retry" type="button">重新加载页面</button></section>';
+      root.querySelector(".startup-retry").addEventListener("click", () => location.reload());
+      if (status) status.textContent = "页面初始化失败";
+      document.getElementById("stock-list")?.setAttribute("aria-busy", "false");
+    }, { once: true });
+  </script>
   <script src="request-client.js" defer></script>
   <script src="data-status.js" defer></script>
   <script src="exports.js" defer></script>
@@ -16,12 +29,18 @@
   <script src="market-stats.js" defer></script>
   <script src="daily-returns.js" defer></script>
   <script src="chart-markers.js" defer></script>
+  <script src="indicator-parameters.js" defer></script>
   <script src="chart-indicators.js" defer></script>
+  <script src="indicator-parameter-editor.js" defer></script>
+  <script src="chart-costs.js" defer></script>
+  <script src="trading-engine.js" defer></script>
+  <script src="trading-system.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="layout">
     <aside id="stock-navigation" class="sidebar" aria-label="股票导航">
+      <button class="btn sidebar-close" data-close-sidebar="left" type="button" aria-label="关闭股票导航">关闭 ×</button>
       <div class="brand"><span class="brand-mark" aria-hidden="true">▥</span><div><strong>K线研究台</strong><small>30 MINUTE ANALYSIS</small></div></div>
       <div class="nav-heading"><h2>股票列表</h2><span id="stock-count" class="badge">—</span></div>
       <label class="search-label" for="stock-search">搜索股票</label>
@@ -46,43 +65,54 @@
     <main class="workspace">
       <div class="workspace-grid">
         <div class="workspace-content">
+          <div id="layout-controls-home"><label id="fallback-period-label">价格走势周期 <select id="fallback-chart-period" disabled></select></label><div class="layout-controls" role="group" aria-label="侧栏显示设置"><button id="toggle-left-sidebar" type="button" class="btn" aria-label="左侧栏" aria-controls="stock-navigation" aria-pressed="true"><span class="layout-control-full">← 左侧栏</span><span class="layout-control-short" aria-hidden="true">股票</span></button><button id="toggle-right-sidebar" type="button" class="btn" aria-label="右侧栏" aria-controls="chart-tools" aria-pressed="true"><span class="layout-control-full">右侧栏 →</span><span class="layout-control-short" aria-hidden="true">设置</span></button></div></div>
           <div id="app" aria-busy="true">
             <section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载行情数据</h2><p>数据准备好后，将显示股票导航、K线及统计指标。</p></section>
           </div>
+          <section id="trading-system" aria-label="交易系统" hidden></section>
           <section id="market-statistics" aria-label="全市场时段统计" hidden></section>
           <noscript><p class="state-panel">请启用 JavaScript 以加载行情数据和图表。</p></noscript>
         </div>
         <aside id="chart-tools" class="workspace-tools" aria-label="图表设置与筛选">
-          <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">个股图表</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">全市场时段统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
-          <div class="data-toolbar"><div><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 加入自选</button><label for="adjustment">复权方式</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新行情</button><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键 <kbd aria-hidden="true">?</kbd></button></div></div>
-          <section id="chart-indicators" class="panel chart-settings" aria-label="图表指标与配色"></section>
+          <button class="btn sidebar-close" data-close-sidebar="right" type="button" aria-label="关闭图表设置">关闭 ×</button>
+          <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">个股图表</button><button type="button" class="btn" data-view="trading" aria-pressed="false" aria-controls="trading-system">交易系统</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">全市场统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
+          <div class="data-toolbar"><div><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 加入自选</button><label for="adjustment">复权方式</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新行情</button><button id="resume-chart-shortcuts" class="btn" type="button" aria-controls="app" title="启用快捷键并返回图表">键盘控制：已开启</button><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键 <kbd aria-hidden="true">?</kbd></button></div></div>
+          <section id="chart-indicators" class="chart-settings" aria-label="图表指标与配色"></section>
+          <section id="trading-settings" class="panel" aria-label="交易策略配置" hidden></section>
           <section id="chart-reference-markers" class="panel reference-markers" aria-label="参考指数触发日竖线"></section>
-          <section id="research-tools" class="research-toolbar" aria-label="研究方案"></section>
+          <details class="panel research-panel"><summary>研究方案</summary><section id="research-tools" class="research-toolbar" aria-label="研究方案"></section></details>
           <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
         </aside>
       </div>
     </main>
   </div>
-  <div class="layout-controls" role="group" aria-label="侧栏显示设置"><span>布局</span><button id="toggle-left-sidebar" type="button" class="btn" aria-controls="stock-navigation" aria-pressed="true">左侧栏</button><button id="toggle-right-sidebar" type="button" class="btn" aria-controls="chart-tools" aria-pressed="true">右侧栏</button></div>
+  <button id="sidebar-backdrop" type="button" aria-label="关闭侧栏" tabindex="-1" hidden></button>
   <dialog id="shortcut-help" aria-labelledby="shortcut-title" aria-describedby="shortcut-note">
     <header class="shortcut-heading"><h2 id="shortcut-title">键盘快捷键</h2><button id="close-shortcuts" type="button" class="btn" autofocus>关闭 <kbd aria-hidden="true">Esc</kbd></button></header>
-    <p id="shortcut-note" class="section-note">按键随当前视图生效，无需先点击图表。输入框、下拉框、输入法组词和此说明打开时，操作快捷键暂停。统计页不改变图表的时段显隐状态。</p>
+    <p id="shortcut-note" class="section-note">按键随当前视图生效，无需先点击图表。文本输入、下拉框编辑、输入法组词和此说明打开时，操作快捷键暂停。鼠标完成下拉选择、拖动日期滑块或点击周期、指标、分析页签后，继续控制图表。Tab进入控件时保留原生导航，下拉框按Enter确认，图表页按Esc退出控件或按钮组。复选框不暂停快捷键；键盘操作日期滑块时，方向键调整日期。统计页不改变图表的时段显隐状态。</p>
     <div class="shortcut-grid">
+      <section><h3>交易系统</h3><p class="section-note">沿用图表的股票、周期、缩放与游标快捷键。<kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd>运行回测；<kbd>E</kbd>打开策略参数。编辑时按<kbd>Esc</kbd>返回图表并保留草稿；输入法组词时不触发回测。</p></section>
       <section><h3>个股图表 · 股票与时段</h3><dl class="shortcut-list">
-        <div><dt><kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>上一只 / 下一只股票</dd></div>
-        <div><dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>切换对应时段显示 / 隐藏</dd></div>
+        <div><dt><kbd>PgUp</kbd> / <kbd>PgDn</kbd></dt><dd>上一只 / 下一只股票</dd></div>
+        <div><dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>5、15、30、60、120分钟，日、周、月线</dd></div>
+        <div><dt><kbd>Shift</kbd> + <kbd>1</kbd> – <kbd>8</kbd></dt><dd>切换前8个时段显示 / 隐藏</dd></div>
+        <div><dt><kbd>T</kbd></dt><dd>展开并定位时段选择；其他时段可用Tab选择</dd></div>
         <div><dt><kbd>A</kbd> / <kbd>H</kbd></dt><dd>全部显示 / 全部隐藏</dd></div>
         <div><dt><kbd>R</kbd></dt><dd>刷新当前股票行情</dd></div>
       </dl><p class="section-note">按当前自选、分类、搜索及市场筛选结果切换，自动跨页；时段编号按图表下方从左到右的顺序。</p></section>
       <section><h3>个股图表 · 日期与缩放</h3><dl class="shortcut-list">
         <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>游标前后移动1根K线，自动跳过隐藏时段并滚动窗口</dd></div>
-        <div><dt><kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dt><dd>日期窗口向前 / 向后移动1个交易日</dd></div>
+        <div><dt><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dt><dd>快速移动10根可见K线；长按连续移动，到历史边界停止</dd></div>
+        <div><dt><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dt><dd>快速移动50根可见K线；保持缩放，自动滚动窗口</dd></div>
+        <div><dt><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Home</kbd> / <kbd>End</kbd></dt><dd>游标定位已载入历史的首根 / 末根可见K线，保持缩放</dd></div>
+        <div><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>前 / 后交易日的同一时段；缺失时跳过，周/月线按周/月</dd></div>
+        <div><dt><kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dt><dd>平移1天，周/月线按周/月</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>关闭K线游标及悬浮数据</dd></div>
-        <div><dt><kbd>PgUp</kbd> / <kbd>PgDn</kbd></dt><dd>向前 / 向后移动10个交易日</dd></div>
-        <div><dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>最早数据 / 最新数据</dd></div>
-        <div><dt><kbd>+</kbd> / <kbd>−</kbd></dt><dd>放大 / 缩小范围（= 也可放大）</dd></div>
-        <div><dt><kbd>0</kbd></dt><dd>恢复最近60个交易日</dd></div>
-      </dl></section>
+        <div><dt><kbd>Shift</kbd> + <kbd>PgUp</kbd> / <kbd>PgDn</kbd></dt><dd>向前 / 向后平移10天，周/月线按周/月</dd></div>
+        <div><dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>日期窗口平移至最早 / 最新数据</dd></div>
+        <div><dt><kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>放大 / 缩小范围；+、−也可缩放</dd></div>
+        <div><dt><kbd>0</kbd></dt><dd>恢复默认范围：日线480个交易日，其余周期最近60个日期区间</dd></div>
+      </dl><p class="section-note">方括号只查找实际存在的同一时段K线；无游标时，]从窗口首根、[从末根开始。</p></section>
       <section><h3>全市场统计 · 分段与对比</h3><dl class="shortcut-list">
         <div><dt><kbd>A</kbd> / <kbd>B</kbd></dt><dd>定位对比区间 A / B，有分段时定位分段选择</dd></div>
         <div><dt><kbd>C</kbd> / <kbd>X</kbd></dt><dd>比较 A / B，或交换两个区间</dd></div>
@@ -92,11 +122,23 @@
         <div><dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>切回30分钟排名，查看10:00至15:00对应时段</dd></div>
         <div><dt><kbd>/</kbd> / <kbd>R</kbd></dt><dd>搜索排名 / 刷新全市场统计</dd></div>
       </dl></section>
-      <section><h3>搜索与帮助</h3><dl class="shortcut-list">
+      <section><h3>个股图表 · 指标与显示</h3><dl class="shortcut-list">
+        <div><dt><kbd>M</kbd> / <kbd>I</kbd></dt><dd>循环主图单指标 / 副图指标</dd></div>
+        <div><dt><kbd>C</kbd></dt><dd>循环K线配色</dd></div>
+        <div><dt><kbd>Shift</kbd> + <kbd>M</kbd> / <kbd>I</kbd> / <kbd>C</kbd></dt><dd>反向循环对应指标或配色</dd></div>
+        <div><dt><kbd>E</kbd></dt><dd>展开右侧设置并编辑当前周期的指标参数；Enter应用，Esc退出编辑</dd></div>
+        <div><dt><kbd>B</kbd> / <kbd>Shift</kbd> + <kbd>B</kbd></dt><dd>副图切到区间涨幅 / 成交量，保留参数及主图叠加</dd></div>
+        <div><dt><kbd>P</kbd> / <kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>向后 / 向前切换窗口分析：每日涨跌、价格缺口、时段统计</dd></div>
+        <div><dt><kbd>D</kbd></dt><dd>显示 / 隐藏日背景</dd></div>
+        <div><dt><kbd>F</kbd></dt><dd>加入 / 移出自选</dd></div>
+      </dl><p class="section-note">主图循环按单指标选择；多指标组合可在右侧配置。窄屏参数面板按Esc关闭，保留未应用的输入。</p></section>
+      <section><h3>侧栏、视图与帮助</h3><dl class="shortcut-list">
+        <div><dt><kbd>L</kbd> / <kbd>S</kbd></dt><dd>开关左侧股票栏 / 右侧设置栏</dd></div>
+        <div><dt><kbd>V</kbd></dt><dd>切换个股图表 / 全市场统计</dd></div>
         <div><dt><kbd>/</kbd></dt><dd>图表页搜索股票；统计页搜索排名</dd></div>
         <div><dt><kbd>Enter</kbd></dt><dd>搜索框中打开第一个结果</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>清空并退出搜索 / 关闭此说明</dd></div>
-        <div><dt><kbd>?</kbd></dt><dd>打开快捷键说明（Shift + /）</dd></div>
+        <div><dt><kbd>?</kbd> / <kbd>F1</kbd></dt><dd>打开快捷键说明</dd></div>
       </dl></section>
     </div>
     <label class="shortcut-setting"><input id="shortcuts-enabled" type="checkbox" checked> 启用键盘快捷键</label>

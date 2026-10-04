@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import socket
 import time
 import uuid
 from runtime_support import configure_logging, request_context
@@ -17,7 +19,20 @@ from period_stats import PeriodStats
 from period_metrics import difference, INDEX_FIELDS
 from segment_search import SegmentSearch
 
+
+class LocalHTTPServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR can let an unrelated server receive our requests.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
 STATIC = {"/exports.js": ("exports.js", "text/javascript"),
+          "/trading-engine.js": ("trading-engine.js", "text/javascript"),
+          "/trading-system.js": ("trading-system.js", "text/javascript"),
+          "/trading-worker.js": ("trading-worker.js", "text/javascript"),
           "/research-tools.js": ("research-tools.js", "text/javascript"),
           "/request-client.js": ("request-client.js", "text/javascript"),
           "/data-status.js": ("data-status.js", "text/javascript"),
@@ -28,6 +43,9 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/daily-returns.js": ("daily-returns.js", "text/javascript"),
           "/chart-markers.js": ("chart-markers.js", "text/javascript"),
           "/chart-indicators.js": ("chart-indicators.js", "text/javascript"),
+          "/indicator-parameters.js": ("indicator-parameters.js", "text/javascript"),
+          "/indicator-parameter-editor.js": ("indicator-parameter-editor.js", "text/javascript"),
+          "/chart-costs.js": ("chart-costs.js", "text/javascript"),
           "/segment-search.js": ("segment-search.js", "text/javascript"),
           "/styles.css": ("styles.css", "text/css")}
 
@@ -189,16 +207,28 @@ def make_handler(provider, statistics=None, periods=None):
                 elif parsed.path.startswith("/api/stocks/"):
                     key = parsed.path.removeprefix("/api/stocks/")
                     daily = key.endswith("/daily-returns")
+                    chips = key.endswith("/chip-costs")
                     if daily:
                         key = key.removesuffix("/daily-returns")
+                    elif chips:
+                        key = key.removesuffix("/chip-costs")
                     if len(key) != 6 or not key.isascii() or not key.isdigit():
                         self.json(404, {"error": "股票不存在。"})
                         return
                     query = parse_qs(parsed.query)
                     year = int(query.get("year", [str(now().year)])[0])
                     mode = query.get("adjust", ["qfq"])[0]
-                    method = provider.daily_returns if daily else provider.stock
-                    self.json(200, method(key, year, mode, query.get("refresh") == ["1"]))
+                    method = provider.chip_costs if chips else provider.daily_returns if daily else provider.stock
+                    period = query.get("period", ["30"])[0]
+                    options = {}
+                    if chips:
+                        options = {"anchor_date": query.get("anchorDate", [None])[0], "source": query.get("source", ["local"])[0],
+                                   "lookback": int(query.get("lookback", ["120"])[0])}
+                    elif daily and "historyDays" in query:
+                        options = {"history_days": int(query["historyDays"][0])}
+                    elif not daily and period != "30":
+                        options = {"period": period}
+                    self.json(200, method(key, year, mode, query.get("refresh") == ["1"], **options))
                 else:
                     self.json(404, {"error": "页面不存在。"})
             except KeyError:
@@ -221,7 +251,10 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     provider = MarketData()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(provider))
+    try:
+        server = LocalHTTPServer(("127.0.0.1", args.port), make_handler(provider))
+    except OSError as exc:
+        raise SystemExit(f"无法启动本机行情服务，端口{args.port}可能已被占用；请关闭重复服务或使用 --port 指定其他端口。") from exc
     print(f"K线研究台：http://127.0.0.1:{args.port} · 通达信 {provider.home}", flush=True)
     try:
         server.serve_forever()

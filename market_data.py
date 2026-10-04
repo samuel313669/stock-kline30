@@ -20,6 +20,8 @@ EXCHANGES = {"sh": "上海", "sz": "深圳", "bj": "北京"}
 PATTERNS = {"sh": r"6[08]\d{4}", "sz": r"(?:00[0-3]|30[01])\d{3}", "bj": r"(?:92|83|87|88|43)\d{4}"}
 ADJUSTMENTS = {"qfq": "前复权", "hfq": "后复权", "none": "不复权"}
 ENDS = (600, 630, 660, 690, 810, 840, 870, 900)
+MINUTE_PERIODS = (5, 15, 30, 60, 120)
+CHART_PERIODS = {str(value) for value in MINUTE_PERIODS} | {"day", "week", "month"}
 
 
 class DataError(Exception):
@@ -62,12 +64,15 @@ def read_tnf(path, exchange, *, pattern=None):
     return rows
 
 
-def read_minute_bars(path, year, as_of=None, metadata=None):
-    """Aggregate six complete, unadjusted 5-minute records per 30-minute candle.
+def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30):
+    """Aggregate complete, unadjusted 5-minute records within trading sessions.
 
     Modern TDX .lc5 stores float OHLC, float amount and uint32 volume (shares).
     Do not bridge missing 5-minute intervals or fabricate an unfinished candle.
     """
+    if minutes not in MINUTE_PERIODS:
+        raise DataError("分钟周期仅支持5、15、30、60、120分钟。")
+    ends = (*range(570 + minutes, 691, minutes), *range(780 + minutes, 901, minutes))
     as_of = as_of or now()
     if metadata is not None:
         metadata["nextRecordAt"] = None
@@ -100,11 +105,11 @@ def read_minute_bars(path, year, as_of=None, metadata=None):
         points[(day.isoformat(), minute)] = (o, h, low, c, volume)
     buckets = {}
     for (day, minute), values in sorted(points.items()):
-        end = next(end for end in ENDS if minute <= end)
+        end = next(end for end in ends if minute <= end)
         buckets.setdefault((day, end), {})[minute] = values
     bars, incomplete = [], 0
     for (day, end), points_in_bar in sorted(buckets.items()):
-        expected = list(range(end - 25, end + 1, 5))
+        expected = list(range(end - minutes + 5, end + 1, 5))
         if sorted(points_in_bar) != expected:
             incomplete += 1
             continue
@@ -126,8 +131,10 @@ def adjust_bars(bars, factors, adjustment):
 
 class MarketData:
     def __init__(self, home=None, cache_dir=None):
+        from chip_costs import ChipCosts
         self.home = Path(home) if home else find_tdx_home()
         self.cache_dir = Path(cache_dir) if cache_dir else ROOT / ".cache" / "factors"
+        self.chip_store = ChipCosts(self)
         self._catalog = None
         self._catalog_signature = None
         self._catalog_lock = threading.Lock()
@@ -236,7 +243,11 @@ class MarketData:
         finally:
             lock.release()
 
-    def daily_returns(self, key, year=None, adjustment="qfq", refresh=False):
+    def chip_costs(self, key, year=None, adjustment="qfq", refresh=False, anchor_date=None, source="local", lookback=120):
+        as_of = now()
+        return self.chip_store.load(key, year or as_of.year, adjustment, anchor_date, refresh, as_of, source, lookback)
+
+    def daily_returns(self, key, year=None, adjustment="qfq", refresh=False, history_days=None):
         from board_indices import parse_daily
         as_of = now()
         year = year or as_of.year
@@ -249,7 +260,7 @@ class MarketData:
         cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
         try:
             stat = path.stat()
-            rows = parse_daily(path.read_bytes(), cutoff, since=dt.date(year, 1, 1))
+            rows = self._parse_daily_history(path.read_bytes(), cutoff, history_days) if history_days is not None else parse_daily(path.read_bytes(), cutoff, since=dt.date(year, 1, 1))
             after = path.stat()
             if (stat.st_size, stat.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                 raise DataError("个股日线正在更新，请重试。")
@@ -266,7 +277,7 @@ class MarketData:
             meta.update(details)
         result = []
         for i, row in enumerate(rows):
-            if row["date"] < f"{year}-01-01":
+            if (history_days is None and row["date"] < f"{year}-01-01") or (history_days is not None and i < len(rows) - history_days):
                 continue
             prev = rows[i - 1] if i else None
             value = None
@@ -282,25 +293,58 @@ class MarketData:
                            "returnRatio": [str(value.numerator), str(value.denominator)] if value is not None else None,
                            "reason": None if prev else "缺少前一条有效个股日线收盘"})
         meta["validDays"] = sum(r["returnPct"] is not None for r in result)
+        if history_days is not None:
+            meta.update(historyDays=history_days, loadedDays=len(result), dataStart=result[0]["date"] if result else None)
         return {**stock, "rows": result, "meta": meta}
 
-    def _previous_closes(self, stock, bars, as_of):
+    @staticmethod
+    def _parse_daily_history(blob, cutoff, history_days):
+        from board_indices import parse_daily
+        if type(history_days) is not int or not 1 <= history_days <= 960:
+            raise DataError("日线历史范围须为1—960个交易日。")
+        if len(blob) % 32:
+            raise DataError("个股日线文件正在写入或不完整，请更新通达信日线后重试。")
+        dates = set()
+        for packed, in struct.iter_unpack("<I28x", blob):
+            try:
+                day = dt.date(packed // 10000, packed // 100 % 100, packed % 100)
+            except ValueError:
+                raise DataError("个股日线文件含无效日期。") from None
+            if day <= cutoff:
+                dates.add(day)
+        ordered = sorted(dates)
+        since = ordered[max(0, len(ordered) - history_days - 1)] if ordered else cutoff
+        # One preceding record supplies a reliable baseline for the first candle.
+        return parse_daily(blob, cutoff, since=since)[-history_days - 1:]
+
+    def _daily_rows(self, stock, as_of, history_days=None):
+        from board_indices import parse_daily
+        path = self.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{stock['key']}.day"
+        before = path.stat()
+        cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
+        try:
+            blob = path.read_bytes()
+            daily = self._parse_daily_history(blob, cutoff, history_days) if history_days is not None else parse_daily(blob, cutoff, since=dt.date(as_of.year, 1, 1))
+        except DataError as exc:
+            raise DataError(str(exc).replace("指数", "个股")) from None
+        after = path.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise DataError("个股日线正在更新，请稍后重试。")
+        return daily, path
+
+    def _previous_closes(self, stock, bars, as_of, daily=None):
         """Use the preceding trading day's close, including the year boundary.
 
         Daily closes take precedence; a complete 15:00 minute candle is usable
         when daily files are unavailable. An unfinished prior day stays unknown.
         """
-        from board_indices import parse_daily
         closes = {bar[0]: bar[5] for bar in bars if bar[1] == "15:00"}
         dates = {bar[0] for bar in bars}
-        path = self.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{stock['key']}.day"
+        prices = {}
         try:
-            before = path.stat()
-            cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
-            daily = parse_daily(path.read_bytes(), cutoff, since=dt.date(as_of.year, 1, 1))
-            after = path.stat()
-            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                raise DataError("个股日线正在更新。")
+            if daily is None:
+                daily, _ = self._daily_rows(stock, as_of)
+            prices = {row["date"]: {field: row[field] / 100 for field in ("open", "high", "low")} for row in daily}
             closes.update({row["date"]: row["close"] / 100 for row in daily})
             dates.update(row["date"] for row in daily)
         except (OSError, DataError):
@@ -310,27 +354,85 @@ class MarketData:
         bar_dates = {bar[0] for bar in bars}
         for day in sorted(dates):
             if day in bar_dates:
-                result[day] = {"date": previous, "close": closes.get(previous)}
+                result[day] = {"date": previous, "close": closes.get(previous),
+                               **{field: prices.get(previous, {}).get(field) for field in ("open", "high", "low")}}
             previous = day
         return result
 
-    def stock(self, key, year=None, adjustment="qfq", refresh=False):
+    def _adjust_with_baselines(self, stock, bars, previous_closes, year, adjustment, refresh):
+        if adjustment == "none":
+            return bars, {}
+        bar_dates = {bar[0] for bar in bars}
+        baseline_dates = {value["date"] for value in previous_closes.values() if value["close"] is not None}
+        try:
+            factors, factor_meta = self.factors(stock["code"], year, bar_dates | baseline_dates, refresh)
+        except DataError:
+            if not baseline_dates - bar_dates:
+                raise
+            factors, factor_meta = self.factors(stock["code"], year, bar_dates, refresh=False)
+        anchor = factors[bars[-1][0]] if adjustment == "qfq" else 1
+        for value in previous_closes.values():
+            factor = factors.get(value["date"])
+            for field in ("open", "high", "low", "close"):
+                value[field] = round(value[field] * factor / anchor, 6) if value[field] is not None and factor is not None else None
+        return adjust_bars(bars, factors, adjustment), {**factor_meta, "factorAnchorDate": bars[-1][0]}
+
+    def _daily_stock(self, stock, year, adjustment, refresh, period, meta):
+        try:
+            daily, path = self._daily_rows(stock, now(), history_days=480 if period == "day" else None)
+        except FileNotFoundError:
+            return {**stock, "bars": [], "previousCloses": {}, "meta": {**meta, "notice": "通达信尚未下载该股票的日线，请补充下载后刷新行情。"}}
+        observed = daily[-480:] if period == "day" else [row for row in daily if row["date"].startswith(str(year) + "-")]
+        bars = [[row["date"], "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row["volume"]] for row in observed]
+        if period == "day":
+            meta.update(historyDays=480, loadedDays=len(bars), historyNotice=f"已载入最近{len(bars)}个交易日日线" + ("；本地历史不足480日" if len(bars) < 480 else ""))
+        meta["localUpdatedAt"] = dt.datetime.fromtimestamp(path.stat().st_mtime, TZ).isoformat(timespec="seconds")
+        previous_closes = self._previous_closes(stock, bars, now(), daily)
+        if bars:
+            bars, details = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh)
+            meta.update(details)
+            meta["dataStart"], meta["dataEnd"] = bars[0][0], bars[-1][0] + " 15:00"
+        else:
+            meta["notice"] = "本地日线暂无已收盘行情，请补充下载后刷新。" if period == "day" else f"本地日线暂无{year}年的已收盘行情，请补充下载后刷新。"
+        daily_bars = bars
+        starts = {}
+        if period in ("week", "month"):
+            grouped = {}
+            for bar in bars:
+                day = dt.date.fromisoformat(bar[0])
+                group = day.isocalendar()[:2] if period == "week" else (day.year, day.month)
+                grouped.setdefault(group, []).append(bar)
+            bars = []
+            for rows in grouped.values():
+                end = rows[-1][0]
+                starts[end] = rows[0][0]
+                bars.append([end, "15:00", rows[0][2], max(row[3] for row in rows), min(row[4] for row in rows), rows[-1][5], sum(row[6] for row in rows)])
+            meta["periodNotice"] = "周/月线汇总已收盘日线，当前周期随每日收盘更新。日背景显示周期末交易日信号，昨日配色取周期末日前一条日线。"
+        return {**stock, "bars": bars, "dailyBars": daily_bars, "periodStarts": starts, "previousCloses": previous_closes, "meta": meta}
+
+    def stock(self, key, year=None, adjustment="qfq", refresh=False, period="30"):
         year = year or now().year
         if year != now().year:
             raise DataError("当前仅提供今年的行情。")
         if adjustment not in ADJUSTMENTS:
             raise DataError("复权方式无效。")
+        period = str(period)
+        if period not in CHART_PERIODS:
+            raise DataError("图表周期无效；请选择5、15、30、60、120分钟或日、周、月线。")
         stock = next((s for s in self.catalog()["stocks"] if s["key"] == key), None)
         if not stock:
             raise KeyError(key)
         path = self.home / "vipdoc" / stock["exchange"] / "fzline" / f"{stock['exchange']}{key}.lc5"
         meta = {"source": "通达信本地5分钟数据聚合", "adjustment": ADJUSTMENTS[adjustment],
                 "adjustmentSource": "Tushare" if adjustment != "none" else None,
-                "volumeUnit": "股", "year": year, "updatedAt": now().isoformat(timespec="seconds")}
+                "volumeUnit": "股", "year": year, "period": period, "updatedAt": now().isoformat(timespec="seconds")}
+        if period in ("day", "week", "month"):
+            meta["source"] = "通达信本地日线" if period == "day" else "通达信本地日线聚合"
+            return self._daily_stock(stock, year, adjustment, refresh, period, meta)
         if not path.is_file():
             return {**stock, "bars": [], "meta": {**meta, "notice": "通达信尚未下载该股票的5分钟数据，请在通达信补充下载后点击刷新行情。"}}
         before = path.stat()
-        bars, incomplete = read_minute_bars(path, year)
+        bars, incomplete = read_minute_bars(path, year, minutes=int(period))
         after = path.stat()
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise DataError("分钟文件正在更新，请稍后重试。")
@@ -339,24 +441,8 @@ class MarketData:
         if bars:
             meta["dataStart"], meta["dataEnd"] = bars[0][0], bars[-1][0] + " " + bars[-1][1]
             previous_closes = self._previous_closes(stock, bars, now())
-            if adjustment != "none":
-                bar_dates = {b[0] for b in bars}
-                baseline_dates = {value["date"] for value in previous_closes.values() if value["close"] is not None}
-                try:
-                    factors, factor_meta = self.factors(stock["code"], year, bar_dates | baseline_dates, refresh)
-                except DataError:
-                    # A missing prior-year factor may leave only the first day's
-                    # color unknown; valid minute adjustment can still be shown.
-                    if not baseline_dates - bar_dates:
-                        raise
-                    factors, factor_meta = self.factors(stock["code"], year, bar_dates, refresh=False)
-                anchor = factors[bars[-1][0]] if adjustment == "qfq" else 1
-                for value in previous_closes.values():
-                    factor = factors.get(value["date"])
-                    value["close"] = round(value["close"] * factor / anchor, 6) if value["close"] is not None and factor is not None else None
-                bars = adjust_bars(bars, factors, adjustment)
-                meta.update(factor_meta)
-                meta["factorAnchorDate"] = bars[-1][0]
+            bars, factor_meta = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh)
+            meta.update(factor_meta)
         else:
-            meta["notice"] = f"本地分钟文件暂无{year}年的完整30分钟K线，请在通达信补充下载。"
+            meta["notice"] = f"本地分钟文件暂无{year}年的完整{period}分钟K线，请在通达信补充下载。"
         return {**stock, "bars": bars, "previousCloses": previous_closes if bars else {}, "meta": meta}

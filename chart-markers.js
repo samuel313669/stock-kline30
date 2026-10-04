@@ -30,9 +30,9 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     const value = JSON.parse(localStorage.getItem(storageKey));
     if (value) { settings = normalizeSettings(value); automaticSources = value.sourceMode === "stock"; }
   } catch { /* Missing or old preferences use defaults. */ }
-  root.innerHTML = `<div class="section-heading"><h3>参考指数触发日竖线</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示竖线</label></div>
+  root.innerHTML = `<div class="section-heading"><h3>参考指数</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示竖线</label></div>
     <p class="marker-source-summary section-note" aria-live="polite"></p>
-    <div class="marker-controls"><div class="marker-main-indices"></div>
+    <div class="marker-controls"><details class="marker-quick-indices"><summary>常用指数</summary><div class="marker-main-indices"></div></details>
     <details class="marker-index-picker"><summary>更多指数 <span class="marker-index-count">0</span> 个已选</summary>
       <div class="marker-index-filters"><label>指数分类 <select class="marker-index-category" aria-label="竖线指数分类"><option value="all">全部指数</option><option value="沪市指数">沪市指数</option><option value="深市指数">深市指数</option><option value="北证指数">北交所指数</option><option value="行业">行业指数</option><option value="概念">概念指数</option><option value="风格">风格指数</option><option value="地域">地域指数</option></select></label>
       <input class="marker-index-search" type="search" placeholder="指数名称 / 代码 / 拼音 / 首字母" aria-label="搜索竖线参考指数"></div>

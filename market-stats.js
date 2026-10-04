@@ -16,6 +16,8 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
   const favoriteBoards = new Set();
   try { const saved = JSON.parse(localStorage.getItem("kline30.favorite-indices.v1")); if (Array.isArray(saved)) for (const id of saved) if (typeof id === "string" && /^(sh|sz|bj):[0-9]{6}$/.test(id)) favoriteBoards.add(id); } catch { }
   const segmentParametersKey = "kline30.segment-parameters.v1";
+  const preferencesKey = "kline30.market-preferences.v1";
+  let preferencesReady = false, preferenceSaveQueued = false;
   const thresholdDefaults = { up: 3, down: 3, amplitude: 5 };
   const segmentParameters = new Map();
   let segmentStorageAvailable = true;
@@ -432,6 +434,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     root.classList.add("stats-pending");
   }
   function schedule(delay = 0) {
+    queuePreferenceSave();
     invalidate();
     scopeNote();
     if (!ready || building || root.hidden) return;
@@ -719,7 +722,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
       selectedRange: selectedSegment ? { start: selectedSegment.start, end: selectedSegment.end } : null,
       rankingMode, periodSort: { ...periodSort }, searchSettings: parameterSearch.getSettings(), comparison: comparison.captureState(requireApplied) };
   }
-  async function validateState(saved) {
+  async function validateState(saved, { checkCatalog = true, requireEnabledConditions = true } = {}) {
     if (!saved || !saved.state || ![0,20,60,120].includes(saved.state.days) || !["all", "list"].includes(saved.state.scope)
       || !times.includes(saved.state.slot) || !["slot", "period"].includes(saved.rankingMode)
       || !["asc", "desc"].includes(saved.state.order) || ![...fields.map(([key]) => key), "key", "name"].includes(saved.state.sort)
@@ -728,7 +731,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     const validDate = date => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(year + "-") && date <= today && Number.isFinite(Date.parse(date)) && new Date(date + "T00:00:00Z").toISOString().slice(0,10) === date;
     if (!['0','20','60','120','custom'].includes(saved.preset) || (saved.preset === "custom" && (!validDate(saved.state.start) || !validDate(saved.state.end) || saved.state.start > saved.state.end))) throw new Error("方案日期无效或不属于当前年份。");
     if (!saved.thresholds || Object.keys(thresholdDefaults).some(key => typeof saved.thresholds[key]?.value !== "number" || !Number.isFinite(saved.thresholds[key].value) || saved.thresholds[key].value < 0 || typeof saved.thresholds[key].enabled !== "boolean") || typeof saved.segmentMode !== "boolean") throw new Error("方案阈值设置无效。");
-    if (saved.segmentMode && !Object.values(saved.thresholds).some(value => value.enabled)) throw new Error("方案至少需要启用一个分段条件。");
+    if (requireEnabledConditions && saved.segmentMode && !Object.values(saved.thresholds).some(value => value.enabled)) throw new Error("方案至少需要启用一个分段条件。");
     if (!saved.periodSort || !["asc", "desc"].includes(saved.periodSort.order) || !periodView.rankingFields.some(([key]) => key === saved.periodSort.sort)) throw new Error("方案整段排序无效。");
     const searchSettings = saved.searchSettings;
     if (!searchSettings || !["none", "holdout70"].includes(searchSettings.validation) || ![1,3,6,10].includes(searchSettings.horizon)
@@ -742,13 +745,14 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     }
     if (combinations - 1 > 50000) throw new Error("方案参数搜索组合超过50,000组。");
     if (saved.comparison?.compared) for (const range of [saved.comparison.a, saved.comparison.b]) if (!range || !validDate(range.start) || !validDate(range.end) || range.start > range.end) throw new Error("方案对比日期无效。");
-    if (saved.boardId || saved.segmentMode) {
+    if (saved.boardId && (typeof saved.boardId !== "string" || !/^(sh|sz|bj):[0-9]{6}$/.test(saved.boardId))) throw new Error("方案参考指数无效。");
+    if (checkCatalog && (saved.boardId || saved.segmentMode)) {
       const catalog = await request("/api/board-indices");
       if (!catalog.indices.some(board => board.id === saved.boardId)) throw new Error("方案中的参考指数已不存在，请修改方案。");
       boardList = catalog.indices; boardsLoaded = true;
     }
   }
-  async function restoreState(saved) {
+  async function restoreState(saved, { activate = true } = {}) {
     invalidate(); dirtySegments(); comparison.setReady(false);
     Object.assign(state, saved.state, { page: 1 });
     rankingMode = saved.rankingMode; Object.assign(periodSort, saved.periodSort);
@@ -756,27 +760,78 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     el("start").value = state.start || year + "-01-01"; el("end").value = state.end || today;
     for (const name of ["start", "end", "apply"]) el(name).disabled = saved.preset !== "custom";
     el("search").value = state.search; el("minimum").value = state.minSamples;
+    el("slot").value = state.slot; el("ranking-mode").value = rankingMode;
+    el("slot").disabled = el("minimum").disabled = rankingMode === "period";
     selectedBoardId = saved.boardId || "";
     segmentParameters.set(selectedBoardId, normalizeSegmentParameters(saved.thresholds));
     restoreSegmentParameters(); rememberSegmentParameters();
     parameterSearch.restoreSettings(saved.searchSettings);
     el("segment-mode").checked = saved.segmentMode; el("segment-controls").hidden = !saved.segmentMode;
-    comparison.restoreState(saved.comparison || {}); renderBoards();
+    if (saved.comparison?.a?.start && saved.comparison?.a?.end && saved.comparison?.b?.start && saved.comparison?.b?.end) comparison.restoreState(saved.comparison);
+    renderBoards();
     pendingRestoreRange = saved.selectedRange;
+    pendingBoardExecution = saved.segmentMode;
+    if (!activate) return;
     if (!ready || building) { pendingBoardExecution = saved.segmentMode; if (!building) await refresh(); }
     else {
       comparison.setReady(true);
       if (saved.segmentMode) await generateSegments(); else schedule();
     }
+    queuePreferenceSave();
   }
+  function savePreferences() {
+    if (!preferencesReady) return;
+    try {
+      const settings = captureState();
+      // Date drafts remain separate from the dates used by the current query.
+      const draft = { preset: settings.preset, start: el("start").value, end: el("end").value };
+      if (settings.preset === "custom" && (!state.start || !state.end)) settings.preset = String(state.days);
+      localStorage.setItem(preferencesKey, JSON.stringify({ version: 1, year, settings, draft, boardSearch: el("board-search").value }));
+    } catch { /* Invalid drafts or unavailable storage retain the last valid preferences. */ }
+  }
+  function queuePreferenceSave() {
+    if (!preferencesReady || preferenceSaveQueued) return;
+    preferenceSaveQueued = true;
+    queueMicrotask(() => { preferenceSaveQueued = false; savePreferences(); });
+  }
+  async function loadPreferences() {
+    try {
+      const value = JSON.parse(localStorage.getItem(preferencesKey));
+      if (value?.version !== 1 || !value.settings || typeof value.settings !== "object") return;
+      const saved = value.settings;
+      if (value.year !== year) {
+        saved.state.start = saved.state.end = null; saved.preset = String(saved.state.days);
+        saved.comparison = {}; saved.selectedRange = null;
+      }
+      await validateState(saved, { checkCatalog: false, requireEnabledConditions: false });
+      await restoreState(saved, { activate: false });
+      if (typeof value.boardSearch === "string") el("board-search").value = value.boardSearch.slice(0, 200);
+      if (value.year === year && value.draft?.preset === "custom") {
+        el("days").value = "custom";
+        for (const name of ["start", "end", "apply"]) el(name).disabled = false;
+        for (const name of ["start", "end"]) if (typeof value.draft[name] === "string") el(name).value = value.draft[name];
+      }
+    } catch { /* Missing or invalid preferences keep the normal statistics defaults. */ }
+    finally { preferencesReady = true; }
+  }
+  const preferencesLoaded = loadPreferences();
+  for (const type of ["click", "input", "change"]) root.addEventListener(type, queuePreferenceSave);
+  window.addEventListener("pagehide", savePreferences);
+  window.addEventListener("beforeunload", savePreferences);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") savePreferences(); });
   return {
     captureState, validateState, restoreState,
-    activate() { scopeNote(); if (!started) refresh(); else if (ready) schedule(); },
+    async activate() {
+      await preferencesLoaded; scopeNote();
+      if (segmented() && !boardsLoaded) await loadBoards();
+      if (!started) { pendingBoardExecution = segmented() && Boolean(selectedBoardId); refresh(); }
+      else if (ready) schedule();
+    },
     scopeChanged() {
       const scope = scopeNote(), signature = scope.codes.join(",");
       if (signature === scopeSignature) return;
       scopeSignature = signature;
-      if (state.scope === "list") scopeUpdate();
+      if (started && state.scope === "list") scopeUpdate();
     },
     shortcut(key) {
       if (comparison.shortcut(key)) return true;

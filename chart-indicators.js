@@ -1,39 +1,60 @@
-/* Indicators use observed 30-minute bars, including history outside the viewport. */
+/* Indicators use observed bars of the selected timeframe, including offscreen history. */
 (() => {
   "use strict";
-  const overlayNames = { sma: "普通均线 MA", ema: "指数均线 EMA", wma: "加权均线 WMA", gmma: "顾比均线 GMMA", regression: "线性回归线", boll: "布林带 BOLL" };
-  const subNames = { volume: "成交量 VOL", macd: "MACD (12,26,9)", kdj: "KDJ (9,3,3)", rsi: "RSI (14)", cci: "CCI (20)", wr: "威廉指标 W&R (14)", obv: "能量潮 OBV", atr: "真实波幅 ATR (14)", bias: "乖离率 BIAS (6,12,24)" };
-  const colorNames = { previousClose: "全部与昨日收盘比较", firstHigh: "首根比昨收，其余比首根最高价", firstLow: "首根比昨收，其余比首根最低价" };
+  const parameters = typeof module !== "undefined" ? require("./indicator-parameters.js") : globalThis.KlineIndicatorParameters;
+  const overlayNames = { sma: "普通均线 MA", ema: "指数均线 EMA", wma: "加权均线 WMA", gmma: "顾比均线 GMMA", regression: "线性回归线", boll: "布林带 BOLL",
+    bbi: "多空指标 BBI", hma: "赫尔均线 HMA", dema: "双重指数均线 DEMA", tema: "三重指数均线 TEMA", donchian: "唐奇安通道 DC", chipCost: "筹码成本线", vwma: "成交量加权均线 VWMA" };
+  const subNames = { volume: "成交量 VOL", macd: "MACD", kdj: "KDJ", rsi: "RSI", cci: "CCI", wr: "威廉指标 W&R", obv: "能量潮 OBV", atr: "真实波幅 ATR", bias: "乖离率 BIAS",
+    dmi: "趋向指标 DMI", roc: "变动率 ROC", mtm: "动量 MTM", trix: "三重平滑 TRIX", mfi: "资金流量 MFI", cmf: "佳庆资金流 CMF", psy: "心理线 PSY", rangeReturn: "区间涨幅" };
+  const overlayDescriptions = { sma: "按所设周期计算收盘均价。", ema: "按所设周期计算指数平滑均价。", wma: "近期收盘价权重更高，共用均线周期。",
+    gmma: "短期与长期EMA组，观察不同周期的趋势。", regression: "两条可独立设置周期的滚动回归线，显示各窗口末端拟合价格。", boll: "所设周期均价及上下2倍标准差。",
+    bbi: "四组MA的均值，显示为一条综合均线。", hma: "用加权均线组合减小滞后，共用均线周期。",
+    dema: "单重与双重EMA组合，共用均线周期。", tema: "单重、双重、三重EMA组合，共用均线周期。", donchian: "所设周期此前最高、最低价及中轨，不含当前K线。",
+    chipCost: "每日筹码分位与平均成本；分钟图使用前一交易日数据。", vwma: "收盘价按成交量加权，使用独立周期。" };
+  const subDescriptions = { volume: "成交量及可编辑均量线，单位为股；量/均量使用最短周期，均量包含当前K线。", macd: "DIF、DEA与MACD柱；游标显示交叉、柱值转正转负及扩大缩小。", kdj: "K、D、J三条线，参考20/50/80；阈值状态以K线数值为准，J不裁切。",
+    rsi: "可同时比较1—4个RSI周期，范围0—100，参考30/50/70；状态使用最短周期。", cci: "典型价偏离程度，参考线−100/0/100。", wr: "1—4个周期的威廉值，范围−100—0，参考−80/−50/−20；状态使用最短周期。", obv: "按相邻收盘涨跌累计成交量，附可编辑SMA均线，单位为股。",
+    atr: "真实波幅的Wilder平滑值，曲线单位为元；游标另列ATR/收盘百分比。", bias: "收盘价相对各组MA的偏离百分比，并显示各周期方向是否一致。",
+    rangeReturn: "当日涨跌按当前收盘与昨收比较，柱线统一红色；分钟图截至当前K线，周月线取期末交易日。同柱叠加四组区间涨幅，依次使用白、黄、紫、绿，宽度相同，短周期覆盖长周期。上涨空心、下跌实心，平盘为横线。单位为%，缺少昨收或历史不足时留空。",
+    dmi: "+DI、−DI、ADX与ADXR；Wilder平滑，ADXR按所设间隔比较。", roc: "收盘相对所设周期前的变动百分比及MA信号线。", mtm: "收盘减去所设周期前收盘价及MA信号线，单位为元。",
+    trix: "三重EMA的单根变动百分比及EMA信号线。", mfi: "价格与成交量加权资金流，范围0—100。", cmf: "资金流量与成交量之比；零成交量窗口留空。", psy: "所设次数收盘变化中上涨的比例及MA信号线，范围0—100。" };
+  const colorNames = { previousClose: "全部与昨日收盘比较", previousLow: "全部与昨日最低价比较", previousHigh: "全部与昨日最高价比较", previousOpen: "全部与昨日开盘价比较",
+    firstHigh: "首根比昨收，其余比首根最高价", firstLow: "首根比昨收，其余比首根最低价" };
   const recordTypes = { high: { label: "新高", color: "#f16c89" }, low: { label: "新低", color: "#42c7ad" },
     volumeLow: { label: "地量", color: "#8d92ef" }, volumeHigh: { label: "天量", color: "#efad46" } };
-  const recordOpacities = { 5: .08, 20: .14, 60: .21 };
+  const recordOpacities = { 5: .04, 10: .07, 20: .10, 30: .14, 60: .18, 120: .24, 240: .30 };
   const dayTimes = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
-  const colors = ["#e4bc61", "#69d5e5", "#b995ff", "#f394bb", "#92ca85", "#f5a567", "#82b7f5", "#d3df92"];
+  const colors = ["#f5f5f5", "#ffd000", "#da48d6", "#23dc87", "#ff4d4f", "#2997ff", "#ff9f43", "#80dfdd"];
   const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes) });
-  const defaults = () => ({ overlays: [], periods: [5, 10, 20, 60], regressionPeriod: 20, subIndicator: "volume", colorMode: "previousClose", records: recordDefaults() });
+  const chipLines = { cost5: "5%成本", cost50: "50%成本", cost95: "95%成本", average: "平均成本" };
+  const subUnits = { volume: "股", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%" };
+  const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, colorMode: "previousClose", records: recordDefaults() });
   function normalizeRecords(value) {
     if (!value || typeof value.enabled !== "boolean" || !Array.isArray(value.periods)
       || value.periods.some(period => !Object.hasOwn(recordOpacities, period) || !Number.isInteger(period))
       || !Array.isArray(value.types) || value.types.some(type => !Object.hasOwn(recordTypes, type))) {
-      throw new Error("日背景设置无效；周期可选5、20、60个交易日。");
+      throw new Error("日背景设置无效；周期可选5、10、20、30、60、120、240个交易日。");
     }
     return { enabled: value.enabled, periods: [...new Set(value.periods)].sort((a, b) => a - b), types: [...new Set(value.types)] };
   }
   function normalizeSettings(value) {
+    const selectedChipLines = value?.chipLines === undefined ? Object.keys(chipLines) : value.chipLines;
+    const chipSource = value?.chipSource ?? "local", chipLookback = value?.chipLookback ?? 120;
+    if (!["local", "tushare"].includes(chipSource) || ![20, 60, 120, 240].includes(chipLookback)) throw new Error("筹码来源或估算窗口无效。");
+    if (!Array.isArray(selectedChipLines) || selectedChipLines.some(key => !Object.hasOwn(chipLines, key))) throw new Error("筹码线显示设置无效。");
     if (!value || !Array.isArray(value.overlays) || value.overlays.some(key => !Object.hasOwn(overlayNames, key))
-      || !Array.isArray(value.periods) || !value.periods.length || value.periods.length > 8
-      || value.periods.some(period => !Number.isInteger(period) || period < 1 || period > 250)
-      || !Number.isInteger(value.regressionPeriod) || value.regressionPeriod < 2 || value.regressionPeriod > 250
       || !Object.hasOwn(subNames, value.subIndicator) || !Object.hasOwn(colorNames, value.colorMode)) {
-      throw new Error("图表指标设置无效；均线周期须为1—250的整数（最多8条），回归周期须为2—250的整数。");
+      throw new Error("图表指标设置无效。");
     }
-    return { overlays: [...new Set(value.overlays)], periods: [...new Set(value.periods)].sort((a, b) => a - b),
-      regressionPeriod: value.regressionPeriod, subIndicator: value.subIndicator, colorMode: value.colorMode,
+    const subDisplay = value.subDisplay === undefined ? { references: true, states: true } : value.subDisplay;
+    if (!subDisplay || typeof subDisplay.references !== "boolean" || typeof subDisplay.states !== "boolean") throw new Error("副图显示设置无效。");
+    return { version: 3, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
+      subIndicator: value.subIndicator, colorMode: value.colorMode,
+      subDisplay: { references: subDisplay.references, states: subDisplay.states },
       records: normalizeRecords(value.records === undefined ? recordDefaults() : value.records) };
   }
   const finite = Number.isFinite;
   function checkPeriod(period, minimum = 1) {
-    if (!Number.isInteger(period) || period < minimum || period > 250) throw new RangeError("指标周期无效。");
+    if (!Number.isInteger(period) || period < minimum || period > 12000) throw new RangeError("指标周期无效。");
   }
   function rolling(values, period, calculation) {
     checkPeriod(period);
@@ -48,7 +69,7 @@
   const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
   // A daily annotation is available only after all eight observed bars exist.
   // An incomplete day invalidates lookbacks containing it instead of being skipped.
-  function dailyRecords(bars, rawSettings = recordDefaults()) {
+  function dailyRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
     const settings = normalizeRecords(rawSettings), result = new Map();
     if (!settings.enabled || !settings.periods.length || !settings.types.length) return result;
     const grouped = new Map();
@@ -58,8 +79,8 @@
       grouped.get(bar.date).push(bar);
     }
     const days = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([date, rows]) => {
-      const times = new Set(rows.map(row => row.time));
-      const complete = rows.length === 8 && dayTimes.every(time => times.has(time))
+      const observed = new Set(rows.map(row => row.time));
+      const complete = rows.length === times.length && times.every(time => observed.has(time))
         && rows.every(row => [row.h, row.l, row.c, row.v].every(finite) && row.h >= row.l && row.v >= 0);
       return { date, complete, high: complete ? Math.max(...rows.map(row => row.h)) : null,
         low: complete ? Math.min(...rows.map(row => row.l)) : null,
@@ -82,9 +103,64 @@
     });
     return result;
   }
-  const sma = (values, period) => rolling(values, period, mean);
-  const wma = (values, period) => rolling(values, period, window =>
-    window.reduce((sum, value, i) => sum + value * (i + 1), 0) / (period * (period + 1) / 2));
+  // Center sums on an observed price and rebase once per window. This keeps
+  // decimal-price precision without allocating or scanning each long window.
+  function rollingMoments(values, period, calculate) {
+    checkPeriod(period);
+    const result = Array(values.length).fill(null);
+    let count = 0, origin = 0, sum = 0, squares = 0, weighted = 0;
+    for (let i = 0; i < values.length; i++) {
+      if (!finite(values[i])) { count = sum = squares = weighted = 0; continue; }
+      if (!count) origin = values[i];
+      if (count >= period) {
+        const outgoing = values[i - period] - origin;
+        weighted -= sum; sum -= outgoing; squares -= outgoing * outgoing;
+      }
+      const offset = values[i] - origin;
+      sum += offset; squares += offset * offset; weighted += Math.min(++count, period) * offset;
+      if (count < period) continue;
+      if (count % period === 0) {
+        origin = values[i - period + 1]; sum = squares = weighted = 0;
+        for (let j = 0; j < period; j++) {
+          const delta = values[i - period + 1 + j] - origin;
+          sum += delta; squares += delta * delta; weighted += (j + 1) * delta;
+        }
+      }
+      result[i] = calculate(origin, sum, squares, weighted);
+    }
+    return result;
+  }
+  const sma = (values, period) => rollingMoments(values, period, (origin, sum) => origin + sum / period);
+  const wma = (values, period) => rollingMoments(values, period, (origin, sum, squares, weighted) => origin + weighted / (period * (period + 1) / 2));
+  const rollingSum = (values, period) => sma(values, period).map(value => finite(value) ? value * period : null);
+  function rollingExtreme(values, period, highest) {
+    checkPeriod(period);
+    const result = Array(values.length).fill(null), queue = [];
+    let head = 0, count = 0;
+    for (let i = 0; i < values.length; i++) {
+      if (!finite(values[i])) { head = count = queue.length = 0; continue; }
+      while (queue.length > head && (highest ? values[queue.at(-1)] <= values[i] : values[queue.at(-1)] >= values[i])) queue.pop();
+      queue.push(i);
+      while (queue[head] <= i - period) head++;
+      if (++count >= period) result[i] = values[queue[head]];
+    }
+    return result;
+  }
+  function vwma(bars, period) {
+    const valid = bar => finite(bar.c) && bar.c > 0 && finite(bar.v) && bar.v >= 0;
+    const volumes = rollingSum(bars.map(bar => valid(bar) ? bar.v : null), period);
+    const costs = rollingSum(bars.map(bar => valid(bar) ? bar.c * bar.v : null), period);
+    return volumes.map((volume, i) => finite(volume) && volume > 0 ? costs[i] / volume : null);
+  }
+  function chipRecords(bars, rows, period) {
+    const byDate = new Map(rows.map(row => [row.date, row]));
+    const daily = ["day", "week", "month"].includes(period);
+    return bars.map(bar => {
+      const date = daily ? bar.date : bar.previousCloseDate;
+      if (!date || (!daily && date >= bar.date)) return null;
+      return byDate.get(date) || null;
+    });
+  }
   function bias(values, period) {
     return sma(values, period).map((average, i) => finite(average) && average !== 0 ? (values[i] / average - 1) * 100 : null);
   }
@@ -93,7 +169,7 @@
     let average = null, sum = 0, count = 0;
     return bars.map((bar, i) => {
       if (![bar.h, bar.l, bar.c].every(finite)) { average = null; sum = count = 0; return null; }
-      const previous = i ? bars[i - 1].c : bar.previousClose;
+      const previous = i ? bars[i - 1].c : bar.previousPeriodClose ?? bar.previousClose;
       const range = Math.max(bar.h - bar.l, finite(previous) ? Math.abs(bar.h - previous) : 0, finite(previous) ? Math.abs(bar.l - previous) : 0);
       if (average === null) {
         sum += range;
@@ -119,40 +195,151 @@
     });
     return result;
   }
+  function dema(values, period) {
+    const first = ema(values, period), second = ema(first, period);
+    return first.map((value, i) => finite(second[i]) ? 2 * value - second[i] : null);
+  }
+  function tema(values, period) {
+    const first = ema(values, period), second = ema(first, period), third = ema(second, period);
+    return first.map((value, i) => finite(third[i]) ? 3 * value - 3 * second[i] + third[i] : null);
+  }
+  function hma(values, period) {
+    checkPeriod(period);
+    const half = wma(values, Math.max(1, Math.round(period / 2))), full = wma(values, period);
+    return wma(full.map((value, i) => finite(value) && finite(half[i]) ? 2 * half[i] - value : null), Math.max(1, Math.round(Math.sqrt(period))));
+  }
+  function bbi(values, periods = [3, 6, 12, 24]) {
+    const averages = periods.map(period => sma(values, period));
+    return values.map((_, i) => averages.every(line => finite(line[i])) ? mean(averages.map(line => line[i])) : null);
+  }
+  function donchian(bars, period = 20) {
+    const valid = bar => [bar.h, bar.l].every(finite) && bar.h >= bar.l;
+    const highs = rollingExtreme(bars.map(bar => valid(bar) ? bar.h : null), period, true);
+    const lows = rollingExtreme(bars.map(bar => valid(bar) ? bar.l : null), period, false);
+    // Shift the channel one bar so a current breakout can exceed its prior range.
+    const upper = highs.map((_, i) => valid(bars[i]) && i ? highs[i - 1] : null);
+    const lower = lows.map((_, i) => valid(bars[i]) && i ? lows[i - 1] : null);
+    return { upper, lower, middle: upper.map((value, i) => finite(value) && finite(lower[i]) ? (value + lower[i]) / 2 : null) };
+  }
+  function wilder(values, period) {
+    checkPeriod(period);
+    let average = null, sum = 0, count = 0;
+    return values.map(value => {
+      if (!finite(value)) { average = null; sum = count = 0; return null; }
+      if (average === null) {
+        sum += value;
+        if (++count < period) return null;
+        average = sum / period;
+      } else average = (average * (period - 1) + value) / period;
+      return average;
+    });
+  }
+  function dmi(bars, period = 14) {
+    checkPeriod(period);
+    const ranges = [], plus = [], minus = [];
+    let previous = null;
+    bars.forEach(bar => {
+      if (![bar.h, bar.l, bar.c].every(finite) || bar.h < bar.l) {
+        previous = null; ranges.push(null); plus.push(null); minus.push(null); return;
+      }
+      if (!previous) { ranges.push(null); plus.push(null); minus.push(null); }
+      else {
+        const up = bar.h - previous.h, down = previous.l - bar.l;
+        ranges.push(Math.max(bar.h - bar.l, Math.abs(bar.h - previous.c), Math.abs(bar.l - previous.c)));
+        plus.push(up > 0 && up > down ? up : 0);
+        minus.push(down > 0 && down > up ? down : 0);
+      }
+      previous = bar;
+    });
+    const range = wilder(ranges, period), positive = wilder(plus, period), negative = wilder(minus, period);
+    const pdi = range.map((value, i) => finite(value) ? value === 0 ? 0 : 100 * positive[i] / value : null);
+    const mdi = range.map((value, i) => finite(value) ? value === 0 ? 0 : 100 * negative[i] / value : null);
+    const dx = pdi.map((value, i) => finite(value) ? value + mdi[i] === 0 ? 0 : 100 * Math.abs(value - mdi[i]) / (value + mdi[i]) : null);
+    const adx = wilder(dx, period), valid = [];
+    let count = 0;
+    adx.forEach(value => valid.push(count = finite(value) ? count + 1 : 0));
+    const adxr = adx.map((value, i) => valid[i] > period ? (value + adx[i - period]) / 2 : null);
+    return { pdi, mdi, adx, adxr };
+  }
+  function momentum(values, period = 12, percentage = false) {
+    checkPeriod(period);
+    let valid = 0;
+    return values.map((value, i) => {
+      valid = finite(value) ? valid + 1 : 0;
+      if (valid <= period) return null;
+      const previous = values[i - period];
+      return percentage ? previous === 0 ? null : (value / previous - 1) * 100 : value - previous;
+    });
+  }
+  const roc = (values, period = 12) => momentum(values, period, true);
+  const mtm = (values, period = 12) => momentum(values, period);
+  function trix(values, period = 12, signalPeriod = 9) {
+    const triple = ema(ema(ema(values, period), period), period), valuesTrix = roc(triple, 1);
+    return { trix: valuesTrix, signal: ema(valuesTrix, signalPeriod) };
+  }
+  function mfi(bars, period = 14) {
+    checkPeriod(period);
+    const positive = [], negative = [], volumes = [];
+    let previous = null;
+    bars.forEach(bar => {
+      if (![bar.h, bar.l, bar.c, bar.v].every(finite) || bar.h < bar.l || bar.c <= 0 || bar.v < 0) {
+        previous = null; positive.push(null); negative.push(null); volumes.push(null); return;
+      }
+      const typical = (bar.h + bar.l + bar.c) / 3, flow = typical * bar.v;
+      positive.push(previous === null ? null : typical > previous ? flow : 0);
+      negative.push(previous === null ? null : typical < previous ? flow : 0);
+      volumes.push(previous === null ? null : bar.v);
+      previous = typical;
+    });
+    const plus = rollingSum(positive, period), minus = rollingSum(negative, period), volume = rollingSum(volumes, period);
+    return plus.map((value, i) => !finite(value) || !volume[i] ? null : value + minus[i] === 0 ? 50 : 100 * value / (value + minus[i]));
+  }
+  function cmf(bars, period = 20) {
+    checkPeriod(period);
+    const valid = bar => [bar.h, bar.l, bar.c, bar.v].every(finite) && bar.h >= bar.l && bar.v >= 0;
+    const volume = bars.map(bar => valid(bar) ? bar.v : null);
+    const flow = bars.map(bar => valid(bar) ? (bar.h === bar.l ? 0 : ((bar.c - bar.l) - (bar.h - bar.c)) / (bar.h - bar.l)) * bar.v : null);
+    const totalVolume = rollingSum(volume, period), totalFlow = rollingSum(flow, period);
+    return totalVolume.map((value, i) => finite(value) && value > 0 ? totalFlow[i] / value : null);
+  }
+  function psy(values, period = 12) {
+    checkPeriod(period);
+    const advances = values.map((value, i) => i && finite(value) && finite(values[i - 1]) ? Number(value > values[i - 1]) : null);
+    return sma(advances, period).map(value => finite(value) ? value * 100 : null);
+  }
   function regression(values, period) {
     checkPeriod(period, 2);
     const center = (period - 1) / 2, denominator = period * (period * period - 1) / 12;
-    return rolling(values, period, window => {
-      const average = mean(window);
-      const slope = window.reduce((sum, value, i) => sum + (i - center) * (value - average), 0) / denominator;
-      return average + slope * center;
-    });
+    return rollingMoments(values, period, (origin, sum, squares, weighted) =>
+      origin + sum / period + (weighted - (center + 1) * sum) / denominator * center);
   }
   function boll(values, period = 20) {
-    const middle = sma(values, period);
-    const deviation = rolling(values, period, window => {
-      const average = mean(window);
-      return Math.sqrt(mean(window.map(value => (value - average) ** 2)));
-    });
+    const moments = rollingMoments(values, period, (origin, sum, squares) => ({ middle: origin + sum / period,
+      deviation: Math.sqrt(Math.max(0, squares / period - (sum / period) ** 2)) }));
+    const middle = moments.map(value => value?.middle ?? null), deviation = moments.map(value => value?.deviation ?? null);
     return { middle, upper: middle.map((value, i) => value === null ? null : value + 2 * deviation[i]),
       lower: middle.map((value, i) => value === null ? null : value - 2 * deviation[i]) };
   }
-  function macd(values) {
-    const fast = ema(values, 12), slow = ema(values, 26);
+  function macd(values, fastPeriod = 12, slowPeriod = 26, signalPeriod = 9) {
+    const fast = ema(values, fastPeriod), slow = ema(values, slowPeriod);
     const dif = fast.map((value, i) => finite(value) && finite(slow[i]) ? value - slow[i] : null);
-    const dea = ema(dif, 9);
+    const dea = ema(dif, signalPeriod);
     return { dif, dea, histogram: dif.map((value, i) => finite(value) && finite(dea[i]) ? 2 * (value - dea[i]) : null) };
   }
-  function kdj(bars) {
+  function kdj(bars, period = 9, kPeriod = 3, dPeriod = 3) {
+    [period, kPeriod, dPeriod].forEach(value => checkPeriod(value));
     const k = Array(bars.length).fill(null), d = [...k], j = [...k];
+    const validBar = bar => [bar.h, bar.l, bar.c].every(finite);
+    const highs = rollingExtreme(bars.map(bar => validBar(bar) ? bar.h : null), period, true);
+    const lows = rollingExtreme(bars.map(bar => validBar(bar) ? bar.l : null), period, false);
     let previousK = 50, previousD = 50, valid = 0;
     bars.forEach((bar, i) => {
       if (![bar.h, bar.l, bar.c].every(finite)) { valid = 0; previousK = previousD = 50; return; }
-      if (++valid < 9) return;
-      const window = bars.slice(i - 8, i + 1), high = Math.max(...window.map(row => row.h)), low = Math.min(...window.map(row => row.l));
+      if (++valid < period) return;
+      const high = highs[i], low = lows[i];
       const rsv = high === low ? 50 : (bar.c - low) / (high - low) * 100;
-      k[i] = previousK = (2 * previousK + rsv) / 3;
-      d[i] = previousD = (2 * previousD + previousK) / 3;
+      k[i] = previousK = ((kPeriod - 1) * previousK + rsv) / kPeriod;
+      d[i] = previousD = ((dPeriod - 1) * previousD + previousK) / dPeriod;
       j[i] = 3 * k[i] - 2 * d[i];
     });
     return { k, d, j };
@@ -188,15 +375,10 @@
   }
   function williams(bars, period = 14) {
     checkPeriod(period);
-    const result = Array(bars.length).fill(null);
-    let valid = 0;
-    bars.forEach((bar, i) => {
-      if (![bar.h, bar.l, bar.c].every(finite)) { valid = 0; return; }
-      if (++valid < period) return;
-      const window = bars.slice(i - period + 1, i + 1), high = Math.max(...window.map(row => row.h)), low = Math.min(...window.map(row => row.l));
-      result[i] = high === low ? -50 : (bar.c - high) / (high - low) * 100;
-    });
-    return result;
+    const valid = bar => [bar.h, bar.l, bar.c].every(finite);
+    const highs = rollingExtreme(bars.map(bar => valid(bar) ? bar.h : null), period, true);
+    const lows = rollingExtreme(bars.map(bar => valid(bar) ? bar.l : null), period, false);
+    return bars.map((bar, i) => !finite(highs[i]) ? null : highs[i] === lows[i] ? -50 : (bar.c - highs[i]) / (highs[i] - lows[i]) * 100);
   }
   function obv(bars) {
     let previous = null, total = 0;
@@ -207,56 +389,173 @@
       return total;
     });
   }
-  function colorReferences(bars, mode) {
+  function subStates(sub, bars, times = dayTimes) {
+    const lines = sub.lines, first = lines[0];
+    const adjacent = i => {
+      if (!i) return false;
+      const before = bars[i - 1], current = bars[i];
+      if (!before.date || !current.date || !before.time || !current.time) return true;
+      return before.date === current.date ? times.indexOf(before.time) >= 0 && times.indexOf(current.time) === times.indexOf(before.time) + 1
+        : before.time === times.at(-1) && current.time === times[0];
+    };
+    return bars.map((bar, i) => {
+      const labels = [], metrics = [], value = first?.values[i];
+      const cross = (left, right) => {
+        if (!adjacent(i) || !left || !right || ![left.values[i - 1], right.values[i - 1], left.values[i], right.values[i]].every(finite)) return;
+        const previous = left.values[i - 1] - right.values[i - 1], current = left.values[i] - right.values[i];
+        if (previous <= 0 && current > 0) labels.push(left.label + "上穿" + right.label);
+        else if (previous >= 0 && current < 0) labels.push(left.label + "下穿" + right.label);
+      };
+      const zone = (low, high, lower = "超卖区", upper = "超买区") => {
+        if (finite(value)) labels.push(first.label + "：" + (value <= low ? lower : value >= high ? upper : "中间区"));
+      };
+      const zero = (current, label) => { if (finite(current)) labels.push(label + (current > 0 ? "在零轴上方" : current < 0 ? "在零轴下方" : "位于零轴")); };
+      const directions = series => {
+        const values = series.map(line => line.values[i]).filter(finite);
+        if (values.length < 2) return;
+        labels.push(values.every(n => n > 0) ? "有效周期同正" : values.every(n => n < 0) ? "有效周期同负"
+          : values.every(n => n === 0) ? "有效周期均为零" : "有效周期分化");
+      };
+      if (sub.id === "volume") {
+        const ratio = finite(bar.v) && bar.v >= 0 && finite(value) && value > 0 ? bar.v / value : null;
+        metrics.push({ key: "volumeRatio", label: "量/" + first.label, value: ratio, unit: "倍" });
+        if (finite(ratio)) labels.push(ratio > 1 ? "高于均量" : ratio < 1 ? "低于均量" : "等于均量");
+      } else if (sub.id === "macd") {
+        cross(first, lines[1]);
+        const current = sub.histogram[i], previous = sub.histogram[i - 1];
+        zero(current, "MACD柱");
+        if (adjacent(i) && finite(current) && finite(previous)) {
+          if (previous <= 0 && current > 0) labels.push("MACD柱转正");
+          else if (previous >= 0 && current < 0) labels.push("MACD柱转负");
+          const change = Math.abs(current) - Math.abs(previous);
+          labels.push("柱绝对值" + (change > 0 ? "扩大" : change < 0 ? "缩小" : "持平"));
+        }
+      } else if (sub.id === "kdj") { cross(first, lines[1]); zone(20, 80); }
+      else if (sub.id === "rsi") zone(30, 70);
+      else if (sub.id === "wr") zone(-80, -20);
+      else if (sub.id === "cci") zone(-100, 100, "≤−100", "≥100");
+      else if (sub.id === "obv") cross(first, lines[1]);
+      else if (sub.id === "atr") {
+        metrics.push({ key: "atrPercent", label: "ATR/收盘", value: finite(value) && finite(bar.c) && bar.c > 0 ? value / bar.c * 100 : null, unit: "%" });
+        if (adjacent(i) && finite(value) && finite(first.values[i - 1])) {
+          const change = value - first.values[i - 1];
+          labels.push("ATR" + (change > 0 ? "扩大" : change < 0 ? "缩小" : "持平"));
+        }
+      } else if (sub.id === "bias") directions(lines);
+      else if (sub.id === "rangeReturn") directions(sub.histograms);
+      else if (sub.id === "dmi") {
+        cross(first, lines[1]);
+        const adx = lines[2].values[i];
+        if (finite(adx)) labels.push(adx < 20 ? "ADX低于20" : adx < 25 ? "ADX处于20—25" : "ADX≥25");
+      } else if (["roc", "mtm", "trix"].includes(sub.id)) { cross(first, lines[1]); zero(value, first.label); }
+      else if (sub.id === "psy") { cross(first, lines[1]); zone(25, 75, "≤25", "≥75"); }
+      else if (sub.id === "mfi") zone(20, 80);
+      else if (sub.id === "cmf") zone(-.05, .05, "≤−0.05", "≥0.05");
+      return { labels, metrics };
+    });
+  }
+  function colorReferences(bars, mode, firstTime = "10:00") {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
-    const firstBars = new Map(bars.filter(bar => bar.time === "10:00").map(bar => [bar.date, bar]));
+    const firstBars = new Map(bars.filter(bar => bar.time === firstTime).map(bar => [bar.date, bar]));
     return bars.map(bar => {
-      const useClose = mode === "previousClose" || bar.time === "10:00";
+      if (mode.startsWith("previous")) {
+        const value = bar[mode];
+        return { value: finite(value) && value > 0 ? value : null,
+          label: { previousClose: "昨收", previousLow: "昨日最低", previousHigh: "昨日最高", previousOpen: "昨日开盘" }[mode], kind: mode };
+      }
+      const useClose = bar.time === firstTime;
       const first = firstBars.get(bar.date);
       const value = useClose ? bar.previousClose : first?.[mode === "firstHigh" ? "h" : "l"];
       return { value: finite(value) && value > 0 ? value : null,
         label: useClose ? "昨收" : mode === "firstHigh" ? "首根最高" : "首根最低", kind: useClose ? "previousClose" : mode };
     });
   }
-  function calculate(bars, rawSettings) {
+  function calculate(bars, rawSettings, { times = dayTimes, recordBars = null, chipRows = [], period = "30" } = {}) {
     const settings = normalizeSettings(rawSettings), closes = bars.map(bar => bar.c), overlays = [];
+    const p = parameters.resolveParameters(settings, period), unique = values => [...new Set(values)];
+    const chips = settings.overlays.includes("chipCost") ? chipRecords(bars, chipRows, period) : [];
     const series = (key, label, values, color) => ({ key, label, values, color });
     for (const kind of settings.overlays) {
-      if (["sma", "ema", "wma"].includes(kind)) settings.periods.forEach((period, i) => overlays.push(series(kind + period,
-        { sma: "MA", ema: "EMA", wma: "WMA" }[kind] + period, { sma, ema, wma }[kind](closes, period), colors[i])));
+      if (kind === "vwma") unique(p.vwma.periods).forEach((period, i) => overlays.push(series("vwma" + period, "VWMA" + period, vwma(bars, period), colors[i])));
+      if (kind === "chipCost") for (const [i, key] of settings.chipLines.entries()) overlays.push({
+        ...series("chipCost" + key, (settings.chipSource === "local" ? "筹码估算" : "筹码") + chipLines[key], chips.map(row => finite(row?.[key]) ? row[key] : null),
+          colors[i]),
+        step: true, dash: ["cost5", "cost95"].includes(key) ? "5,4" : null });
+      if (["sma", "ema", "wma", "hma", "dema", "tema"].includes(kind)) unique(p.ma.periods).forEach((period, i) => overlays.push(series(kind + period,
+        (kind === "sma" ? "MA" : kind.toUpperCase()) + period, { sma, ema, wma, hma, dema, tema }[kind](closes, period), colors[i])));
       if (kind === "gmma") {
-        [3, 5, 8, 10, 12, 15].forEach(period => overlays.push(series("gmmaShort" + period, "顾比短" + period, ema(closes, period), "#69d5e5")));
-        [30, 35, 40, 45, 50, 60].forEach(period => overlays.push(series("gmmaLong" + period, "顾比长" + period, ema(closes, period), "#efa43b")));
+        unique(p.gmma.short).forEach((period, i) => overlays.push(series("gmmaShort" + period, "顾比短" + period, ema(closes, period), colors[i])));
+        unique(p.gmma.long).forEach((period, i) => overlays.push({ ...series("gmmaLong" + period, "顾比长" + period, ema(closes, period), colors[i]), dash: "5,3" }));
       }
-      if (kind === "regression") overlays.push(series("regression", "回归" + settings.regressionPeriod, regression(closes, settings.regressionPeriod), "#92ca85"));
+      if (kind === "regression") {
+        const periods = unique([p.regression.period, p.regression.period2]).sort((a, b) => a - b);
+        periods.forEach((period, i) => overlays.push(series(period === p.regression.period ? "regression" : "regression2", "回归" + period, regression(closes, period), colors[i])));
+      }
+      if (kind === "bbi") overlays.push(series("bbi", "BBI(" + p.bbi.periods.join("/") + ")", bbi(closes, p.bbi.periods), colors[0]));
+      if (kind === "donchian") {
+        const channel = donchian(bars, p.donchian.period);
+        for (const [key, label, color] of [["middle", "DC中", colors[0]], ["upper", "DC上", colors[1]], ["lower", "DC下", colors[2]]]) overlays.push(series("donchian" + key, label + p.donchian.period, channel[key], color));
+      }
       if (kind === "boll") {
-        const bands = boll(closes);
-        for (const [key, label, color] of [["middle", "BOLL中", "#e4bc61"], ["upper", "BOLL上", "#b995ff"], ["lower", "BOLL下", "#82b7f5"]]) overlays.push(series("boll" + key, label, bands[key], color));
+        const bands = boll(closes, p.boll.period);
+        for (const [key, label, color] of [["middle", "BOLL中", colors[0]], ["upper", "BOLL上", colors[1]], ["lower", "BOLL下", colors[2]]]) overlays.push(series("boll" + key, label + p.boll.period, bands[key], color));
       }
     }
-    const sub = { id: settings.subIndicator, name: subNames[settings.subIndicator], lines: [], histogram: null, references: [], bounds: null };
-    if (sub.id === "macd") {
-      const values = macd(closes); sub.histogram = values.histogram; sub.references = [0];
-      sub.lines = [series("dif", "DIF", values.dif, colors[0]), series("dea", "DEA", values.dea, colors[2])];
+    const sub = { id: settings.subIndicator, name: parameters.name(settings.subIndicator, subNames, p), unit: subUnits[settings.subIndicator], lines: [], histogram: null, histograms: [], dailyHistogram: null, references: [], bounds: null };
+    if (sub.id === "volume") {
+      const volumes = bars.map(bar => finite(bar.v) && bar.v >= 0 ? bar.v : null);
+      sub.lines = unique(p.volume.periods).map((period, i) => series("volumeMa" + period, "均量" + period, sma(volumes, period), colors[i]));
+    } else if (sub.id === "macd") {
+      const values = macd(closes, p.macd.fast, p.macd.slow, p.macd.signal); sub.histogram = values.histogram; sub.references = [0];
+      sub.lines = [series("dif", "DIF", values.dif, colors[0]), series("dea", "DEA", values.dea, colors[1])];
     } else if (sub.id === "kdj") {
-      const values = kdj(bars); sub.references = [20, 80];
+      const values = kdj(bars, p.kdj.period, p.kdj.k, p.kdj.d); sub.references = [20, 50, 80];
       sub.lines = [series("k", "K", values.k, colors[0]), series("d", "D", values.d, colors[1]), series("j", "J", values.j, colors[2])];
     } else if (sub.id === "rsi") {
-      sub.lines = [series("rsi", "RSI14", rsi(closes), colors[2])]; sub.references = [30, 70]; sub.bounds = [0, 100];
+      sub.lines = unique(p.rsi.periods).map((period, i) => series("rsi" + period, "RSI" + period, rsi(closes, period), colors[i])); sub.references = [30, 50, 70]; sub.bounds = [0, 100];
     } else if (sub.id === "cci") {
-      sub.lines = [series("cci", "CCI20", cci(bars), colors[0])]; sub.references = [-100, 0, 100];
+      sub.lines = [series("cci", "CCI" + p.cci.period, cci(bars, p.cci.period), colors[0])]; sub.references = [-100, 0, 100];
     } else if (sub.id === "wr") {
-      sub.lines = [series("wr", "W&R14", williams(bars), colors[1])]; sub.references = [-80, -20]; sub.bounds = [-100, 0];
+      sub.lines = unique(p.wr.periods).map((period, i) => series("wr" + period, "W&R" + period, williams(bars, period), colors[i])); sub.references = [-80, -50, -20]; sub.bounds = [-100, 0];
     } else if (sub.id === "obv") {
-      sub.lines = [series("obv", "OBV", obv(bars), colors[0])]; sub.references = [0];
+      const values = obv(bars);
+      sub.lines = [series("obv", "OBV", values, colors[0]), series("obvMa", "MA" + p.obv.signal, sma(values, p.obv.signal), colors[1])]; sub.references = [0];
     } else if (sub.id === "atr") {
-      sub.lines = [series("atr", "ATR14", atr(bars), colors[0])];
+      sub.lines = [series("atr", "ATR" + p.atr.period, atr(bars, p.atr.period), colors[0])];
     } else if (sub.id === "bias") {
-      sub.lines = [6, 12, 24].map((period, i) => series("bias" + period, "BIAS" + period, bias(closes, period), colors[i])); sub.references = [0];
+      sub.lines = unique(p.bias.periods).map((period, i) => series("bias" + period, "BIAS" + period, bias(closes, period), colors[i])); sub.references = [0];
+    } else if (sub.id === "rangeReturn") {
+      const unit = { day: "日", week: "周", month: "月" }[period] || "根";
+      sub.histograms = unique(p.rangeReturn.periods).map((lookback, i) => ({
+        ...series("rangeReturn" + lookback, lookback + unit + "涨幅", roc(closes, lookback), colors[i]), period: lookback }));
+      sub.dailyHistogram = { ...series("dailyReturn", ["week", "month"].includes(period) ? "期末日涨跌" : "当日涨跌",
+        bars.map(bar => finite(bar.c) && bar.c > 0 && finite(bar.previousClose) && bar.previousClose > 0
+          ? (bar.c / bar.previousClose - 1) * 100 : null), "#ff4d4f") };
+      sub.references = [0];
+    } else if (sub.id === "dmi") {
+      const values = dmi(bars, p.dmi.period);
+      sub.lines = [["pdi", "+DI", colors[0]], ["mdi", "−DI", colors[1]], ["adx", "ADX", colors[2]], ["adxr", "ADXR", colors[3]]]
+        .map(([key, label, color]) => series(key, label, values[key], color));
+      sub.references = [20, 25]; sub.bounds = [0, 100];
+    } else if (["roc", "mtm", "psy"].includes(sub.id)) {
+      const config = p[sub.id], values = { roc, mtm, psy }[sub.id](closes, config.period);
+      sub.lines = [series(sub.id, sub.id.toUpperCase() + config.period, values, colors[0]), series(sub.id + "Ma", "MA" + config.signal, sma(values, config.signal), colors[1])];
+      sub.references = sub.id === "psy" ? [25, 50, 75] : [0];
+      if (sub.id === "psy") sub.bounds = [0, 100];
+    } else if (sub.id === "trix") {
+      const values = trix(closes, p.trix.period, p.trix.signal);
+      sub.lines = [series("trix", "TRIX" + p.trix.period, values.trix, colors[0]), series("trixSignal", "EMA" + p.trix.signal, values.signal, colors[1])]; sub.references = [0];
+    } else if (sub.id === "mfi") {
+      sub.lines = [series("mfi", "MFI" + p.mfi.period, mfi(bars, p.mfi.period), colors[0])]; sub.references = [20, 50, 80]; sub.bounds = [0, 100];
+    } else if (sub.id === "cmf") {
+      sub.lines = [series("cmf", "CMF" + p.cmf.period, cmf(bars, p.cmf.period), colors[0])]; sub.references = [-.05, 0, .05];
     }
-    return { overlays, sub, references: colorReferences(bars, settings.colorMode), records: dailyRecords(bars, settings.records) };
+    sub.states = subStates(sub, bars, times);
+    return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0]),
+      records: dailyRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : times) };
   }
-  const api = { overlayNames, subNames, colorNames, recordTypes, recordOpacities, defaults, normalizeSettings, dailyRecords, sma, ema, wma, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, bias, colorReferences, calculate };
-  if (typeof window !== "undefined") window.KlineIndicators = api;
+  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, chipLines, defaults, normalizeSettings, dailyRecords,
+    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, bias, subStates, colorReferences, calculate };
+  globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

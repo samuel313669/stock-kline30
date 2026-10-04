@@ -36,7 +36,7 @@ class PreviousCloseTests(unittest.TestCase):
             qfq = self.provider.stock("600900")
             hfq = self.provider.stock("600900", adjustment="hfq")
         self.assertIn("2025-12-31", fetch.call_args.args[2])
-        self.assertEqual(qfq["previousCloses"][self.days[0]], {"date": "2025-12-31", "close": 10})
+        self.assertEqual(qfq["previousCloses"][self.days[0]], {"date": "2025-12-31", "close": 10, "open": 10, "high": 10.5, "low": 9.5})
         self.assertEqual([qfq["previousCloses"][day]["close"] for day in self.days], [10, 10.2, 9.2])
         self.assertEqual([hfq["previousCloses"][day]["close"] for day in self.days], [20, 20.4, 18.4])
         # A falling candle above yesterday is red; a rising candle below is green.
@@ -52,7 +52,7 @@ class PreviousCloseTests(unittest.TestCase):
         self.minute_path.write_bytes(original + b"".join(minute(dt.date(2026, 1, 5), m, (10, 12, 9, 11)) for m in range(875, 901, 5)))
         result = self.provider.stock("600900", adjustment="none")
         self.assertIsNone(result["previousCloses"][self.days[0]]["close"])
-        self.assertEqual(result["previousCloses"][self.days[1]], {"date": self.days[0], "close": 11})
+        self.assertEqual(result["previousCloses"][self.days[1]], {"date": self.days[0], "close": 11, "open": None, "high": None, "low": None})
         self.assertIsNone(result["previousCloses"][self.days[2]]["close"])
 
     def test_missing_prior_factor_does_not_mix_raw_price_with_adjusted_candles(self):
@@ -62,4 +62,6 @@ class PreviousCloseTests(unittest.TestCase):
         with patch.object(self.provider, "factors", side_effect=factors):
             result = self.provider.stock("600900")
         self.assertIsNone(result["previousCloses"][self.days[0]]["close"])
+        for field in ("open", "high", "low"):
+            self.assertIsNone(result["previousCloses"][self.days[0]][field])
         self.assertEqual(result["previousCloses"][self.days[1]]["close"], 10.2)

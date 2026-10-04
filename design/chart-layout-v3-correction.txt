@@ -1,0 +1,12 @@
+Use case: ui-mockup. Make a precise copy-and-data-semantics correction to the provided stock analysis interface. Preserve the entire three-column layout, all chart drawings, panel sizes, colors, typography, stock header, tooltip, right settings grids and selected states. Change only the specified small labels and the bottom daily-analysis panel.
+A. The compact "30分钟" badge in the top date toolbar is a fixed label. ERASE its down chevron, so the pill contains exactly "30分钟" and has no arrow.
+B. The "恢复默认" action at the upper right of the right-hand chart-indicator card must read exactly "恢复默认", not "快捷默认".
+C. On the MACD subchart date axis use exactly five labels aligned with the main chart's five date labels: "09-23", "09-24", "09-28", "09-29", "09-30". Remove the extra duplicated "09-29" tick. Leave the main chart's date axis and cursor badge unchanged.
+D. Correct the bottom "每日涨跌分布" to the EXISTING application's nine categories. Keep this panel within its current rectangle and compact. Use two short histogram columns, four DOWN categories on the left with green bars and four UP categories on the right with red bars, plus a small gray flat category below. These are sample data for FIVE days. Use these exact labels and counts:
+Left green column: "跌 ≥5%" — "0天 / 0%"; "跌 3–5%" — "1天 / 20%"; "跌 1–3%" — "2天 / 40%"; "跌 0–1%" — "1天 / 20%".
+Right red column: "涨 0–1%" — "0天 / 0%"; "涨 1–3%" — "1天 / 20%"; "涨 3–5%" — "0天 / 0%"; "涨 ≥5%" — "0天 / 0%".
+Flat gray footer: "平盘 0%" — "0天 / 0%".
+Empty bins have an empty subtle track, not a visible colored bar. Bar length scales with count. Keep Chinese labels and values readable.
+The daily threshold area at the RIGHT of this bottom analysis panel has ONLY TWO conditions: "上涨超过 5 %" and "下跌超过 5 %", with a small "0天" beside each. REMOVE its third "振幅超过" row entirely. Keep the blue link "按竖线区间对比" here.
+Do NOT remove "振幅超过" from the separate REFERENCE INDEX panel in the right rail; that index panel correctly has three independent conditions.
+Do not introduce 10% bins or a new daily OHLC table. Keep all other features and the small footer "布局优化效果图 · 数据仅作版式示意". Output only the corrected interface image.

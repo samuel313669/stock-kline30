@@ -1,0 +1,141 @@
+/* Daily reference periods and independently editable chart-timeframe overrides. */
+(() => {
+  "use strict";
+  const ratios = { "5": 48, "15": 16, "30": 8, "60": 4, "120": 2, day: 1, week: 1 / 5, month: 1 / 20 };
+  const periodNames = { "5": "5分钟", "15": "15分钟", "30": "30分钟", "60": "60分钟", "120": "120分钟", day: "日线", week: "周线", month: "月线" };
+  const field = (label, value, options = {}) => ({ label, value, minimum: 1, ...options });
+  const definitions = {
+    ma: { label: "均线 MA / EMA / WMA / HMA / DEMA / TEMA", fields: { periods: field("均线周期", [5, 10, 20, 60], { maxItems: 8, className: "indicator-periods" }) } },
+    vwma: { label: "VWMA", fields: { periods: field("VWMA周期", [5, 20, 60], { maxItems: 8, className: "indicator-vwma-periods" }) } },
+    regression: { label: "线性回归", fields: { period: field("回归周期1", 20, { minimum: 2, className: "indicator-regression-period" }), period2: field("回归周期2", 60, { minimum: 2, className: "indicator-regression-period-2" }) } },
+    gmma: { label: "顾比 GMMA", fields: { short: field("短期周期（6组）", [3, 5, 8, 10, 12, 15], { count: 6 }), long: field("长期周期（6组）", [30, 35, 40, 45, 50, 60], { count: 6 }) } },
+    bbi: { label: "BBI", fields: { periods: field("周期（4组）", [3, 6, 12, 24], { count: 4 }) } },
+    boll: { label: "BOLL", fields: { period: field("周期", 20) } },
+    donchian: { label: "唐奇安 DC", fields: { period: field("周期", 20) } },
+    macd: { label: "MACD", fields: { fast: field("快周期", 12), slow: field("慢周期", 26, { minimum: 2 }), signal: field("信号周期", 9) } },
+    kdj: { label: "KDJ", fields: { period: field("RSV周期", 9), k: field("K平滑周期", 3), d: field("D平滑周期", 3) } },
+    volume: { label: "成交量均线", fields: { periods: field("均量周期", [5, 10, 20], { maxItems: 4 }) } },
+    rsi: { label: "RSI", fields: { periods: field("周期", [6, 12, 24], { maxItems: 4 }) } },
+    cci: { label: "CCI", fields: { period: field("周期", 20) } },
+    wr: { label: "W&R", fields: { periods: field("周期", [6, 10], { maxItems: 4 }) } },
+    obv: { label: "OBV", fields: { signal: field("均线周期", 30) } },
+    atr: { label: "ATR", fields: { period: field("周期", 14) } },
+    bias: { label: "BIAS", fields: { periods: field("周期（3组）", [6, 12, 24], { count: 3 }) } },
+    rangeReturn: { label: "区间涨幅", fields: { periods: field("比较周期（4组）", [5, 9, 20, 30], { count: 4, className: "indicator-return-periods" }) } },
+    dmi: { label: "DMI", fields: { period: field("平滑及ADXR间隔", 14) } },
+    roc: { label: "ROC", fields: { period: field("比较周期", 12), signal: field("均线周期", 6) } },
+    mtm: { label: "MTM", fields: { period: field("比较周期", 12), signal: field("均线周期", 6) } },
+    trix: { label: "TRIX", fields: { period: field("EMA周期", 12), signal: field("信号周期", 9) } },
+    mfi: { label: "MFI", fields: { period: field("周期", 14) } },
+    cmf: { label: "CMF", fields: { period: field("周期", 20) } },
+    psy: { label: "PSY", fields: { period: field("比较周期", 12), signal: field("均线周期", 6) } }
+  };
+  const groupFor = kind => ["sma", "ema", "wma", "hma", "dema", "tema"].includes(kind) ? "ma" : Object.hasOwn(definitions, kind) ? kind : null;
+  const defaults = () => Object.fromEntries(Object.entries(definitions).map(([group, info]) => [group,
+    Object.fromEntries(Object.entries(info.fields).map(([key, info]) => [key, Array.isArray(info.value) ? [...info.value] : info.value]))]));
+  function normalizeGroup(group, value, maximum) {
+    const definition = definitions[group];
+    if (!definition || !value || typeof value !== "object" || Array.isArray(value)
+      || Object.keys(value).some(key => !Object.hasOwn(definition.fields, key))) throw new Error("指标参数设置无效。");
+    const result = {};
+    for (const [key, info] of Object.entries(definition.fields)) {
+      const data = value[key], valid = n => Number.isInteger(n) && n >= info.minimum && n <= maximum;
+      if (Array.isArray(info.value)) {
+        if (!Array.isArray(data) || !data.length || (info.count && data.length !== info.count)
+          || (info.maxItems && data.length > info.maxItems) || data.some(n => !valid(n))) {
+          throw new Error(definition.label + " · " + info.label + "须为" + info.minimum + "—" + maximum + "的整数"
+            + (info.count ? "，须填写" + info.count + "组。" : "，最多" + info.maxItems + "条。"));
+        }
+        // Composite indices retain repeated terms and their original weights.
+        result[key] = (info.count ? [...data] : [...new Set(data)]).sort((a, b) => a - b);
+      } else {
+        if (!valid(data)) throw new Error(definition.label + " · " + info.label + "须为" + info.minimum + "—" + maximum + "的整数。");
+        result[key] = data;
+      }
+    }
+    if (group === "macd" && result.fast >= result.slow) throw new Error("MACD慢周期必须大于快周期。");
+    return result;
+  }
+  function normalizeDaily(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !Object.hasOwn(definitions, key))) throw new Error("日线基准参数无效。");
+    const initial = defaults();
+    return Object.fromEntries(Object.keys(definitions).map(group => [group, normalizeGroup(group,
+      upgradeReturnPeriods(group, value[group] === undefined ? initial[group] : value[group]), 250)]));
+  }
+  function upgradeReturnPeriods(group, value, period = "day") {
+    // Older saved settings have three return windows; retain them and add 30 days.
+    if (group === "rangeReturn" && Array.isArray(value?.periods) && value.periods.length === 3) {
+      return { ...value, periods: [...value.periods, Math.max(1, Math.round(30 * ratios[period]))] };
+    }
+    return value;
+  }
+  function normalizeOverrides(value = {}) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("各周期参数无效。");
+    const result = {};
+    for (const [period, groups] of Object.entries(value)) {
+      if (period === "day" || !Object.hasOwn(ratios, period) || !groups || typeof groups !== "object" || Array.isArray(groups)) throw new Error("自定义K线周期无效。");
+      result[period] = Object.fromEntries(Object.entries(groups).map(([group, data]) => [group, normalizeGroup(group, upgradeReturnPeriods(group, data, period), 12000)]));
+    }
+    return result;
+  }
+  function migrate(value) {
+    if (value.version === 3) return { dailyParameters: normalizeDaily(value.dailyParameters), periodOverrides: normalizeOverrides(value.periodOverrides) };
+    if (value.version === 2) {
+      const upgrade = (groups, daily = false) => {
+        if (!groups || typeof groups !== "object" || Array.isArray(groups)) throw new Error("指标参数设置无效。");
+        const result = { ...groups };
+        for (const kind of ["rsi", "wr"]) {
+          if (result[kind]) {
+            const { period, ...rest } = result[kind];
+            result[kind] = period === undefined ? rest : { ...rest, periods: [period] };
+          } else if (daily) result[kind] = { periods: [14] };
+        }
+        return result;
+      };
+      return { dailyParameters: normalizeDaily(upgrade(value.dailyParameters, true)),
+        periodOverrides: normalizeOverrides(Object.fromEntries(Object.entries(value.periodOverrides || {}).map(([period, groups]) => [period, upgrade(groups)]))) };
+    }
+    if (value.version !== undefined) throw new Error("指标参数版本无效。");
+    const daily = defaults();
+    daily.rsi = { periods: [14] }; daily.wr = { periods: [14] };
+    daily.ma = { periods: value.periods };
+    daily.vwma = { periods: value.vwmaPeriods === undefined ? [5, 20, 60] : value.vwmaPeriods };
+    daily.regression = { period: value.regressionPeriod, period2: value.regressionPeriod2 === undefined ? 60 : value.regressionPeriod2 };
+    return { dailyParameters: normalizeDaily(daily), periodOverrides: {} };
+  }
+  function resolveParameters(settings, period) {
+    if (!Object.hasOwn(ratios, period)) throw new Error("指标K线周期无效。");
+    const result = {};
+    for (const [group, definition] of Object.entries(definitions)) {
+      const override = settings.periodOverrides?.[period]?.[group];
+      if (override) { result[group] = { ...override }; continue; }
+      const base = settings.dailyParameters[group];
+      result[group] = Object.fromEntries(Object.entries(definition.fields).map(([key, info]) => {
+        const convert = n => Math.max(info.minimum, Math.round(n * ratios[period]));
+        return [key, Array.isArray(base[key]) ? base[key].map(convert) : convert(base[key])];
+      }));
+      if (group === "macd") result[group].slow = Math.max(result[group].slow, result[group].fast + 1);
+    }
+    return result;
+  }
+  function applyParameters(settings, period, groups) {
+    if (!Object.hasOwn(ratios, period)) throw new Error("指标K线周期无效。");
+    const validated = Object.fromEntries(Object.entries(groups).map(([group, value]) => [group, normalizeGroup(group, value, period === "day" ? 250 : 12000)]));
+    return period === "day" ? { ...settings, dailyParameters: { ...settings.dailyParameters, ...validated }, periodOverrides: {} }
+      : { ...settings, periodOverrides: { ...settings.periodOverrides, [period]: { ...settings.periodOverrides[period], ...validated } } };
+  }
+  function clearOverrides(settings, period) {
+    const overrides = { ...settings.periodOverrides };
+    delete overrides[period];
+    return { ...settings, periodOverrides: overrides };
+  }
+  const summary = (group, values) => Object.keys(definitions[group].fields).map(key => Array.isArray(values[key])
+    ? (group === "bbi" ? values[key] : [...new Set(values[key])]).join("/") : values[key]).join(" · ");
+  function name(kind, names, parameters) {
+    const group = groupFor(kind);
+    return names[kind] + (group ? " (" + summary(group, parameters[group]) + ")" : "");
+  }
+  const api = { ratios, periodNames, definitions, defaults, groupFor, normalizeGroup, normalizeDaily, normalizeOverrides, migrate, resolveParameters, applyParameters, clearOverrides, summary, name };
+  globalThis.KlineIndicatorParameters = api;
+  if (typeof module !== "undefined") module.exports = api;
+})();

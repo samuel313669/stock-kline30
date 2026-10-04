@@ -1,0 +1,28 @@
+Use case: ui-mockup.
+Edit target: the supplied desktop stock-analysis UI concept. Produce a refined version based strictly on the existing application's functionality, retaining the polished three-column dark layout.
+Asset type: a crisp high-fidelity flat desktop screenshot, landscape approximately 1920 x 1200. No device frame, no perspective.
+
+Preserve the compact left stock navigator, broad main chart, right settings rail, dark navy #0e141e background, subtle dividers, readable Chinese sans-serif and tabular numbers. Use restrained blue for selected controls. Keep red-up and green-down market colors. The main chart and complete MACD subchart must both fit in the first screen.
+
+Make these practical improvements:
+1. The central header starts with "多氟多" and "002407.SZ", and on the right "最新收盘 29.49". Remove the "-3.21 (-9.82%)" appended to latest price; it is a WINDOW return, not a daily return. Keep "左侧栏" and "右侧栏" recovery buttons accessible in this header.
+2. The compact date row shows "2026-09-23 — 2026-09-30" as READ-ONLY text, not an editable date/calendar input. The "30分钟" is a fixed small tag with no dropdown arrow. Date range buttons remain "1天" "5天" "20天" "60天" "120天" "全年", "5天" selected, and clearly labelled navigation controls "前10天" "后10天" and "重置范围". Keep zoom controls "+", "−" compact and understandable.
+3. The main price plot shows a plausible declining illustrative series from 32.77 to 29.49 across the five dates "09-23", "09-24", "09-28", "09-29", "09-30". Keep fine GMMA short cyan and long amber curves beneath legible candles. Add a small unobtrusive price-plot label "价格 / 元".
+4. Preserve the translucent daily signal zones behind candles: rose 新高, teal 新低, lavender 地量, amber 天量. Keep them subtle with visibly different 5/20/60-day depths. Add separate compact legends for solid light "当前游标", dashed red/green "涨跌幅触发" and dashed orange/blue "振幅触发", so index trigger lines, daily backgrounds and the date cursor are distinguishable.
+5. Reduce the pinned tooltip to a compact, well-aligned panel with "2026-09-28 10:30", visible close ×, labels "开" "高" "低" "收", "量 / 股", and signal details "新低 20日 · 地量 20日". Keep it near the cursor without covering a large area. Leave a small date/time badge on the time axis.
+6. The lower plot is "MACD (12,26,9)" with red/green histogram, yellow DIF and purple DEA curves and a visible zero line. Align it with the main price plot's date columns.
+7. Beneath the plots retain all eight selected time buttons "10:00" "10:30" "11:00" "11:30" "13:30" "14:00" "14:30" "15:00". Show clear small buttons "全部显示" and "全部隐藏", plus a compact keyboard hint "← / → 游标   Shift + ← / → 平移   Esc 关闭". Do not imply only the cursor's current slot is enabled.
+8. Keep the SIX WINDOW metrics as a slim horizontal strip beneath the plot, not large cards above it. Exact labels/values: "窗口涨跌幅 -9.82%" "窗口最高 32.77" "窗口最低 29.47" "窗口振幅 10.09%" "成交量 2.18亿股" "最大回撤 8.94%".
+9. Replace the bottom OHLC / 当日记录 table with the EXISTING daily analysis feature: tabs "每日涨跌" "价格缺口" "时段统计", "每日涨跌" active. Show a compact section "每日涨跌分布" containing several short horizontal red/green histogram bars with percentage-range labels, a small "上涨超过 5 %" / "下跌超过 5 %" threshold area, and an expandable link "按竖线区间对比". This is a preview of the existing distribution and interval comparison, not an invented day-record data table.
+
+Right rail must keep ALL existing options, neatly grouped:
+- Top "个股图表" and "全市场时段统计", then "复权方式" with the legitimate dropdown "不复权", "刷新行情", "加入自选" and a small "快捷键" control.
+- "图表指标" group with "恢复默认". Main preset grid EXACTLY "纯K线" "MA" "EMA" "WMA" "顾比均线" "线性回归" "布林带", GMMA selected. Sub preset grid EXACTLY "成交量" "MACD" "KDJ" "RSI" "CCI" "W&R" "OBV" "ATR" "BIAS", MACD selected. Collapsed row "多指标叠加与周期设置".
+- "K线配色" with three direct buttons "昨日收盘" "首根最高价" "首根最低价", first selected.
+- "日背景" enabled switch, four labelled color-dot checkbox options "新高" "新低" "地量" "天量", all checked, three MULTI-SELECT period buttons "5日" "20日" "60日", all selected in blue. Short explanatory text "周期越长，颜色越深".
+- "参考指数" enabled switch, current summary "深证成指 · 氟化工", "更多指数" expander, three independent checked trigger options with editable positive magnitudes "上涨超过 5 %" "下跌超过 5 %" "振幅超过 5 %". Do not render a negative number in the down threshold.
+- Collapsed rows "研究方案" and "数据状态", with a short loaded-data date note.
+
+Left rail preserves existing search, category filters 全部/自选/行业/概念/板块/风格, 沪市/深市/北市 market filters, favourite stars, stock list and pagination. Selected row clearly reads "多氟多", "002407.SZ", "29.49". Unloaded other stocks may show "点击加载" instead of invented market prices.
+
+Constraints: preserve actual feature scope, clear readable Chinese labels and selected states, no order/trade buttons, no AI recommendations, no period-switch dropdown, no external marketing content, no overlaid floating layout buttons. Keep all chart and settings content in the image without clipping. Add small footer text "布局优化效果图 · 数据仅作版式示意". Output the refined interface image only.

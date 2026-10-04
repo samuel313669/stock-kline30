@@ -161,5 +161,5 @@ window.createSegmentSearch = ({ root, request, getContext, onApply, esc }) => {
     finally { if (version === epoch) for (const control of el("rows").querySelectorAll("button")) control.disabled = false; }
   });
   restore();
-  return { invalidate, getSettings: () => readSettings(), restoreSettings(value) { if (boardId) preferences.set(boardId, normalize(value)); restore(); saveDraft(); }, setBoard(id) { if (id === boardId) return; boardId = id; invalidate("已切换参考指数，请开始搜索。"); restore(); }, open() { root.open = true; el("start").focus(); } };
+  return { invalidate, getSettings: () => readSettings(), restoreSettings(value) { preferences.set(boardId, normalize(value)); restore(); saveDraft(); }, setBoard(id) { if (id === boardId) return; boardId = id; invalidate("已切换参考指数，请开始搜索。"); restore(); }, open() { root.open = true; el("start").focus(); } };
 };
