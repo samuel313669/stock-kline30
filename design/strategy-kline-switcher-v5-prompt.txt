@@ -1,0 +1,47 @@
+Use case: ui-mockup
+Asset type: high-fidelity Chinese desktop financial web application design draft, approximately 1600 × 1120 pixels.
+Primary request: Redesign the supplied existing A-share app screenshot to let users switch a single backtested strategy directly ABOVE its candlestick chart and see that selected strategy's buy/sell execution points and returns on the candlesticks.
+Input images: Image 1 is the edit target and architecture/style reference, the current app's trading screen. Preserve its dark theme, thin stock list at left, contextual settings rail at right, chart indicators, independent index/industry vertical-line controls, volume subchart and keyboard controls. Expand the composition upward to include the existing two-row global header and redesign the middle chart area for the requested strategy workflow. Create a polished reviewable UI concept, not a photograph of a monitor.
+Style: restrained precise flat web UI, clean Chinese sans serif typography, readable tabular numerals, delicate 1px borders, compact buttons with clear selected states, 8px corners. No decorative marketing imagery, exaggerated gradients or glow.
+Color palette: deep navy page #0e1724, panels #152131, subtle border #2b3c52, text #e5edf7, secondary text #91a4bd, blue selected controls #287ce5. A-share positive returns and rising candles use coral red; negative returns and falling candles use teal green. MA lines white then yellow. Price/volume record backgrounds are VERY translucent. Labels never rely only on color.
+
+Composition:
+1. Full-width two-row top header, left aligned stock title "多氟多" with smaller "002407.SZ" and price "29.49"; first row centered view tabs "行情分析" "策略回测" (active blue) "市场统计"; right utilities "股票" "设置" "快捷键" "刷新". Small top-right neutral label "设计稿 · 示例数据".
+Second row inside main column: flat buttons "5分钟" "15分钟" "30分钟" "60分钟" "120分钟" "日线" active, "周线" "月线"; then "480日"; far-right subtle label "可见：2026-04-01 — 2026-09-30". The two rows are compact and aligned.
+
+2. Left rail about 172px wide: "股票" heading, search "名称 / 代码 / 拼音", filters "全部" "自选" "行业", exchange filters "沪市" "深市" "北市", stock rows with names and codes, current 多氟多 highlighted; collapse icon at top. Preserve a plausible thin stock-list appearance, no long descriptions.
+
+3. Main middle column about 1130px wide. IMPORTANT NEW FEATURE: at the very top of the chart card, place a highly visible strategy switching strip ABOVE THE CANDLESTICK PLOT, not inside the right rail. Left title "图上策略"; horizontal chip-like buttons:
+"双回归趋势  +13.31%" selected blue outline and blue background,
+"三均线趋势  +11.26%",
+"MACD交叉  +8.47%",
+"RSI反转  -2.18%",
+and a right-edge arrow plus "全部策略".
+This is a single active strategy selector. It should have visible horizontal overflow affordance, subtle scroll track, no wrap to many rows.
+
+4. Immediately beneath strategy chips, ONE compact return-summary row rather than large metric cards:
+"总收益  +13.31%" | "盈亏  +13,310元" | "最大回撤  8.36%" | "已平仓  6笔" | "胜率  33.3%".
+Right end small on/off-style controls "B/S买卖点" active and "收益标注" active. Clear selected strategy identity is already above, avoid duplicating unnecessary titles.
+
+5. Beneath summary and ABOVE price chart: existing main indicator controls in a single horizontal strip, header "主图", buttons "纯K线" "MA" "EMA" "顾比" "双回归" active "布林" "BBI" "HMA" "筹码" and arrow for more. A second compact tools row only if needed: "参数" "指数竖线" active "行业竖线" active "展开K线" "图例" aligned right. No huge heading or unnecessary quote statistics.
+
+6. THE CANDLESTICK PLOT IS THE DOMINANT FEATURE: tall approx 430–490px in this 1120px-high composition, professional believable 90–120 daily candles, price axis on the right, dates below. Show real candlestick bodies and thin wicks, not a line-only plot. Plausible rising then correcting price series, last price 29.49. White and yellow regression lines, very subtle translucent record shading on upper and lower halves, occasional numeric record labels "3", "20", "60", "120". Thin index/industry trigger vertical lines are restrained and distinguishable from the dotted cursor. Use only SELECTED strategy execution markers, not overlapping signals from other strategies.
+Buy executions: 3–4 compact coral badges with uppercase "B" placed BELOW the relevant candles with tiny triangular pointers.
+Sell executions: 3 compact teal badges with uppercase "S" placed ABOVE the relevant candles with tiny triangular pointers.
+Per-trade net returns placed near S badges on separate clear small pills, e.g. "+12.64%" in coral, "-3.28%" in teal, "+8.75%" in coral; they must be readable without obscuring candles or indicator lines. B means buy and S means sell, and profit text color reflects profit rather than buy/sell identity.
+Show one subtle thin dashed trade connector linking a selected B and its S. Include one small anchored tooltip inside the chart near an active S, clear of important candles:
+"双回归趋势 · 已平仓"
+"买入 2026-07-08  26.50"
+"卖出 2026-08-19  29.85"
+"本笔净收益 +12.64%"
+"净盈亏 +1,264元"
+"退出：回归线转弱"
+Use crisp Chinese text and generous small padding, short tooltip, no extra prose. A dotted cursor at the selected S and a compact date chip at its bottom. Mark chart-wide metrics as portfolio total and the tooltip as one trade: do NOT confuse cumulative portfolio return with per-trade return.
+
+7. Below candle plot maintain the existing flat horizontally scrolling subchart indicator strip: "成交量" selected, "MACD" "KDJ" "RSI" "区间涨幅" "CCI" "W&R" "OBV" "ATR" "DMI" "ROC" and right arrow. Volume panel approx 115–135px tall, red/green bars and white/yellow/purple volume average lines, very subtle volume high/low backgrounds and numeric labels in its upper half. It must feel subordinate to the tall price plot. Bottom short legend and chart control row: "← / → 游标" "Ctrl + ← / → 快移" "拖动平移 · 滚轮缩放", timeline slider and zoom buttons, "全屏".
+
+8. Beneath chart card a slim result/actions card, not another giant graph: heading "策略明细" with "交易记录" "收益曲线" "查看多策略对比" and right "加入对比" "导出CSV". A couple of concise sample closed-trade rows can appear if space, but keep plot dominant. Preserve access to multi-strategy comparison while this screen focuses on ONE chosen strategy on K-line.
+
+9. Right rail about 270px wide, tabs "策略" selected / "指数". Distinct header "正在查看：双回归趋势". Context action "查看参数". Section "回测设置" with date inputs "2024/10/15" and "2026/09/30"; initial capital "100000"; position "10%" (important default). Compact folded sections "入场 / 出场条件", "止盈止损 · 任一触发", "手续费 / 滑点", "参数 · 日线基准". Blue button "运行回测", secondary "运行所有策略", "寻找最优策略"; lower collapsed "策略库与保存" and small note "切换已运行策略，即时更新图上结果". Keep all settings confined to right rail.
+
+Constraints: Preserve the recognizable existing app and its established dark aesthetic. User requested design ONLY; draw final appearance with no development notes, no code, no invented implementation badges. All metrics are illustrative and must be labelled "设计稿 · 示例数据". No cartoons, devices, annotations outside the interface, colored giant arrows or numbered callouts. The new strategy strip is THE clear visual change and it is ABOVE main price plot. Keep compact header, sidebars configurable, main/sub indicators flat and horizontally scrolling, graph tall, normal readable UI text. Show strategy selection and chart trades as a single coherent interaction. Render all specified key Chinese labels accurately.

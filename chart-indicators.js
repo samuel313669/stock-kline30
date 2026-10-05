@@ -21,7 +21,7 @@
     firstHigh: "首根比昨收，其余比首根最高价", firstLow: "首根比昨收，其余比首根最低价" };
   const recordTypes = { high: { label: "新高", color: "#f16c89" }, low: { label: "新低", color: "#42c7ad" },
     volumeLow: { label: "地量", color: "#8d92ef" }, volumeHigh: { label: "天量", color: "#efad46" } };
-  const recordOpacities = { 5: .04, 10: .07, 20: .10, 30: .14, 60: .18, 120: .24, 240: .30 };
+  const recordOpacities = { 3: .02, 5: .04, 10: .07, 20: .10, 30: .14, 60: .18, 120: .24, 240: .30 };
   const dayTimes = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
   const colors = ["#f5f5f5", "#ffd000", "#da48d6", "#23dc87", "#ff4d4f", "#2997ff", "#ff9f43", "#80dfdd"];
   const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes) });
@@ -32,7 +32,7 @@
     if (!value || typeof value.enabled !== "boolean" || !Array.isArray(value.periods)
       || value.periods.some(period => !Object.hasOwn(recordOpacities, period) || !Number.isInteger(period))
       || !Array.isArray(value.types) || value.types.some(type => !Object.hasOwn(recordTypes, type))) {
-      throw new Error("日背景设置无效；周期可选5、10、20、30、60、120、240个交易日。");
+      throw new Error("日背景设置无效；周期可选3、5、10、20、30、60、120、240个交易日。");
     }
     return { enabled: value.enabled, periods: [...new Set(value.periods)].sort((a, b) => a - b), types: [...new Set(value.types)] };
   }
@@ -177,6 +177,31 @@
         average = sum / period;
       } else average = (average * (period - 1) + range) / period;
       return average;
+    });
+  }
+  function supertrend(bars, period = 10, multiplier = 3) {
+    const ranges = atr(bars, period), line = [], direction = [];
+    let upper = null, lower = null, previousLine = null, previousClose = null;
+    bars.forEach((bar, i) => {
+      if (!finite(ranges[i])) { upper = lower = previousLine = previousClose = null; line.push(null); direction.push(null); return; }
+      const middle = (bar.h + bar.l) / 2, basicUpper = middle + multiplier * ranges[i], basicLower = middle - multiplier * ranges[i];
+      const previousUpper = upper;
+      upper = upper === null || basicUpper < upper || previousClose > upper ? basicUpper : upper;
+      lower = lower === null || basicLower > lower || previousClose < lower ? basicLower : lower;
+      const up = previousLine !== null && (previousLine === previousUpper ? bar.c > upper : bar.c >= lower);
+      previousLine = up ? lower : upper; previousClose = bar.c;
+      line.push(previousLine); direction.push(up ? 1 : -1);
+    });
+    return { line, direction };
+  }
+  function chandelier(bars, period = 22, atrPeriod = 14, multiplier = 3) {
+    checkPeriod(period);
+    const ranges = atr(bars, atrPeriod), queue = []; let head = 0;
+    return bars.map((bar, i) => {
+      while (head < queue.length && queue[head] <= i - period) head++;
+      while (queue.length > head && bars[queue.at(-1)].h <= bar.h) queue.pop();
+      queue.push(i);
+      return i >= period - 1 && finite(ranges[i]) ? bars[queue[head]].h - multiplier * ranges[i] : null;
     });
   }
   function ema(values, period) {
@@ -555,7 +580,7 @@
       records: dailyRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : times) };
   }
   const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, chipLines, defaults, normalizeSettings, dailyRecords,
-    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, bias, subStates, colorReferences, calculate };
+    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorReferences, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

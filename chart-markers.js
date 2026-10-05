@@ -4,8 +4,9 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
   const storageKey = "kline30.chart-reference-markers.v1";
   const labels = { up: "上涨", down: "下跌", amplitude: "振幅" };
   const defaultThresholds = () => ({ up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 } });
-  let settings = { enabled: true, thresholds: defaultThresholds(), boardIds: null };
+  let settings = { enabled: true, visibility: { indices: true, industries: true }, thresholds: defaultThresholds(), boardIds: null };
   let boards = [], markers = [], controller = null, generation = 0, timer = null, ready = false;
+  let markerResult = null, loadingMarkers = false;
   let stockContext = null, automaticSources = true;
   let storageAvailable = true;
   function normalizeSettings(value) {
@@ -19,7 +20,10 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     }
     if (!thresholds || Object.keys(thresholds).some(key => !Object.hasOwn(labels, key)) || Object.keys(labels).some(key =>
       typeof thresholds[key]?.enabled !== "boolean" || !Number.isFinite(thresholds[key]?.value) || thresholds[key].value < 0)) throw new Error("竖线筛选条件无效。");
-    return { enabled: value.enabled, boardIds: [...new Set(value.boardIds)],
+    if (value.visibility !== undefined && (!value.visibility || ["indices", "industries"].some(key => typeof value.visibility[key] !== "boolean"))) throw new Error("竖线显示设置无效。");
+    const visibility = value.visibility ? { indices: value.visibility.indices, industries: value.visibility.industries }
+      : { indices: value.enabled, industries: value.enabled };
+    return { enabled: visibility.indices || visibility.industries, visibility, boardIds: [...new Set(value.boardIds)],
       thresholds: Object.fromEntries(Object.keys(labels).map(key => [key, { ...thresholds[key] }])) };
   }
   function validate(value) {
@@ -56,9 +60,15 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     try { localStorage.setItem(storageKey, JSON.stringify({ ...settings, sourceMode: automaticSources ? "stock" : "manual" })); storageAvailable = true; }
     catch { storageAvailable = false; }
   }
-  function publish(next) { markers = next; onChange(markers); }
+  function publish(next) {
+    const industries = new Set(boards.filter(board => board.category?.startsWith("行业")).map(board => board.id));
+    markers = next.map(marker => ({ ...marker, sources: marker.sources.filter(source =>
+      settings.visibility[industries.has(source.boardId) ? "industries" : "indices"]) })).filter(marker => marker.sources.length);
+    onChange(markers);
+  }
   function renderConditions() {
     el("enabled").checked = settings.enabled;
+    el("enabled").indeterminate = settings.enabled && !(settings.visibility.indices && settings.visibility.industries);
     for (const [key, condition] of Object.entries(settings.thresholds)) {
       el("trigger-" + key).checked = condition.enabled;
       const input = el("threshold-" + key);
@@ -85,6 +95,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
   }
   function invalidate() {
     generation++; controller?.abort(); clearTimeout(timer); timer = null;
+    markerResult = null; loadingMarkers = false;
     publish([]); el("issues").hidden = true;
   }
   function readThresholds() {
@@ -97,6 +108,13 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     if (Object.values(thresholds).every(value => value === null)) throw new Error("至少启用一个竖线筛选条件。");
     return thresholds;
   }
+  function renderMarkerStatus() {
+    if (!settings.enabled) { el("status").textContent = "竖线已关闭。"; return; }
+    if (!markerResult) return;
+    const ends = (markerResult.boards || []).filter(board => board.dataEnd).map(board => board.dataEnd).sort();
+    const conditions = Object.entries(settings.thresholds).filter(([, condition]) => condition.enabled).map(([key, condition]) => `${labels[key]} > ${condition.value}%`).join(" / ");
+    el("status").textContent = `${year}年共 ${markers.length} 个触发日 · ${conditions}${ends.length ? " · 日线截至 " + ends[0] + (ends.at(-1) !== ends[0] ? "—" + ends.at(-1) : "") : ""}${markerResult.issues?.length ? " · " + markerResult.issues.length + " 项日线缺失或异常" : ""}${storageAvailable ? " · 设置已保存" : " · 设置仅在本次打开页面内保留"}`;
+  }
   async function load() {
     invalidate();
     if (!settings.enabled) { el("status").textContent = "竖线已关闭。"; return; }
@@ -106,18 +124,17 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     if (!settings.boardIds.length) { el("status").textContent = "请选择至少一个参考指数。"; return; }
     const version = generation;
     controller = new AbortController();
+    loadingMarkers = true;
     el("status").textContent = "正在读取参考指数日线…";
     try {
       const result = await request("/api/board-indices/markers", { method: "POST", body: { year: Number(year), boardIds: settings.boardIds, thresholds }, signal: controller.signal });
       if (version !== generation) return;
       if (!Array.isArray(result.markers) || result.markers.some(marker => !/^\d{4}-\d{2}-\d{2}$/.test(marker.date) || !Array.isArray(marker.sources))) throw new Error("竖线日期数据无效。");
-      publish(result.markers);
-      const ends = (result.boards || []).filter(board => board.dataEnd).map(board => board.dataEnd).sort();
-      const conditions = Object.entries(thresholds).filter(([, value]) => value !== null).map(([key, value]) => `${labels[key]} > ${value}%`).join(" / ");
-      el("status").textContent = `${year}年共 ${markers.length} 个触发日 · ${conditions}${ends.length ? " · 日线截至 " + ends[0] + (ends.at(-1) !== ends[0] ? "—" + ends.at(-1) : "") : ""}${result.issues?.length ? " · " + result.issues.length + " 项日线缺失或异常" : ""}${storageAvailable ? " · 设置已保存" : " · 设置仅在本次打开页面内保留"}`;
+      markerResult = result; publish(result.markers); renderMarkerStatus();
       el("issues").hidden = !result.issues?.length;
       el("issues").querySelector("ul").innerHTML = (result.issues || []).map(issue => `<li>${esc(issue.boardName)}${issue.date ? " · " + esc(issue.date) : ""}：${esc(issue.reason)}</li>`).join("");
-    } catch (error) { if (version === generation && !error.cancelled) el("status").textContent = error.message + "，可点击刷新重试。"; }
+    } catch (error) { if (version === generation && !error.cancelled) el("status").textContent = settings.enabled ? error.message + "，可点击刷新重试。" : "竖线已关闭。"; }
+    finally { if (version === generation) loadingMarkers = false; }
   }
   async function loadCatalog() {
     invalidate(); ready = false;
@@ -169,7 +186,16 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     const selected = chosen(); if (event.target.checked) selected.add(id); else selected.delete(id);
     changeSelection(selected);
   });
-  el("enabled").addEventListener("change", () => { settings.enabled = el("enabled").checked; save(); load(); });
+  function setEnabled(enabled) {
+    return setVisibility({ indices: enabled, industries: enabled });
+  }
+  function setVisibility(visibility) {
+    settings.visibility = { ...settings.visibility, ...visibility };
+    settings.enabled = settings.visibility.indices || settings.visibility.industries;
+    save(); renderConditions(); publish(markerResult?.markers || []); renderMarkerStatus();
+    if (settings.enabled && !markerResult && !loadingMarkers) return load();
+  }
+  el("enabled").addEventListener("change", () => setEnabled(el("enabled").checked));
   for (const key of Object.keys(labels)) {
     el("trigger-" + key).addEventListener("change", () => {
       settings.thresholds[key].enabled = el("trigger-" + key).checked;
@@ -194,7 +220,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
   el("index-clear-all").addEventListener("click", () => changeSelection(new Set()));
   el("refresh").addEventListener("click", loadCatalog);
   renderChoices(); loadCatalog();
-  return { getSettings: () => normalizeSettings({ ...settings, boardIds: settings.boardIds || [] }), validateSettings: validate, setStockContext,
+  return { getSettings: () => normalizeSettings({ ...settings, boardIds: settings.boardIds || [] }), validateSettings: validate, setStockContext, setVisibility,
     async restoreSettings(value) {
       validate(value); settings = normalizeSettings(value); automaticSources = false; save();
       for (const [key, condition] of Object.entries(settings.thresholds)) el("threshold-" + key).value = condition.value;

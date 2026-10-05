@@ -6,9 +6,13 @@
   const clone = value => JSON.parse(JSON.stringify(value));
   const operators = { gt: "大于", lt: "小于", gte: "大于等于", lte: "小于等于", crossUp: "上穿", crossDown: "下穿" };
   const templateNames = { ma: "均线交叉", macd: "MACD交叉", rsi: "RSI反转", breakout: "区间突破", ema: "EMA趋势", tripleMa: "三均线趋势", gmma: "顾比趋势", bbi: "BBI多空", regression: "双回归趋势", vwma: "VWMA量价趋势",
-    bollBreak: "布林突破", bollReversion: "布林回归", rsiMulti: "多周期RSI", kdj: "KDJ低位交叉", dmi: "DMI趋势", cci: "CCI动量", wr: "W&R反转", roc: "ROC动量", trix: "TRIX交叉", obv: "OBV量价确认", cmf: "CMF资金趋势", mfi: "MFI反转", psy: "PSY多空", volumeBreak: "放量突破" };
+    bollBreak: "布林突破", bollReversion: "布林回归", rsiMulti: "多周期RSI", kdj: "KDJ低位交叉", dmi: "DMI趋势", cci: "CCI动量", wr: "W&R反转", roc: "ROC动量", trix: "TRIX交叉", obv: "OBV量价确认", cmf: "CMF资金趋势", mfi: "MFI反转", psy: "PSY多空", volumeBreak: "放量突破",
+    trendPullback: "趋势回踩", rsiBollReversion: "RSI＋布林反转", biasReversion: "乖离率回归", rangeMomentum: "多周期动量", volumePullback: "缩量回踩后放量", squeezeBreak: "布林收窄突破",
+    supertrend: "Supertrend趋势", chandelierBreak: "突破＋ATR吊灯线退出", indexResonance: "大盘／行业共振", timeframeResonance: "多周期趋势共振" };
   const templateGroups = { "均线与趋势": ["ma", "ema", "tripleMa", "gmma", "bbi", "regression", "vwma"], "突破与通道": ["breakout", "bollBreak", "volumeBreak"],
-    "交叉与动量": ["macd", "dmi", "cci", "roc", "trix", "psy"], "反转与摆动": ["rsi", "rsiMulti", "bollReversion", "kdj", "wr", "mfi"], "量价与资金": ["obv", "cmf"] };
+    "交叉与动量": ["macd", "dmi", "cci", "roc", "trix", "psy", "rangeMomentum"], "反转与摆动": ["rsi", "rsiMulti", "bollReversion", "kdj", "wr", "mfi", "rsiBollReversion", "biasReversion"], "量价与资金": ["obv", "cmf", "volumePullback"],
+    "波动与退出": ["supertrend", "chandelierBreak"], "市场与周期": ["indexResonance", "timeframeResonance"] };
+  templateGroups["均线与趋势"].push("trendPullback"); templateGroups["突破与通道"].push("squeezeBreak");
   const templateDescriptions = {
     ma: "MA20上穿MA60买入，下穿卖出。", ema: "EMA20上穿EMA60买入，下穿卖出。", tripleMa: "MA5上穿MA20且MA20高于MA60买入；MA5下穿MA20卖出。",
     gmma: "EMA15上穿EMA30且EMA3高于EMA60买入；EMA15下穿EMA30卖出。", bbi: "收盘上穿BBI买入，下穿卖出。", regression: "20根回归线在价格确认下上穿60根回归线买入，下穿卖出。",
@@ -17,7 +21,13 @@
     kdj: "K在30以下上穿D买入，K下穿D卖出。", dmi: "+DI上穿−DI且ADX大于20买入；+DI下穿−DI卖出。", cci: "CCI20上穿100买入，下穿0卖出。", wr: "W&R14上穿−80买入，下穿−20卖出。",
     roc: "ROC12上穿其MA6信号线买入，下穿卖出。", trix: "TRIX12上穿EMA9信号线买入，下穿卖出。", obv: "OBV上穿MA30且收盘高于MA20买入；OBV下穿MA30卖出。",
     cmf: "CMF20上穿0且收盘高于MA20买入；CMF20下穿0卖出。", mfi: "MFI14上穿20买入，下穿80卖出。", psy: "PSY12上穿50买入，下穿50卖出。",
-    volumeBreak: "收盘突破此前20根最高价且成交量高于20根均量买入；跌破此前10根最低价卖出。"
+    volumeBreak: "收盘突破此前20根最高价且成交量高于20根均量买入；跌破此前10根最低价卖出。",
+    trendPullback: "MA20高于MA60，收盘上穿MA20买入，下穿卖出。", rsiBollReversion: "收盘上穿布林下轨且RSI14低于40买入；达到中轨或RSI达到70卖出。",
+    biasReversion: "BIAS24上穿−6%买入，回到0%卖出。", rangeMomentum: "5日涨幅上穿0，且20、30日涨幅为正买入；短期下穿0或中长期转负卖出。",
+    volumePullback: "上升趋势中缩量回踩MA20，5日内放量上穿确认；下穿MA20卖出。", squeezeBreak: "布林带宽接近此前120日最低值，10日内放量上穿上轨；跌破中轨卖出。",
+    supertrend: "ATR10×3的Supertrend方向由下转上买入，由上转下卖出。", chandelierBreak: "突破此前20日最高价买入；跌破最近22日最高价−3×ATR14卖出。吊灯线属于卖出条件。",
+    indexResonance: "收盘上穿MA20，且对应大盘与行业日线EMA20高于EMA60；价格下穿或任一参考趋势转弱卖出。",
+    timeframeResonance: "收盘上穿MA20，且高一级已完成周期EMA快线高于慢线；价格下穿或参考趋势转弱卖出。分钟→日，日→周，周→月，月线不支持。"
   };
   const volumeEventNames = { volumeBear: "放量阴线", volumeBull: "放量阳线", volumeHigh: "天量 · 量能新高", volumeLow: "地量 · 量能新低", shrinkBear: "缩量阴线", shrinkBull: "缩量阳线" };
   const volumeDefaults = () => ({ volumePeriod: 20, volumeRecordPeriod: 60, volumeMultiplier: 2, shrinkMultiplier: .5, eventRelation: "any",
@@ -56,10 +66,20 @@
       cmf: [[condition("cmf:value", "crossUp", 0), condition("price:c", "gt", "sma:0")], condition("cmf:value", "crossDown", 0)],
       mfi: [condition("mfi:value", "crossUp", 20), condition("mfi:value", "crossDown", 80)],
       psy: [condition("psy:value", "crossUp", 50), condition("psy:value", "crossDown", 50)],
-      volumeBreak: [[condition("price:c", "gt", "highest:1"), condition("volume:value", "gt", "volume:0")], condition("price:c", "lt", "lowest:0")]
+      volumeBreak: [[condition("price:c", "gt", "highest:1"), condition("volume:value", "gt", "volume:0")], condition("price:c", "lt", "lowest:0")],
+      trendPullback: [[condition("sma:0", "gt", "sma:1"), condition("price:c", "crossUp", "sma:0")], condition("price:c", "crossDown", "sma:0")],
+      rsiBollReversion: [[condition("price:c", "crossUp", "boll:lower"), condition("rsi:0", "lt", 40)], [condition("price:c", "gte", "boll:middle"), condition("rsi:0", "gte", 70)]],
+      biasReversion: [condition("bias:2", "crossUp", -6), condition("bias:2", "gte", 0)],
+      rangeMomentum: [[condition("rangeReturn:0", "crossUp", 0), condition("rangeReturn:2", "gt", 0), condition("rangeReturn:3", "gt", 0)], [condition("rangeReturn:0", "crossDown", 0), condition("rangeReturn:2", "lt", 0), condition("rangeReturn:3", "lt", 0)]],
+      volumePullback: [condition("pullback:entry", "gt", .5), condition("price:c", "crossDown", "sma:0")],
+      squeezeBreak: [condition("squeeze:entry", "gt", .5), condition("price:c", "lt", "boll:middle")],
+      supertrend: [condition("supertrend:direction", "crossUp", 0), condition("supertrend:direction", "crossDown", 0)],
+      chandelierBreak: [condition("price:c", "gt", "highest:0"), condition("price:c", "lt", "chandelier:line")],
+      indexResonance: [[condition("price:c", "crossUp", "sma:0"), condition("market:fast", "gt", "market:slow"), condition("industry:fast", "gt", "industry:slow")], [condition("price:c", "crossDown", "sma:0"), condition("market:fast", "lt", "market:slow"), condition("industry:fast", "lt", "industry:slow")]],
+      timeframeResonance: [[condition("price:c", "crossUp", "sma:0"), condition("higher:fast", "gt", "higher:slow")], [condition("price:c", "crossDown", "sma:0"), condition("higher:fast", "lt", "higher:slow")]]
     };
     return { version: 1, name: templateNames[kind], parameters: { dailyParameters, periodOverrides: {} },
-      entry: { mode: "all", conditions: [pairs[kind][0]].flat() }, exit: { mode: "all", conditions: [pairs[kind][1]].flat() },
+      entry: { mode: "all", conditions: [pairs[kind][0]].flat() }, exit: { mode: ["rsiBollReversion", "rangeMomentum", "indexResonance", "timeframeResonance"].includes(kind) ? "any" : "all", conditions: [pairs[kind][1]].flat() },
       capital: 100000, position: 10, costs: { fee: .03, slippage: .05 }, risk: { stopLoss: null, takeProfit: null, maxBars: null, ...volumeDefaults() } };
   }
   function normalizeStrategy(value) {
@@ -95,8 +115,24 @@
       entry: side(value.entry, true), exit: side(value.exit, false), capital: number(value.capital, .01, 1e12, "初始资金"), position: number(value.position, .000001, 100, "仓位比例"),
       costs: { fee: number(value.costs?.fee, 0, 99, "模拟费率"), slippage: number(value.costs?.slippage, 0, 99, "模拟滑点") }, risk };
   }
+  function reverseStrategy(value) {
+    const strategy = normalizeStrategy(value);
+    if (!strategy.exit.conditions.length) throw new Error("没有卖出条件，无法进行买卖互换的反向测试。");
+    return normalizeStrategy({ ...strategy, entry: strategy.exit, exit: strategy.entry });
+  }
   function catalog(rawStrategy, period = "day") {
-    const strategy = normalizeStrategy(rawStrategy), p = parameters.resolveParameters(strategy.parameters, period), result = [];
+    const strategy = normalizeStrategy(rawStrategy);
+    return parameterCatalog(resolveStrategyParameters(strategy.parameters, period), period);
+  }
+  const higherPeriod = period => ({ day: "week", week: "month", month: null })[period] ?? (period === "month" ? null : "day");
+  const groupPeriod = (group, period) => group === "indexTrend" ? "day" : group === "frameTrend" ? higherPeriod(period) : period;
+  function resolveStrategyParameters(settings, period) {
+    const result = parameters.resolveParameters(settings, period);
+    for (const group of ["indexTrend", "frameTrend"]) result[group] = parameters.resolveParameters(settings, groupPeriod(group, period) || "day")[group];
+    return result;
+  }
+  function parameterCatalog(p, period = "day") {
+    const result = [];
     const add = (key, label, kind, output, lookback, group, unit = "") => result.push({ key, label, kind, output, lookback, group, unit });
     for (const [key, label] of [["o", "开盘价"], ["h", "最高价"], ["l", "最低价"], ["c", "收盘价"]]) add("price:" + key, label, "price", key, null, null, "元");
     add("volume:value", "成交量", "volume", "value", null, "volume", "股");
@@ -117,15 +153,107 @@
     add("obv:ma", "OBV均线" + p.obv.signal, "obv", "ma", null, "obv", "股");
     for (const output of ["pdi", "mdi", "adx", "adxr"]) add("dmi:" + output, ({ pdi: "+DI", mdi: "−DI", adx: "ADX", adxr: "ADXR" })[output], "dmi", output, null, "dmi", "%");
     for (const kind of ["roc", "mtm", "trix", "psy"]) for (const output of ["value", "signal"]) add(kind + ":" + output, kind.toUpperCase() + (output === "signal" ? "信号线" : p[kind].period), kind, output, null, kind, kind === "mtm" ? "元" : "%");
+    add("pullback:entry", "缩量回踩后放量确认（0/1）", "pullback", "entry", null, "pullback");
+    add("squeeze:entry", "布林收窄后放量突破（0/1）", "squeeze", "entry", null, "squeeze");
+    add("supertrend:direction", "Supertrend方向（上1／下−1）", "supertrend", "direction", null, "supertrend");
+    add("supertrend:line", "Supertrend线", "supertrend", "line", null, "supertrend", "元");
+    add("chandelier:line", "ATR吊灯退出线", "chandelier", "line", null, "chandelier", "元");
+    for (const [source, label, group] of [["market", "大盘", "indexTrend"], ["industry", "行业", "indexTrend"], ["higher", "高一级", "frameTrend"]]) {
+      for (const output of ["fast", "slow"]) add(source + ":" + output, label + " · " + (parameters.periodNames[groupPeriod(group, period)] || "不支持") + " EMA" + p[group][output], source, output, p[group][output], group);
+    }
+    for (const row of result) row.period = groupPeriod(row.group, period);
     return result;
   }
   function usedKeys(strategy) {
-    return [...new Set([...strategy.entry.conditions, ...strategy.exit.conditions].flatMap(row => [row.left, row.right.series].filter(Boolean)))];
+    const keys = new Set([...strategy.entry.conditions, ...strategy.exit.conditions].flatMap(row => [row.left, row.right.series].filter(Boolean)));
+    if (keys.has("pullback:entry")) { keys.add("sma:0"); keys.add("sma:1"); }
+    if (keys.has("squeeze:entry")) { keys.add("boll:upper"); keys.add("boll:middle"); }
+    if (keys.has("supertrend:direction") || keys.has("supertrend:line")) { keys.add("supertrend:line"); keys.add("supertrend:direction"); }
+    return [...keys];
   }
-  function collectSeries(bars, strategy, period) {
-    const descriptors = new Map(catalog(strategy, period).map(row => [row.key, row]));
-    const p = parameters.resolveParameters(strategy.parameters, period), closes = bars.map(bar => bar.c), volumes = bars.map(bar => bar.v), cache = new Map(), result = {};
-    const memo = (key, create) => { if (!cache.has(key)) cache.set(key, create()); return cache.get(key); };
+  function referenceRequirements(strategy) {
+    const keys = usedKeys(strategy);
+    return ["market", "industry", "higher"].filter(source => keys.some(key => key.startsWith(source + ":"))).map(source => source === "higher" ? "daily" : source);
+  }
+  function referenceIssue(strategy, period, data) {
+    if (usedKeys(strategy).some(key => key.startsWith("higher:")) && !higherPeriod(period)) return "月线不支持高一级周期共振，请切换周线、日线或分钟线。";
+    for (const source of referenceRequirements(strategy)) {
+      const value = source === "daily" ? data?.stockDaily : data?.references?.[source];
+      if (!value?.bars?.length || value.error) return value?.error || ({ daily: "缺少个股参考日线", market: "缺少对应大盘日线", industry: "未匹配到所属行业日线" })[source];
+    }
+    return null;
+  }
+  function availableAt(date, period) {
+    if (period === "day") return date + " 15:00";
+    const day = new Date(date + "T00:00:00Z");
+    if (period === "week") day.setUTCDate(day.getUTCDate() + 7 - (day.getUTCDay() + 6) % 7);
+    else { day.setUTCDate(1); day.setUTCMonth(day.getUTCMonth() + 1); }
+    return day.toISOString().slice(0, 10) + " 00:00";
+  }
+  function normalizeReferenceBars(rows) {
+    const bars = (rows || []).map(row => Array.isArray(row) ? { date: row[0], time: row[1], o: row[2], h: row[3], l: row[4], c: row[5], v: row[6] } : { ...row });
+    if (bars.length) validateMarket({ bars, period: "day" });
+    return bars;
+  }
+  function referenceSeries(bars, source, p, period, prepared) {
+    const frame = source === "higher" ? higherPeriod(period) : "day", group = source === "higher" ? "frameTrend" : "indexTrend";
+    const data = prepared?.referenceData, cutoff = bars.at(-1).date;
+    let rows = normalizeReferenceBars(source === "higher" ? data?.stockDaily?.bars : data?.references?.[source]?.bars).filter(row => row.date <= cutoff);
+    if (frame !== "day") {
+      const buckets = new Map();
+      for (const row of rows) { const key = availableAt(row.date, frame); if (!buckets.has(key)) buckets.set(key, []); buckets.get(key).push(row); }
+      rows = [...buckets.values()].map(group => ({ ...group.at(-1), o: group[0].o, h: Math.max(...group.map(row => row.h)), l: Math.min(...group.map(row => row.l)), v: group.reduce((sum, row) => sum + row.v, 0) }));
+    }
+    const stamps = rows.map(row => availableAt(row.date, frame));
+    const calendar = [...new Set([...(data?.calendar || []), ...(data?.stockDaily?.bars || []).map(row => row.date || row[0]), ...["market", "industry"].flatMap(key => (data?.references?.[key]?.bars || []).map(row => row.date || row[0])), ...bars.filter(row => row.time === "15:00").map(row => row.date)])].filter(date => date <= cutoff).sort();
+    const expected = [...new Set(calendar.map(date => availableAt(date, frame)))].sort();
+    const values = Object.fromEntries(["fast", "slow"].map(side => [side, indicators.ema(rows.map(row => row.c), p[group][side])]));
+    const result = { fast: [], slow: [] }; let cursor = -1, calendarCursor = -1;
+    for (const bar of bars) {
+      const stamp = bar.date + " " + bar.time;
+      while (cursor + 1 < stamps.length && stamps[cursor + 1] <= stamp) cursor++;
+      while (calendarCursor + 1 < expected.length && expected[calendarCursor + 1] <= stamp) calendarCursor++;
+      for (const side of ["fast", "slow"]) result[side].push(cursor >= 0 && stamps[cursor] === expected[calendarCursor] ? values[side][cursor] : null);
+    }
+    return result;
+  }
+  function setupSeries(bars, p, kind, period, adjacency, memo) {
+    const config = p[kind], closes = bars.map(bar => bar.c), averages = memo("volume" + config.volumePeriod, () => indicators.sma(bars.map(bar => bar.v), config.volumePeriod)), result = [];
+    const fast = kind === "pullback" ? memo("sma" + p.ma.periods[0], () => indicators.sma(closes, p.ma.periods[0])) : null, slow = kind === "pullback" ? memo("sma" + p.ma.periods[1], () => indicators.sma(closes, p.ma.periods[1])) : null;
+    const band = kind === "squeeze" ? memo("boll" + p.boll.period, () => indicators.boll(closes, p.boll.period)) : null;
+    const widths = band ? band.middle.map((value, i) => Number.isFinite(value) && value > 0 ? (band.upper[i] - band.lower[i]) / value * 100 : null) : null;
+    const minima = []; let head = 0, armed = -Infinity;
+    for (const [i, bar] of bars.entries()) {
+      const ratio = averages[i - 1] > 0 ? bar.v / averages[i - 1] : null;
+      const line = kind === "pullback" ? fast[i] : band.upper[i], previousLine = kind === "pullback" ? fast[i - 1] : band.upper[i - 1];
+      const ready = Number.isFinite(ratio) && Number.isFinite(line) && (kind === "pullback" ? Number.isFinite(slow[i]) : i >= config.lookback + p.boll.period - 1);
+      if (kind === "pullback" && (!ready || bar.c < slow[i])) armed = -Infinity;
+      const cross = (adjacency ? adjacency[i] : adjacent(bars, i, period)) && Number.isFinite(previousLine) && bars[i - 1].c <= previousLine && bar.c > line;
+      result.push(ready ? Number(i - armed <= config.window && cross && ratio >= config.expand && (kind !== "pullback" || fast[i] > slow[i])) : null);
+      // Prepare only after checking this candle: the confirmation must occur later.
+      if (kind === "pullback") {
+        if (ready && fast[i] > slow[i] && bar.c <= fast[i] && bar.c >= fast[i] * (1 - config.near / 100) && ratio <= config.shrink) armed = i;
+      } else {
+        while (head < minima.length && minima[head] < i - config.lookback) head++;
+        if (i >= config.lookback + p.boll.period - 1 && Number.isFinite(widths[i]) && minima[head] !== undefined && widths[i] <= widths[minima[head]] * config.tolerance) armed = i;
+        if (Number.isFinite(widths[i])) { while (minima.length > head && widths[minima.at(-1)] >= widths[i]) minima.pop(); minima.push(i); }
+      }
+    }
+    return result;
+  }
+  function memoSeries(cache, key, create) {
+    const value = cache.has(key) ? cache.get(key) : create();
+    cache.delete(key); cache.set(key, value);
+    if (cache.size > 64) cache.delete(cache.keys().next().value);
+    return value;
+  }
+  function collectSeries(bars, strategy, period, prepared = null) {
+    if (!prepared) strategy = normalizeStrategy(strategy);
+    const issue = referenceIssue(strategy, period, prepared?.referenceData);
+    if (issue) throw new Error(issue);
+    const p = resolveStrategyParameters(strategy.parameters, period), descriptors = new Map(parameterCatalog(p, period).map(row => [row.key, row]));
+    const closes = prepared?.closes || bars.map(bar => bar.c), volumes = prepared?.volumes || bars.map(bar => bar.v), cache = prepared?.seriesCache || new Map(), result = {};
+    const memo = (key, create) => memoSeries(cache, key, create);
     for (const key of usedKeys(strategy)) {
       const row = descriptors.get(key);
       if (!row) throw new Error("策略条件中的指标已不存在，请重新选择：" + key);
@@ -135,37 +263,43 @@
       else if (kind === "volume") result[key] = output === "value" ? volumes : memo("volume" + n, () => indicators.sma(volumes, n));
       else if (kind === "vwma") result[key] = memo(kind + n, () => indicators.vwma(bars, n));
       else if (["highest", "lowest"].includes(kind)) result[key] = memo("channel" + n, () => indicators.donchian(bars, n))[kind === "highest" ? "upper" : "lower"];
-      else if (kind === "bbi") result[key] = memo(kind, () => indicators.bbi(closes, p.bbi.periods));
-      else if (kind === "boll") result[key] = memo(kind, () => indicators.boll(closes, p.boll.period))[output];
-      else if (kind === "donchian") result[key] = memo(kind, () => indicators.donchian(bars, p.donchian.period))[output];
-      else if (kind === "macd") result[key] = memo(kind, () => indicators.macd(closes, p.macd.fast, p.macd.slow, p.macd.signal))[output];
-      else if (kind === "kdj") result[key] = memo(kind, () => indicators.kdj(bars, p.kdj.period, p.kdj.k, p.kdj.d))[output];
+      else if (kind === "bbi") result[key] = memo(kind + JSON.stringify(p.bbi), () => indicators.bbi(closes, p.bbi.periods));
+      else if (kind === "boll") result[key] = memo(kind + p.boll.period, () => indicators.boll(closes, p.boll.period))[output];
+      else if (kind === "donchian") result[key] = memo("channel" + p.donchian.period, () => indicators.donchian(bars, p.donchian.period))[output];
+      else if (["supertrend", "chandelier"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[kind]), () => kind === "supertrend" ? indicators.supertrend(bars, p[kind].period, p[kind].multiplier) : { line: indicators.chandelier(bars, p[kind].period, p[kind].atrPeriod, p[kind].multiplier) })[output];
+      else if (["pullback", "squeeze"].includes(kind)) result[key] = memo(kind + JSON.stringify([p[kind], p.ma, p.boll]), () => setupSeries(bars, p, kind, period, prepared?.adjacency, memo));
+      else if (["market", "industry", "higher"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[row.group]), () => referenceSeries(bars, kind, p, period, prepared))[output];
+      else if (kind === "macd") result[key] = memo(kind + JSON.stringify(p.macd), () => indicators.macd(closes, p.macd.fast, p.macd.slow, p.macd.signal))[output];
+      else if (kind === "kdj") result[key] = memo(kind + JSON.stringify(p.kdj), () => indicators.kdj(bars, p.kdj.period, p.kdj.k, p.kdj.d))[output];
       else if (["rsi", "wr", "bias", "rangeReturn"].includes(kind)) result[key] = memo(kind + n, () => kind === "wr" ? indicators.williams(bars, n) : indicators[{ rsi: "rsi", bias: "bias", rangeReturn: "roc" }[kind]](closes, n));
-      else if (kind === "dailyReturn") result[key] = bars.map(bar => Number.isFinite(bar.previousClose) && bar.previousClose > 0 ? (bar.c / bar.previousClose - 1) * 100 : null);
-      else if (["cci", "atr", "mfi", "cmf"].includes(kind)) result[key] = memo(kind, () => indicators[kind](bars, p[kind].period));
-      else if (kind === "obv") { const raw = memo("obv", () => indicators.obv(bars)); result[key] = output === "value" ? raw : memo("obvMa", () => indicators.sma(raw, p.obv.signal)); }
-      else if (kind === "dmi") result[key] = memo(kind, () => indicators.dmi(bars, p.dmi.period))[output];
-      else if (kind === "trix") result[key] = memo(kind, () => indicators.trix(closes, p.trix.period, p.trix.signal))[output === "value" ? "trix" : "signal"];
-      else { const raw = memo(kind, () => indicators[kind](closes, p[kind].period)); result[key] = output === "value" ? raw : memo(kind + "signal", () => indicators.sma(raw, p[kind].signal)); }
+      else if (kind === "dailyReturn") result[key] = memo(kind, () => bars.map(bar => Number.isFinite(bar.previousClose) && bar.previousClose > 0 ? (bar.c / bar.previousClose - 1) * 100 : null));
+      else if (["cci", "atr", "mfi", "cmf"].includes(kind)) result[key] = memo(kind + p[kind].period, () => indicators[kind](bars, p[kind].period));
+      else if (kind === "obv") { const raw = memo("obv", () => indicators.obv(bars)); result[key] = output === "value" ? raw : memo("obvMa" + p.obv.signal, () => indicators.sma(raw, p.obv.signal)); }
+      else if (kind === "dmi") result[key] = memo(kind + p.dmi.period, () => indicators.dmi(bars, p.dmi.period))[output];
+      else if (kind === "trix") result[key] = memo(kind + JSON.stringify(p.trix), () => indicators.trix(closes, p.trix.period, p.trix.signal))[output === "value" ? "trix" : "signal"];
+      else { const raw = memo(kind + p[kind].period, () => indicators[kind](closes, p[kind].period)); result[key] = output === "value" ? raw : memo(kind + JSON.stringify(p[kind]) + "signal", () => indicators.sma(raw, p[kind].signal)); }
     }
     return result;
   }
-  function adjacent(bars, i, period) {
+  function tradingSlots(period) {
+    return new Map([570, 780].flatMap(start => Array.from({ length: 120 / Number(period) }, (_, j) => start + (j + 1) * Number(period))).map((minute, i) => [minute, i]));
+  }
+  function adjacent(bars, i, period, preparedSlots = null) {
     if (i < 1) return false;
     if (["day", "week", "month"].includes(period)) return true;
-    const slots = [570, 780].flatMap(start => Array.from({ length: 120 / Number(period) }, (_, j) => start + (j + 1) * Number(period)));
+    const slots = preparedSlots || tradingSlots(period);
     const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-    const previous = slots.indexOf(minute(bars[i - 1].time)), current = slots.indexOf(minute(bars[i].time));
-    return bars[i - 1].date === bars[i].date ? previous >= 0 && current === previous + 1 : previous === slots.length - 1 && current === 0;
+    const previous = slots.get(minute(bars[i - 1].time)) ?? -1, current = slots.get(minute(bars[i].time)) ?? -1;
+    return bars[i - 1].date === bars[i].date ? previous >= 0 && current === previous + 1 : previous === slots.size - 1 && current === 0;
   }
-  function evaluate(side, series, bars, i, period) {
+  function evaluate(side, series, bars, i, period, adjacency = null) {
     if (!side.conditions.length) return { ready: true, value: false };
     const values = side.conditions.map(row => {
       const a = series[row.left][i], b = row.right.series ? series[row.right.series][i] : row.right.value;
       if (!Number.isFinite(a) || !Number.isFinite(b)) return { ready: false, value: false };
       if (row.operator.startsWith("cross")) {
         const pa = series[row.left][i - 1], pb = row.right.series ? series[row.right.series][i - 1] : row.right.value;
-        if (!adjacent(bars, i, period) || !Number.isFinite(pa) || !Number.isFinite(pb)) return { ready: false, value: false };
+        if (!(adjacency ? adjacency[i] : adjacent(bars, i, period)) || !Number.isFinite(pa) || !Number.isFinite(pb)) return { ready: false, value: false };
         return { ready: true, value: row.operator === "crossUp" ? pa <= pb && a > b : pa >= pb && a < b };
       }
       return { ready: true, value: ({ gt: () => a > b, lt: () => a < b, gte: () => a >= b, lte: () => a <= b })[row.operator]() };
@@ -195,8 +329,7 @@
     const matches = events.types.filter(type => state.events.includes(type));
     return (events.mode === "all" ? matches.length === events.types.length : matches.length > 0) ? matches : [];
   }
-  function* simulate({ bars, strategy: rawStrategy, period = "day", start, end }) {
-    const strategy = normalizeStrategy(rawStrategy);
+  function validateMarket({ bars, period = "day", start, end }) {
     if (!Object.hasOwn(parameters.ratios, period) || !Array.isArray(bars) || !bars.length) throw new Error("当前没有可回测行情。");
     let previous = "";
     bars.forEach(bar => {
@@ -211,10 +344,47 @@
     if (!validDate(start) || !validDate(end) || start > end || start < bars[0].date || end > bars.at(-1).date) throw new Error("回测日期须在已载入行情范围内，开始日期不得晚于结束日期。");
     const indices = bars.map((bar, i) => bar.date >= start && bar.date <= end ? i : -1).filter(i => i >= 0);
     if (!indices.length) throw new Error("所选日期内没有实际K线。");
-    const series = collectSeries(bars, strategy, period), fee = strategy.costs.fee / 100, slip = strategy.costs.slippage / 100;
-    const volume = strategy.risk.takeEvents.types.length || strategy.risk.stopEvents.types.length ? volumeStates(bars, strategy.risk, period) : null;
+    return { bars, period, start, end, indices };
+  }
+  function prepareSimulation(market, referenceData = null) {
+    const { bars, period } = market, slots = ["day", "week", "month"].includes(period) ? null : tradingSlots(period);
+    return { ...market, referenceData, closes: bars.map(bar => bar.c), volumes: bars.map(bar => bar.v),
+      adjacency: bars.map((bar, i) => adjacent(bars, i, period, slots)), seriesCache: new Map() };
+  }
+  function* simulate(input) {
+    const strategy = normalizeStrategy(input.strategy);
+    const prepared = prepareSimulation(validateMarket(input), input.referenceData);
+    return yield* simulateWithControls(prepared, strategy);
+  }
+  function* simulateWithControls(prepared, strategy) {
+    const result = yield* simulatePrepared(prepared, strategy);
+    const before = exitControlsEnabled(strategy) ? yield* simulatePrepared(prepared, withoutExitControls(strategy), true) : result;
+    result.riskEffect = riskEffect(before.summary, result.summary, result.exitCounts, strategy);
+    return result;
+  }
+  function exitControlsEnabled(strategy) {
+    const risk = strategy.risk;
+    return risk.stopLoss !== null || risk.takeProfit !== null || risk.stopEvents.types.length > 0 || risk.takeEvents.types.length > 0;
+  }
+  function withoutExitControls(strategy) {
+    const result = clone(strategy);
+    Object.assign(result.risk, { stopLoss: null, takeProfit: null, stopEvents: { ...result.risk.stopEvents, types: [] }, takeEvents: { ...result.risk.takeEvents, types: [] } });
+    return result;
+  }
+  function riskEffect(before, after, exits, strategy) {
+    return { enabled: Boolean(exitControlsEnabled(strategy)), before, after, exits,
+      change: { totalReturn: after.totalReturn - before.totalReturn, maxDrawdown: after.maxDrawdown - before.maxDrawdown,
+        winRate: before.winRate === null || after.winRate === null ? null : after.winRate - before.winRate,
+        closedTrades: after.closedTrades - before.closedTrades, profit: after.equity - before.equity } };
+  }
+  function* simulatePrepared(prepared, strategy, summaryOnly = false) {
+    const { bars, period, start, end, indices, adjacency } = prepared;
+    const series = collectSeries(bars, strategy, period, prepared), fee = strategy.costs.fee / 100, slip = strategy.costs.slippage / 100;
+    const risk = strategy.risk;
+    const volume = risk.takeEvents.types.length || risk.stopEvents.types.length ? memoSeries(prepared.seriesCache,
+      "volumeStates" + JSON.stringify([risk.volumePeriod, risk.volumeRecordPeriod, risk.volumeMultiplier, risk.shrinkMultiplier]), () => volumeStates(bars, risk, period)) : null;
     const trades = [], signals = [], curve = [], initial = strategy.capital;
-    let cash = initial, holding = null, pending = null, peak = initial, drawdown = 0, unavailable = 0;
+    let cash = initial, holding = null, pending = null, peak = initial, drawdown = 0, unavailable = 0, last = null;
     const first = bars[indices[0]], benchmarkUnits = initial / (first.o * (1 + slip) * (1 + fee));
     for (const [step, i] of indices.entries()) {
       const bar = bars[i];
@@ -239,8 +409,9 @@
       const equity = cash + (holding ? holding.units * bar.c : 0);
       peak = Math.max(peak, equity); drawdown = Math.max(drawdown, (1 - equity / peak) * 100);
       if (holding) Object.assign(holding, { holdBars: i - holding.buyIndex + 1, netProfit: holding.units * bar.c - holding.budget, returnPct: (holding.units * bar.c / holding.budget - 1) * 100 });
-      curve.push({ index: i, date: bar.date, time: bar.time, equity, benchmark: benchmarkUnits * bar.c, position: holding ? holding.units * bar.c / equity * 100 : 0 });
-      const buy = evaluate(strategy.entry, series, bars, i, period), sell = evaluate(strategy.exit, series, bars, i, period), reasons = [];
+      last = { index: i, date: bar.date, time: bar.time, equity, benchmark: benchmarkUnits * bar.c, position: holding ? holding.units * bar.c / equity * 100 : 0 };
+      if (!summaryOnly) curve.push(last);
+      const buy = evaluate(strategy.entry, series, bars, i, period, adjacency), sell = evaluate(strategy.exit, series, bars, i, period, adjacency), reasons = [];
       if (!buy.ready) unavailable++;
       if (holding) {
         if (sell.value) reasons.push("卖出条件");
@@ -259,12 +430,20 @@
       if (type) { pending = { type, index: i, date: bar.date, time: bar.time, status: "pending", executionIndex: null, tradeId: null, reasons: type === "buy" ? ["买入条件"] : reasons }; signals.push(pending); }
       if (step % 256 === 0) yield { processed: step + 1, total: indices.length };
     }
-    const closed = trades.filter(row => row.status === "closed"), last = curve.at(-1);
+    const closed = trades.filter(row => row.status === "closed");
+    const exitCounts = { stopLoss: closed.filter(row => row.reason.includes("止损")).length, takeProfit: closed.filter(row => row.reason.includes("止盈")).length };
+    const summary = { totalReturn: (last.equity / initial - 1) * 100, benchmarkReturn: (last.benchmark / initial - 1) * 100, maxDrawdown: drawdown,
+      closedTrades: closed.length, winRate: closed.length ? closed.filter(row => row.netProfit > 0).length / closed.length * 100 : null,
+      equity: last.equity, position: last.position, floatingProfit: holding?.netProfit || 0, unavailable, pendingSignals: pending ? 1 : 0 };
+    if (summaryOnly) return { summary, exitCounts };
     return { version: 1, strategy, period, start, end, observedStart: first.date + " " + first.time, observedEnd: bars[indices.at(-1)].date + " " + bars[indices.at(-1)].time,
       signals, trades, curve, series, volumeStates: volume, seriesLabels: Object.fromEntries(catalog(strategy, period).filter(row => Object.hasOwn(series, row.key)).map(row => [row.key, row.label])),
-      summary: { totalReturn: (last.equity / initial - 1) * 100, benchmarkReturn: (last.benchmark / initial - 1) * 100, maxDrawdown: drawdown,
-        closedTrades: closed.length, winRate: closed.length ? closed.filter(row => row.netProfit > 0).length / closed.length * 100 : null,
-        equity: last.equity, position: last.position, floatingProfit: holding?.netProfit || 0, unavailable, pendingSignals: pending ? 1 : 0 } };
+      summary, exitCounts, effectiveParameters: resolveStrategyParameters(strategy.parameters, period),
+      referenceMeta: { signature: prepared.referenceData?.signature || null, frame: higherPeriod(period),
+        sources: Object.fromEntries(referenceRequirements(strategy).map(source => {
+          const value = source === "daily" ? prepared.referenceData.stockDaily : prepared.referenceData.references[source];
+          return [source, { id: value.id || null, name: value.name, signature: value.signature }];
+        })) } };
   }
   function runBacktest(input) {
     const iterator = simulate(input); let step;
@@ -272,14 +451,58 @@
     return step.value;
   }
   const searchObjectives = { balanced: "收益与回撤均衡", return: "总收益最高", drawdown: "最大回撤最低" };
-  const searchDefaults = () => ({ objective: "balanced", depth: "tune", minimumTrades: 3, validationPercent: 30, maximumDrawdown: null });
+  const searchDefaults = () => ({ objective: "balanced", depth: "tune", minimumTrades: 3, validationPercent: 30, maximumDrawdown: null,
+    riskMode: "range", stopLossRange: { enabled: true, min: 2, max: 10, step: 2 }, takeProfitRange: { enabled: true, min: 5, max: 25, step: 5 } });
   function normalizeSearch(value = {}) {
     const result = { ...searchDefaults(), ...value };
     if (!Object.hasOwn(searchObjectives, result.objective) || !["quick", "tune"].includes(result.depth)) throw new Error("策略搜索目标或范围无效。");
     if (!Number.isInteger(result.minimumTrades) || result.minimumTrades < 1 || result.minimumTrades > 1000) throw new Error("最少平仓次数须为1—1000的整数。");
     if (![20, 30, 40].includes(result.validationPercent)) throw new Error("验证行情比例须为20%、30%或40%。");
     if (result.maximumDrawdown !== null && (!Number.isFinite(result.maximumDrawdown) || result.maximumDrawdown <= 0 || result.maximumDrawdown > 100)) throw new Error("最大回撤上限须大于0且不超过100%。");
+    if (!["range", "current"].includes(result.riskMode)) throw new Error("止盈止损搜索方式无效。");
+    for (const key of ["stopLossRange", "takeProfitRange"]) {
+      const range = result[key] = { ...searchDefaults()[key], ...value[key] }, label = key === "stopLossRange" ? "止损" : "止盈";
+      if (typeof range.enabled !== "boolean") throw new Error(label + "范围开关无效。");
+      if (result.riskMode === "range" && range.enabled && (!Number.isFinite(range.min) || !Number.isFinite(range.max) || !Number.isFinite(range.step)
+        || range.min < .01 || range.max < range.min || range.max > (key === "stopLossRange" ? 99.99 : 1000) || range.step < .01
+        || [range.min, range.max, range.step].some(n => Math.abs(n * 100 - Math.round(n * 100)) > 1e-7))) throw new Error(label + "范围须填写有效的起点、终点与步长，最多两位小数，起点不高于终点。");
+    }
+    if (result.riskMode === "range") {
+      if (!result.stopLossRange.enabled && !result.takeProfitRange.enabled) throw new Error("范围搜索至少启用止损或止盈一项；不带止盈止损会单独比较。");
+      const count = range => range.enabled ? Math.floor((Math.round(range.max * 100) - Math.round(range.min * 100)) / Math.round(range.step * 100)) + 1 : 1;
+      if (count(result.stopLossRange) * count(result.takeProfitRange) > 400) throw new Error("止盈止损组合超过400组，请扩大步长或缩小范围。");
+    }
     return result;
+  }
+  function riskGrid(rawOptions) {
+    const options = normalizeSearch(rawOptions);
+    if (options.riskMode !== "range") return [];
+    const values = range => !range.enabled ? [null] : Array.from({ length: Math.floor((Math.round(range.max * 100) - Math.round(range.min * 100)) / Math.round(range.step * 100)) + 1 },
+      (_, i) => (Math.round(range.min * 100) + i * Math.round(range.step * 100)) / 100);
+    return values(options.stopLossRange).flatMap(stopLoss => values(options.takeProfitRange).map(takeProfit => ({ stopLoss, takeProfit })));
+  }
+  function tuningTargets(strategy, period) {
+    const keys = new Set(usedKeys(strategy)), targets = new Map();
+    const add = (group, field, index = null) => targets.set([group, field, index].join(":"), { group, field, index });
+    for (const row of catalog(strategy, period).filter(row => keys.has(row.key))) {
+      const { group, kind, output } = row;
+      if (!group || kind === "dailyReturn" || (kind === "volume" && output === "value") || (kind === "obv" && output === "value")) continue;
+      if (group === "regression") { add(group, row.key.endsWith(":0") ? "period" : "period2"); continue; }
+      if (group === "gmma") {
+        const [, field, index] = row.key.match(/^gmma:(short|long)(\d+)$/);
+        add(group, field, Number(index)); continue;
+      }
+      for (const [field, info] of Object.entries(parameters.definitions[group].fields)) {
+        if (field === "signal" && output === "value" && ["roc", "mtm", "psy"].includes(kind)) continue;
+        if (field === "signal" && kind === "macd" && output === "dif") continue;
+        if (Array.isArray(info.value)) {
+          const index = Number(row.key.split(":")[1]);
+          if (Number.isInteger(index)) add(group, field, index);
+          else strategy.parameters.dailyParameters[group][field].forEach((n, i) => add(group, field, i));
+        } else add(group, field);
+      }
+    }
+    return [...targets.values()];
   }
   function searchCandidates(rawStrategy, saved = [], rawOptions = {}, period = "day", deduplicate = true) {
     const base = normalizeStrategy(rawStrategy), options = normalizeSearch(rawOptions);
@@ -289,30 +512,44 @@
     const candidates = [], signatures = new Set();
     for (const source of sources) {
       const groups = [...new Set(catalog(source.strategy, period).filter(row => usedKeys(source.strategy).includes(row.key)).map(row => row.group).filter(Boolean))];
-      for (const factor of options.depth === "tune" ? [1, .75, 1.25] : [1]) {
+      const variants = [{ factor: 1 }];
+      if (options.depth === "tune") variants.push({ factor: .75 }, { factor: 1.25 },
+        ...tuningTargets(source.strategy, period).flatMap(target => [.75, 1.25].map(factor => ({ factor, target }))));
+      for (const { factor, target } of variants) {
         let strategy = clone(source.strategy);
         Object.assign(strategy, { capital: base.capital, position: base.position, costs: clone(base.costs), risk: clone(base.risk) });
         if (factor !== 1) {
           for (const group of groups) {
-            const override = strategy.parameters.periodOverrides[period]?.[group];
+            const override = strategy.parameters.periodOverrides[groupPeriod(group, period)]?.[group];
             const values = override || strategy.parameters.dailyParameters[group];
             for (const [key, info] of Object.entries(parameters.definitions[group].fields)) {
-              const scale = n => Math.max(info.minimum, Math.min(override ? 12000 : 250, Math.round(n * factor)));
-              values[key] = Array.isArray(values[key]) ? values[key].map(scale) : scale(values[key]);
+              if (target && (group !== target.group || key !== target.field)) continue;
+              if (!target && info.type === "number") continue;
+              const scale = n => Math.max(info.minimum, Math.min(info.type === "number" ? info.maximum : override ? 12000 : 250, info.type === "number" ? Math.round(n * factor * 100) / 100 : Math.round(n * factor)));
+              values[key] = Array.isArray(values[key]) ? values[key].map((n, i) => !target || i === target.index ? scale(n) : n) : scale(values[key]);
             }
           }
         }
         try {
+          const before = groups.map(group => [group, clone(strategy.parameters.periodOverrides[groupPeriod(group, period)]?.[group] || strategy.parameters.dailyParameters[group])]);
           strategy = normalizeStrategy(strategy);
+          if (before.some(([group, values]) => Object.entries(values).some(([key, data]) => Array.isArray(data)
+            && JSON.stringify(data) !== JSON.stringify((strategy.parameters.periodOverrides[groupPeriod(group, period)]?.[group] || strategy.parameters.dailyParameters[group])[key])))) {
+            if (factor === 1) throw new Error("策略条件的周期顺序无效。");
+            continue;
+          }
           const available = new Set(catalog(strategy, period).map(row => row.key));
           if (usedKeys(strategy).some(key => !available.has(key))) { if (factor === 1) throw new Error("策略条件中的指标已不存在，请重新选择。"); continue; }
         } catch (error) { if (factor === 1) throw error; continue; }
-        const resolved = parameters.resolveParameters(strategy.parameters, period);
+        const resolved = resolveStrategyParameters(strategy.parameters, period);
         const signature = JSON.stringify([strategy.entry, strategy.exit, groups.map(group => [group, resolved[group]])]);
         if (deduplicate && signatures.has(signature)) continue;
         signatures.add(signature);
-        candidates.push({ id: "candidate-" + candidates.length, source: source.label, name: strategy.name, variant: factor === 1 ? "原参数" : "周期×" + factor,
-          parameterSummary: groups.map(group => parameters.definitions[group].label.split(" ")[0] + " " + parameters.summary(group, resolved[group])).join("；") || "价格条件", strategy });
+        const variant = factor === 1 ? "原参数" : target
+          ? parameters.definitions[target.group].label.split(" ")[0] + " · " + parameters.definitions[target.group].fields[target.field].label + (target.index === null ? "" : target.index + 1) + "×" + factor
+          : "周期×" + factor;
+        candidates.push({ id: "candidate-" + candidates.length, source: source.label, name: strategy.name, variant,
+          parameterSummary: groups.map(group => parameters.definitions[group].label.split(" ")[0] + " · " + (parameters.periodNames[groupPeriod(group, period)] || "不支持") + " " + parameters.summary(group, resolved[group])).join("；") || "价格条件", strategy });
       }
     }
     return candidates;
@@ -320,70 +557,147 @@
   function searchScore(summary, objective) {
     return objective === "drawdown" ? -summary.maxDrawdown : summary.totalReturn - (objective === "balanced" ? summary.maxDrawdown : 0);
   }
-  function* searchStrategies({ bars, strategy, saved = [], period = "day", start, end, options: rawOptions }) {
-    const options = normalizeSearch(rawOptions), candidates = searchCandidates(strategy, saved, options, period);
+  function availableCandidates(candidates, period, referenceData) {
+    const skipped = [], identities = new Set();
+    const rows = candidates.filter(candidate => {
+      const reason = referenceIssue(candidate.strategy, period, referenceData);
+      if (!reason) return true;
+      const identity = candidate.name + candidate.source;
+      if (!identities.has(identity)) { identities.add(identity); skipped.push({ name: candidate.name, source: candidate.source, reason }); }
+      return false;
+    });
+    return { rows, skipped };
+  }
+  function* searchStrategies({ bars, strategy, saved = [], period = "day", start, end, options: rawOptions, referenceData }) {
+    const issue = referenceIssue(strategy, period, referenceData);
+    if (issue) throw new Error("当前策略无法搜索：" + issue + " 请先选择可运行的起始策略。");
+    const options = normalizeSearch(rawOptions), available = availableCandidates(searchCandidates(strategy, saved, options, period), period, referenceData), originals = available.rows, grid = riskGrid(options);
+    const candidates = options.riskMode === "current" ? originals : originals.flatMap(candidate => {
+      const label = (stopLoss, takeProfit) => `止损${stopLoss === null ? "关闭" : stopLoss + "%"} / 止盈${takeProfit === null ? "关闭" : takeProfit + "%"}`;
+      const without = { ...candidate, id: candidate.id + ":without", parentId: candidate.id, riskGroup: "without", riskSummary: "不带止盈止损", strategy: withoutExitControls(candidate.strategy) };
+      return [without, ...grid.map((values, i) => {
+        const controlled = clone(candidate.strategy); Object.assign(controlled.risk, values);
+        if (values.stopLoss === null) controlled.risk.stopEvents.types = [];
+        if (values.takeProfit === null) controlled.risk.takeEvents.types = [];
+        return { ...candidate, id: candidate.id + ":risk-" + i, parentId: candidate.id, riskGroup: "range", riskSummary: label(values.stopLoss, values.takeProfit), strategy: controlled };
+      })].map(row => ({ ...row, variant: row.variant + " · " + row.riskSummary }));
+    });
     // Validate the complete input before splitting; training computations never see the validation suffix.
-    const probe = simulate({ bars, strategy, period, start, end }); probe.next();
-    start = start || bars[0].date; end = end || bars.at(-1).date;
-    const dates = [...new Set(bars.filter(bar => bar.date >= start && bar.date <= end).map(bar => bar.date))];
+    const market = validateMarket({ bars, period, start, end });
+    ({ start, end } = market);
+    const dates = [...new Set(market.indices.map(i => bars[i].date))];
     if (dates.length < 10) throw new Error("寻找最优策略至少需要10个已观察交易日期，请扩大回测范围。");
     const split = Math.floor(dates.length * (100 - options.validationPercent) / 100);
     const training = { start: dates[0], end: dates[split - 1] }, validation = { start: dates[split], end: dates.at(-1) };
     const trainingBars = bars.filter(bar => bar.date <= training.end), validationBars = bars.filter(bar => bar.date <= validation.end);
     training.bars = trainingBars.filter(bar => bar.date >= training.start).length;
     validation.bars = validationBars.filter(bar => bar.date >= validation.start).length;
-    const ranked = [], excluded = { trades: 0, drawdown: 0 }; let baseline = null;
-    function* evaluateCandidate(candidate, observedBars, range, processed, total, stage) {
-      const iterator = simulate({ bars: observedBars, strategy: candidate.strategy, period, start: range.start, end: range.end }); let step;
-      do {
-        step = iterator.next();
-        if (!step.done) yield { processed, total, stage, candidate: candidate.name, bars: step.value.processed, totalBars: step.value.total };
-      } while (!step.done);
-      return step.value.summary;
+    const preparedTraining = prepareSimulation({ bars: trainingBars, period, start: training.start, end: training.end,
+      indices: trainingBars.map((bar, i) => bar.date >= training.start ? i : -1).filter(i => i >= 0) }, referenceData);
+    const preparedValidation = prepareSimulation({ bars: validationBars, period, start: validation.start, end: validation.end,
+      indices: validationBars.map((bar, i) => bar.date >= validation.start ? i : -1).filter(i => i >= 0) }, referenceData);
+    const ranked = [], rejected = [], excluded = { trades: 0, drawdown: 0 }, controlCaches = new Map([[preparedTraining, new Map()], [preparedValidation, new Map()]]);
+    const groups = options.riskMode === "range" ? [{ key: "without", name: "不带止盈止损" }, { key: "range", name: "止盈止损范围" }].map(group => ({ ...group, tested: 0, eligible: 0, bestId: null })) : [];
+    let baseline = null;
+    function* evaluateCandidate(candidate, prepared, processed, total, stage) {
+      const cache = controlCaches.get(prepared), cacheKey = candidate.parentId || candidate.id, enabled = exitControlsEnabled(candidate.strategy);
+      let controlled = !enabled ? cache.get(cacheKey) : null;
+      function* replay(settings, stageName) {
+        const iterator = simulatePrepared(prepared, settings, true); let step;
+        do {
+          step = iterator.next();
+          if (!step.done) yield { processed, total, stage: stageName, candidate: candidate.name + (candidate.riskSummary ? " · " + candidate.riskSummary : ""), bars: step.value.processed, totalBars: step.value.total };
+        } while (!step.done);
+        return step.value;
+      }
+      if (!controlled) controlled = yield* replay(candidate.strategy, stage);
+      let before = controlled;
+      if (enabled) before = cache.get(cacheKey) || (yield* replay(withoutExitControls(candidate.strategy), stage + " · 关闭止盈止损"));
+      cache.set(cacheKey, before);
+      return { summary: controlled.summary, effect: riskEffect(before.summary, controlled.summary, controlled.exitCounts, candidate.strategy) };
     }
     for (const [i, candidate] of candidates.entries()) {
-      const train = yield* evaluateCandidate(candidate, trainingBars, training, i, candidates.length, "训练");
-      const row = { ...candidate, train, score: searchScore(train, options.objective), validation: null };
-      if (i === 0) baseline = row;
-      if (train.closedTrades < options.minimumTrades) excluded.trades++;
-      else if (options.maximumDrawdown !== null && train.maxDrawdown > options.maximumDrawdown) excluded.drawdown++;
-      else ranked.push(row);
+      const evaluation = yield* evaluateCandidate(candidate, preparedTraining, i, candidates.length, "训练"), train = evaluation.summary;
+      const row = { ...candidate, train, score: searchScore(train, options.objective), validation: null, riskEffect: { train: evaluation.effect, validation: null } };
+      if (i === 0 && options.riskMode === "current") baseline = row;
+      const group = groups.find(item => item.key === candidate.riskGroup); if (group) group.tested++;
+      const reasons = [];
+      if (train.closedTrades < options.minimumTrades) reasons.push("trades");
+      if (options.maximumDrawdown !== null && train.maxDrawdown > options.maximumDrawdown) reasons.push("drawdown");
+      if (reasons.length) { excluded[reasons[0]]++; rejected.push({ ...row, rejectionReasons: reasons }); }
+      else { ranked.push(row); if (group) group.eligible++; }
       yield { processed: i + 1, total: candidates.length, stage: "训练", candidate: candidate.name };
     }
-    ranked.sort((a, b) => b.score - a.score || b.train.totalReturn - a.train.totalReturn || a.train.maxDrawdown - b.train.maxDrawdown || a.id.localeCompare(b.id));
-    const rows = ranked.slice(0, 20), validationRows = rows.includes(baseline) ? rows : [...rows, baseline];
+    const order = (a, b) => b.score - a.score || b.train.totalReturn - a.train.totalReturn || a.train.maxDrawdown - b.train.maxDrawdown || a.id.localeCompare(b.id);
+    ranked.sort(order);
+    const rows = [];
+    for (const group of groups.length ? groups : [{ key: undefined }]) {
+      const entries = ranked.filter(row => row.riskGroup === group.key);
+      entries.forEach((row, i) => { row.rank = i + 1; });
+      rows.push(...entries.slice(0, 20)); group.bestId = entries[0]?.id || null;
+      entries.slice(20).forEach(row => rejected.push({ ...row, rejectionReasons: ["ranking"] }));
+    }
+    rows.sort(order);
+    if (!baseline) {
+      const original = { ...originals[0], id: "baseline-current", parentId: originals[0].id }, evaluation = yield* evaluateCandidate(original, preparedTraining, candidates.length, candidates.length, "起始策略");
+      baseline = { ...original, train: evaluation.summary, score: searchScore(evaluation.summary, options.objective), validation: null, riskEffect: { train: evaluation.effect, validation: null } };
+    }
+    const validationRows = rows.includes(baseline) ? rows : [...rows, baseline];
     for (const [i, row] of validationRows.entries()) {
-      row.validation = yield* evaluateCandidate(row, validationBars, validation, i, validationRows.length, "验证");
+      const evaluation = yield* evaluateCandidate(row, preparedValidation, i, validationRows.length, "验证");
+      row.validation = evaluation.summary; row.riskEffect.validation = evaluation.effect;
       yield { processed: i + 1, total: validationRows.length, stage: "验证", candidate: row.name };
     }
-    return { version: 1, options, period, start, end, training, validation, tested: candidates.length, eligible: ranked.length, excluded, rows, baseline };
+    return { version: 1, options, period, start, end, training, validation, tested: candidates.length, parameterCombinations: originals.length, riskCombinations: grid.length, eligible: ranked.length, excluded, rows, baseline, rejected, groups, skipped: available.skipped };
   }
   function runSearch(input) {
     const iterator = searchStrategies(input); let step;
     do { step = iterator.next(); } while (!step.done);
     return step.value;
   }
-  function* batchStrategies({ bars, strategy, saved = [], period = "day", start, end, objective = "balanced" }) {
-    const options = normalizeSearch({ objective, depth: "quick" }), candidates = searchCandidates(strategy, saved, options, period, false), rows = [];
+  function* batchStrategies({ bars, strategy, saved = [], period = "day", start, end, objective = "balanced", includeReverse = false, referenceData }) {
+    if (typeof includeReverse !== "boolean") throw new Error("方向测试选项无效。");
+    const options = normalizeSearch({ objective, depth: "quick" }), all = searchCandidates(strategy, saved, options, period, false), available = availableCandidates(all, period, referenceData), originals = available.rows, rows = [], directionSkipped = [];
+    const prepared = prepareSimulation(validateMarket({ bars, period, start, end }), referenceData);
+    const candidates = originals.flatMap(candidate => {
+      if (!includeReverse) return [candidate];
+      const forward = { ...candidate, direction: "original", pairId: candidate.id, variant: candidate.variant + " · 原向" };
+      if (!candidate.strategy.exit.conditions.length) {
+        directionSkipped.push({ id: candidate.id, name: candidate.name, source: candidate.source, reason: "没有卖出条件，无法作为反向买入条件。" });
+        return [forward];
+      }
+      const reversed = reverseStrategy(candidate.strategy); reversed.name = candidate.name.slice(0, 45) + " · 反向";
+      return [forward, { ...candidate, id: candidate.id + "-reverse", direction: "reverse", pairId: candidate.id, originalName: candidate.name,
+        name: reversed.name, variant: candidate.variant + " · 反向 · 买卖互换", strategy: reversed }];
+    });
+    const stage = includeReverse ? "正反向测试" : "批量回测";
     for (const [i, candidate] of candidates.entries()) {
-      const iterator = simulate({ bars, strategy: candidate.strategy, period, start, end }); let step;
+      const iterator = simulateWithControls(prepared, candidate.strategy); let step;
       do {
         step = iterator.next();
-        if (!step.done) yield { processed: i, total: candidates.length, stage: "批量回测", candidate: candidate.name, bars: step.value.processed, totalBars: step.value.total };
+        if (!step.done) yield { processed: i, total: candidates.length, stage, candidate: candidate.name, bars: step.value.processed, totalBars: step.value.total };
       } while (!step.done);
       rows.push({ ...candidate, result: step.value, full: step.value.summary, score: searchScore(step.value.summary, objective) });
-      yield { processed: i + 1, total: candidates.length, stage: "批量回测", candidate: candidate.name };
+      yield { processed: i + 1, total: candidates.length, stage, candidate: candidate.name };
     }
-    const baseline = rows[0];
+    const baseline = rows.find(row => row.id === all[0].id) || null;
     rows.sort((a, b) => b.score - a.score || b.full.totalReturn - a.full.totalReturn || a.full.maxDrawdown - b.full.maxDrawdown || a.id.localeCompare(b.id));
-    return { version: 1, kind: "batch", options, period, start: start || bars[0].date, end: end || bars.at(-1).date, tested: candidates.length, rows, baseline };
+    if (includeReverse) {
+      const pairs = new Map();
+      for (const row of rows) {
+        if (!pairs.has(row.pairId)) pairs.set(row.pairId, []);
+        pairs.get(row.pairId).push(row);
+      }
+      rows.splice(0, rows.length, ...[...pairs.values()].flatMap(pair => pair.sort((a, b) => Number(a.direction === "reverse") - Number(b.direction === "reverse"))));
+    }
+    return { version: 1, kind: "batch", options, period, start: start || bars[0].date, end: end || bars.at(-1).date, tested: candidates.length, rows, baseline, includeReverse, directionSkipped, skipped: available.skipped };
   }
   function runBatch(input) {
     const iterator = batchStrategies(input); let step;
     do { step = iterator.next(); } while (!step.done);
     return step.value;
   }
-  function* compareStrategies({ bars, candidates, period = "day", start, end }) {
+  function* compareStrategies({ bars, candidates, period = "day", start, end, referenceData }) {
     if (!Array.isArray(candidates) || candidates.length < 2) throw new Error("请选择至少2个策略进行对比。");
     const ids = new Set();
     const selected = candidates.map(candidate => {
@@ -392,9 +706,9 @@
       ids.add(candidate.id);
       return { id: candidate.id, label: candidate.label, strategy: normalizeStrategy(candidate.strategy) };
     });
-    const rows = [];
+    const rows = [], prepared = prepareSimulation(validateMarket({ bars, period, start, end }), referenceData);
     for (const [i, candidate] of selected.entries()) {
-      const iterator = simulate({ bars, strategy: candidate.strategy, period, start, end }); let step;
+      const iterator = simulateWithControls(prepared, candidate.strategy); let step;
       do {
         step = iterator.next();
         if (!step.done) yield { processed: i, total: selected.length, stage: "对比回测", candidate: candidate.label, bars: step.value.processed, totalBars: step.value.total };
@@ -409,8 +723,8 @@
     do { step = iterator.next(); } while (!step.done);
     return step.value;
   }
-  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest,
-    searchObjectives, searchDefaults, normalizeSearch, searchCandidates, searchScore, searchStrategies, runSearch, batchStrategies, runBatch, compareStrategies, runComparison };
+  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, reverseStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest, withoutExitControls, groupPeriod, higherPeriod, resolveStrategyParameters, referenceRequirements, referenceIssue,
+    searchObjectives, searchDefaults, normalizeSearch, riskGrid, searchCandidates, searchScore, searchStrategies, runSearch, batchStrategies, runBatch, compareStrategies, runComparison };
   globalThis.KlineTradingEngine = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

@@ -14,6 +14,39 @@ const barsFor = prices => prices.map((value, i) => {
 const simple = () => ({ ...engine.template(), position: 100, costs: { fee: 0, slippage: 0 }, entry: { mode: 'all', conditions: [condition('price:c', 'gt', 10)] }, exit: { mode: 'all', conditions: [condition('price:c', 'lt', 10)] } });
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} != ${expected}`);
 
+test('reverse strategy swaps complete condition groups without altering parameters, costs, risk or the source', () => {
+  const strategy = simple(); strategy.entry.mode = 'any'; strategy.entry.conditions.push(condition('price:o', 'crossUp', 'sma:0'));
+  strategy.exit.mode = 'all'; strategy.risk.takeProfit = 15; strategy.risk.takeEvents.types = ['volumeHigh'];
+  strategy.parameters.periodOverrides['week'] = { ma: { periods: [2, 6] } };
+  const snapshot = JSON.stringify(strategy), normalized = engine.normalizeStrategy(strategy), reverse = engine.reverseStrategy(strategy);
+  assert.deepEqual(reverse.entry, normalized.exit); assert.deepEqual(reverse.exit, normalized.entry);
+  for (const key of ['name', 'parameters', 'capital', 'position', 'costs', 'risk']) assert.deepEqual(reverse[key], normalized[key]);
+  assert.deepEqual(engine.reverseStrategy(reverse), normalized); assert.equal(JSON.stringify(strategy), snapshot);
+  reverse.entry.conditions[0].right.value = 5; reverse.risk.takeEvents.types.push('volumeBear');
+  assert.equal(JSON.stringify(strategy), snapshot);
+});
+
+test('reverse signals are resimulated at next opens with the same costs rather than relabeling existing fills', () => {
+  const strategy = simple(); strategy.capital = 1000; strategy.position = 50; strategy.costs = { fee: 1, slippage: 2 };
+  const bars = barsFor([11, 12, 8, 9, 13, 14]), original = engine.runBacktest({ bars, strategy });
+  const reverse = engine.runBacktest({ bars, strategy: engine.reverseStrategy(strategy) }), trade = reverse.trades[0];
+  assert.equal(original.trades[0].buyIndex, 1); assert.equal(original.trades[0].sellIndex, 3);
+  assert.equal(trade.buyIndex, 3); assert.equal(trade.sellIndex, 5); assert.equal(reverse.signals[0].index, 2);
+  close(trade.buyPrice, 9 * 1.02); close(trade.sellPrice, 14 * .98);
+  const proceeds = 500 / (9 * 1.02 * 1.01) * 14 * .98 * .99;
+  close(trade.netProfit, proceeds - 500); close(reverse.summary.equity, 500 + proceeds);
+  assert.equal(reverse.summary.closedTrades, 1); assert.equal(reverse.summary.winRate, 100);
+  const prefix = engine.runBacktest({ bars: bars.slice(0, 4), strategy: engine.reverseStrategy(strategy) });
+  assert.deepEqual(reverse.curve.slice(0, 4), prefix.curve);
+});
+
+test('reverse strategy rejects missing exit rules even when stop controls can close an original position', () => {
+  const strategy = simple(); strategy.exit.conditions = []; strategy.risk.stopLoss = 5;
+  const snapshot = JSON.stringify(strategy);
+  assert.throws(() => engine.reverseStrategy(strategy), /没有卖出条件.*反向测试/);
+  assert.equal(JSON.stringify(strategy), snapshot);
+});
+
 test('signals use current closes, execute at next opens and account for fractional position, fees and slippage', () => {
   const strategy = simple(); strategy.capital = 1000; strategy.position = 50; strategy.costs = { fee: 1, slippage: 2 };
   const bars = barsFor([[10, 11], [12, 13], [14, 9], [8, 8]]), saved = JSON.stringify({ bars, strategy });
@@ -101,7 +134,7 @@ test('all and any conditions handle missing warmup without silently treating it 
 test('all offered numerical operands reuse chart formulas and daily-baseline period overrides', () => {
   const strategy = engine.template(), bars = barsFor(Array.from({ length: 180 }, (_, i) => 20 + Math.sin(i / 7) * 3));
   for (const period of ['day', 'week', 'month', '30']) {
-    const choices = engine.catalog(strategy, period);
+    const choices = engine.catalog(strategy, period).filter(row => !['market', 'industry', 'higher'].includes(row.kind));
     for (let i = 0; i < choices.length; i += 8) {
       const next = { ...strategy, entry: { mode: 'any', conditions: choices.slice(i, i + 8).map(row => condition(row.key, 'gt', 0)) }, exit: { mode: 'all', conditions: [] } };
       const series = engine.collectSeries(bars, next, period);
@@ -149,15 +182,15 @@ test('worker imports shared browser-safe formulas and returns exactly the synchr
   assert.match(messages.at(-1).error, /没有可回测行情/);
 });
 
-test('all 24 categorized templates have valid operands and default ten percent positions across chart periods', () => {
-  assert.equal(Object.keys(engine.templateNames).length, 24);
+test('all 34 categorized templates have valid operands and default ten percent positions across chart periods', () => {
+  assert.equal(Object.keys(engine.templateNames).length, 34);
   assert.deepEqual(Object.values(engine.templateGroups).flat().sort(), Object.keys(engine.templateNames).sort());
   const bars = barsFor(Array.from({ length: 240 }, (_, i) => 20 + Math.sin(i / 7) * 3));
   for (const key of Object.keys(engine.templateNames)) {
     const strategy = engine.template(key);
     assert.equal(strategy.position, 10); assert.ok(engine.templateDescriptions[key]);
     for (const period of ['day', 'week', '30']) {
-      const result = engine.runBacktest({ bars, strategy, period });
+      const result = engine.runBacktest({ bars, strategy, period, referenceData: require('./trading-fixture.cjs').referenceDataFor(bars) });
       assert.ok(Number.isFinite(result.summary.equity), key + period);
       assert.ok(result.signals.every(row => row.executionIndex === null || row.executionIndex > row.index));
     }

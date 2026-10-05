@@ -221,7 +221,9 @@ class BoardIndices:
                 "meta": {"source": "通达信沪深北指数与板块指数日线", "year": self.clock().year,
                          "warnings": warnings}}
 
-    def daily(self, board_id):
+    def daily(self, board_id, history_days=None, cutoff_date=None):
+        if history_days is not None and (type(history_days) is not int or not 1 <= history_days <= 960):
+            raise DataError("日线历史范围须为1—960个交易日。")
         board = next((row for row in self.catalog()["indices"] if row["id"] == board_id), None)
         if not board:
             raise DataError("请选择有效的通达信参考指数。")
@@ -231,11 +233,18 @@ class BoardIndices:
             raise DataError(f"{board['name']}（{board['code']}）缺少本地日线文件，请在通达信下载该指数日线。")
         as_of = self.clock()
         cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
+        if cutoff_date is not None:
+            cutoff = min(cutoff, cutoff_date)
         with self.lock:
             stat = path.stat()
-            signature = (board_id, stat.st_size, stat.st_mtime_ns, as_of.year, cutoff.isoformat())
+            signature = (board_id, stat.st_size, stat.st_mtime_ns, as_of.year, cutoff.isoformat(), history_days)
             if signature not in self.cache:
-                rows = parse_daily(path.read_bytes(), cutoff, since=dt.date(as_of.year, 1, 1))
+                blob = path.read_bytes()
+                if history_days is None:
+                    rows = parse_daily(blob, cutoff, since=dt.date(as_of.year, 1, 1))
+                else:
+                    from market_data import MarketData
+                    rows = MarketData._parse_daily_history(blob, cutoff, history_days)[-history_days:]
                 updated = path.stat()
                 if (updated.st_size, updated.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
                     raise DataError("指数日线正在更新，请稍后重新生成分段。")

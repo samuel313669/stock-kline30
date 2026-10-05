@@ -53,10 +53,10 @@ test('comparison Worker reports progress and returns exactly the shared engine r
   const messages = [], context = vm.createContext({ postMessage: message => messages.push(message) }); context.self = context;
   context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
-  const input = { bars, candidates: Object.keys(engine.templateNames).map(id => ({ id, label: engine.templateNames[id], strategy: engine.template(id) })) };
+  const input = { bars, referenceData: require('./trading-fixture.cjs').referenceDataFor(bars), candidates: Object.keys(engine.templateNames).map(id => ({ id, label: engine.templateNames[id], strategy: engine.template(id) })) };
   context.onmessage({ data: { id: 18, mode: 'compare', input } });
   assert.ok(messages.some(row => row.progress?.stage === '对比回测'));
   assert.equal(messages.at(-1).id, 18);
-  assert.equal(messages.at(-1).comparison.rows.length, 24);
+  assert.equal(messages.at(-1).comparison.rows.length, 34);
   assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).comparison)), engine.runComparison(input));
 });

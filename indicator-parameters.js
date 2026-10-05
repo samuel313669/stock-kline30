@@ -3,7 +3,8 @@
   "use strict";
   const ratios = { "5": 48, "15": 16, "30": 8, "60": 4, "120": 2, day: 1, week: 1 / 5, month: 1 / 20 };
   const periodNames = { "5": "5分钟", "15": "15分钟", "30": "30分钟", "60": "60分钟", "120": "120分钟", day: "日线", week: "周线", month: "月线" };
-  const field = (label, value, options = {}) => ({ label, value, minimum: 1, ...options });
+  const field = (label, value, options = {}) => ({ label, value, minimum: 1, type: "period", ...options });
+  const numberField = (label, value, minimum = .01, maximum = 100) => field(label, value, { type: "number", minimum, maximum, step: .01 });
   const definitions = {
     ma: { label: "均线 MA / EMA / WMA / HMA / DEMA / TEMA", fields: { periods: field("均线周期", [5, 10, 20, 60], { maxItems: 8, className: "indicator-periods" }) } },
     vwma: { label: "VWMA", fields: { periods: field("VWMA周期", [5, 20, 60], { maxItems: 8, className: "indicator-vwma-periods" }) } },
@@ -28,7 +29,13 @@
     trix: { label: "TRIX", fields: { period: field("EMA周期", 12), signal: field("信号周期", 9) } },
     mfi: { label: "MFI", fields: { period: field("周期", 14) } },
     cmf: { label: "CMF", fields: { period: field("周期", 20) } },
-    psy: { label: "PSY", fields: { period: field("比较周期", 12), signal: field("均线周期", 6) } }
+    psy: { label: "PSY", fields: { period: field("比较周期", 12), signal: field("均线周期", 6) } },
+    supertrend: { label: "Supertrend", fields: { period: field("ATR周期", 10), multiplier: numberField("ATR倍数", 3) } },
+    chandelier: { label: "ATR吊灯线", fields: { period: field("最高价周期", 22), atrPeriod: field("ATR周期", 14), multiplier: numberField("ATR倍数", 3) } },
+    pullback: { label: "缩量回踩后放量", fields: { window: field("准备状态有效期", 5), volumePeriod: field("此前均量周期", 20), near: numberField("均线下方范围%", 2, .01, 20), shrink: numberField("缩量倍数", .7, .01, .99), expand: numberField("放量倍数", 1.5, 1) } },
+    squeeze: { label: "布林收窄突破", fields: { lookback: field("此前最低带宽周期", 120), window: field("准备状态有效期", 10), tolerance: numberField("最低带宽倍数", 1.2, 1), volumePeriod: field("此前均量周期", 20), expand: numberField("放量倍数", 1.2, 1) } },
+    indexTrend: { label: "大盘与行业 · 日线EMA", reference: true, fields: { fast: field("快周期", 20), slow: field("慢周期", 60) } },
+    frameTrend: { label: "高一级周期 · EMA", reference: true, fields: { fast: field("快周期", 20), slow: field("慢周期", 60) } }
   };
   const groupFor = kind => ["sma", "ema", "wma", "hma", "dema", "tema"].includes(kind) ? "ma" : Object.hasOwn(definitions, kind) ? kind : null;
   const defaults = () => Object.fromEntries(Object.entries(definitions).map(([group, info]) => [group,
@@ -39,7 +46,8 @@
       || Object.keys(value).some(key => !Object.hasOwn(definition.fields, key))) throw new Error("指标参数设置无效。");
     const result = {};
     for (const [key, info] of Object.entries(definition.fields)) {
-      const data = value[key], valid = n => Number.isInteger(n) && n >= info.minimum && n <= maximum;
+      const data = value[key], limit = info.type === "number" ? info.maximum : maximum;
+      const valid = n => Number.isFinite(n) && (info.type === "number" || Number.isInteger(n)) && n >= info.minimum && n <= limit;
       if (Array.isArray(info.value)) {
         if (!Array.isArray(data) || !data.length || (info.count && data.length !== info.count)
           || (info.maxItems && data.length > info.maxItems) || data.some(n => !valid(n))) {
@@ -49,11 +57,11 @@
         // Composite indices retain repeated terms and their original weights.
         result[key] = (info.count ? [...data] : [...new Set(data)]).sort((a, b) => a - b);
       } else {
-        if (!valid(data)) throw new Error(definition.label + " · " + info.label + "须为" + info.minimum + "—" + maximum + "的整数。");
+        if (!valid(data)) throw new Error(definition.label + " · " + info.label + "须为" + info.minimum + "—" + limit + (info.type === "number" ? "的数值。" : "的整数。"));
         result[key] = data;
       }
     }
-    if (group === "macd" && result.fast >= result.slow) throw new Error("MACD慢周期必须大于快周期。");
+    if (["macd", "indexTrend", "frameTrend"].includes(group) && result.fast >= result.slow) throw new Error(definition.label + "慢周期必须大于快周期。");
     return result;
   }
   function normalizeDaily(value) {
@@ -111,10 +119,10 @@
       if (override) { result[group] = { ...override }; continue; }
       const base = settings.dailyParameters[group];
       result[group] = Object.fromEntries(Object.entries(definition.fields).map(([key, info]) => {
-        const convert = n => Math.max(info.minimum, Math.round(n * ratios[period]));
+        const convert = n => info.type === "number" ? n : Math.max(info.minimum, Math.round(n * ratios[period]));
         return [key, Array.isArray(base[key]) ? base[key].map(convert) : convert(base[key])];
       }));
-      if (group === "macd") result[group].slow = Math.max(result[group].slow, result[group].fast + 1);
+      if (["macd", "indexTrend", "frameTrend"].includes(group)) result[group].slow = Math.max(result[group].slow, result[group].fast + 1);
     }
     return result;
   }

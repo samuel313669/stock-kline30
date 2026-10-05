@@ -34,6 +34,7 @@
   <script src="indicator-parameter-editor.js" defer></script>
   <script src="chart-costs.js" defer></script>
   <script src="trading-engine.js" defer></script>
+  <script src="trading-chart-review.js" defer></script>
   <script src="trading-system.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -41,8 +42,7 @@
   <div class="layout">
     <aside id="stock-navigation" class="sidebar" aria-label="股票导航">
       <button class="btn sidebar-close" data-close-sidebar="left" type="button" aria-label="关闭股票导航">关闭 ×</button>
-      <div class="brand"><span class="brand-mark" aria-hidden="true">▥</span><div><strong>K线研究台</strong><small>30 MINUTE ANALYSIS</small></div></div>
-      <div class="nav-heading"><h2>股票列表</h2><span id="stock-count" class="badge">—</span></div>
+      <div class="nav-heading"><h2>股票</h2><span id="stock-count" class="badge">—</span></div>
       <label class="search-label" for="stock-search">搜索股票</label>
       <input id="stock-search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" title="支持拼音全拼和首字母，如 pinganyinhang / payh" autocomplete="off" aria-keyshortcuts="/" disabled>
       <div class="category-tabs" role="group" aria-label="股票分类">
@@ -60,12 +60,16 @@
       <nav id="stock-list" aria-label="选择股票" aria-busy="true"><p class="nav-message">正在加载股票列表…</p></nav>
       <p id="search-empty" class="nav-message" hidden>没有匹配的股票</p>
       <div id="nav-pagination" class="nav-pagination" hidden><button id="nav-prev" class="btn" type="button" aria-label="上一页股票">←</button><span id="nav-page"></span><button id="nav-next" class="btn" type="button" aria-label="下一页股票">→</button></div>
-      <div class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span><span id="load-status" role="status">正在加载历史数据</span><small>30分钟周期 · 上红下绿 · 配色基准可切换</small></div>
+      <div class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span><span id="load-status" role="status">正在加载历史数据</span><small>多周期走势 · 上红下绿 · 配色基准可切换</small></div>
     </aside>
     <main class="workspace">
       <div class="workspace-grid">
         <div class="workspace-content">
-          <div id="layout-controls-home"><label id="fallback-period-label">价格走势周期 <select id="fallback-chart-period" disabled></select></label><div class="layout-controls" role="group" aria-label="侧栏显示设置"><button id="toggle-left-sidebar" type="button" class="btn" aria-label="左侧栏" aria-controls="stock-navigation" aria-pressed="true"><span class="layout-control-full">← 左侧栏</span><span class="layout-control-short" aria-hidden="true">股票</span></button><button id="toggle-right-sidebar" type="button" class="btn" aria-label="右侧栏" aria-controls="chart-tools" aria-pressed="true"><span class="layout-control-full">右侧栏 →</span><span class="layout-control-short" aria-hidden="true">设置</span></button></div></div>
+          <div id="layout-controls-home"><label id="fallback-period-label">价格走势周期 <select id="fallback-chart-period" disabled></select></label>
+            <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">行情分析</button><button type="button" class="btn" data-view="trading" aria-pressed="false" aria-controls="trading-system">策略回测</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">市场统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
+            <details class="header-utility-menu"><summary>更多</summary><div class="header-utilities"><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键</button><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新</button></div></details>
+            <div class="layout-controls" role="group" aria-label="侧栏显示设置"><button id="toggle-left-sidebar" type="button" class="btn" aria-label="左侧栏" aria-controls="stock-navigation" aria-pressed="true"><span class="layout-control-full">← 股票</span><span class="layout-control-short" aria-hidden="true">股票</span></button><button id="toggle-right-sidebar" type="button" class="btn" aria-label="右侧栏" aria-controls="chart-tools" aria-pressed="true"><span class="layout-control-full">设置 →</span><span class="layout-control-short" aria-hidden="true">设置</span></button></div>
+          </div>
           <div id="app" aria-busy="true">
             <section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载行情数据</h2><p>数据准备好后，将显示股票导航、K线及统计指标。</p></section>
           </div>
@@ -75,13 +79,15 @@
         </div>
         <aside id="chart-tools" class="workspace-tools" aria-label="图表设置与筛选">
           <button class="btn sidebar-close" data-close-sidebar="right" type="button" aria-label="关闭图表设置">关闭 ×</button>
-          <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">个股图表</button><button type="button" class="btn" data-view="trading" aria-pressed="false" aria-controls="trading-system">交易系统</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="market-statistics">全市场统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
-          <div class="data-toolbar"><div><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 加入自选</button><label for="adjustment">复权方式</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="refresh-stock" class="btn" type="button" title="刷新行情（R）" aria-keyshortcuts="R">刷新行情</button><button id="resume-chart-shortcuts" class="btn" type="button" aria-controls="app" title="启用快捷键并返回图表">键盘控制：已开启</button><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键 <kbd aria-hidden="true">?</kbd></button></div></div>
+          <div class="tool-tabs" role="tablist" aria-label="配置类型"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" aria-selected="true" aria-controls="primary-tools">图表</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">指数</button></div>
+          <div id="primary-tools" role="tabpanel" aria-labelledby="tool-tab-primary">
+          <div class="data-toolbar"><div><label for="adjustment">复权</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 自选</button></div><button id="resume-chart-shortcuts" class="text-button" type="button" aria-controls="app" title="启用快捷键并返回图表">键盘控制：已开启</button></div>
           <section id="chart-indicators" class="chart-settings" aria-label="图表指标与配色"></section>
           <section id="trading-settings" class="panel" aria-label="交易策略配置" hidden></section>
-          <section id="chart-reference-markers" class="panel reference-markers" aria-label="参考指数触发日竖线"></section>
           <details class="panel research-panel"><summary>研究方案</summary><section id="research-tools" class="research-toolbar" aria-label="研究方案"></section></details>
           <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
+          </div>
+          <section id="chart-reference-markers" class="panel reference-markers" role="tabpanel" aria-labelledby="tool-tab-references" aria-label="参考指数触发日竖线" hidden></section>
         </aside>
       </div>
     </main>
@@ -89,7 +95,7 @@
   <button id="sidebar-backdrop" type="button" aria-label="关闭侧栏" tabindex="-1" hidden></button>
   <dialog id="shortcut-help" aria-labelledby="shortcut-title" aria-describedby="shortcut-note">
     <header class="shortcut-heading"><h2 id="shortcut-title">键盘快捷键</h2><button id="close-shortcuts" type="button" class="btn" autofocus>关闭 <kbd aria-hidden="true">Esc</kbd></button></header>
-    <p id="shortcut-note" class="section-note">按键随当前视图生效，无需先点击图表。文本输入、下拉框编辑、输入法组词和此说明打开时，操作快捷键暂停。鼠标完成下拉选择、拖动日期滑块或点击周期、指标、分析页签后，继续控制图表。Tab进入控件时保留原生导航，下拉框按Enter确认，图表页按Esc退出控件或按钮组。复选框不暂停快捷键；键盘操作日期滑块时，方向键调整日期。统计页不改变图表的时段显隐状态。</p>
+    <p id="shortcut-note" class="section-note">按键随当前视图生效，无需先点击图表。文本输入、下拉框编辑、输入法组词和此说明打开时，操作快捷键暂停；股票搜索框仍可按/收起列表。鼠标完成下拉选择、拖动日期滑块或点击周期、指标、分析页签后，继续控制图表。Tab进入控件时保留原生导航，下拉框按Enter确认，图表页按Esc退出控件或按钮组。复选框不暂停快捷键；键盘操作日期滑块时，方向键调整日期。统计页不改变图表的时段显隐状态。</p>
     <div class="shortcut-grid">
       <section><h3>交易系统</h3><p class="section-note">沿用图表的股票、周期、缩放与游标快捷键。<kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd>运行回测；<kbd>E</kbd>打开策略参数。编辑时按<kbd>Esc</kbd>返回图表并保留草稿；输入法组词时不触发回测。</p></section>
       <section><h3>个股图表 · 股票与时段</h3><dl class="shortcut-list">
@@ -135,7 +141,7 @@
       <section><h3>侧栏、视图与帮助</h3><dl class="shortcut-list">
         <div><dt><kbd>L</kbd> / <kbd>S</kbd></dt><dd>开关左侧股票栏 / 右侧设置栏</dd></div>
         <div><dt><kbd>V</kbd></dt><dd>切换个股图表 / 全市场统计</dd></div>
-        <div><dt><kbd>/</kbd></dt><dd>图表页搜索股票；统计页搜索排名</dd></div>
+        <div><dt><kbd>/</kbd></dt><dd>行情/回测页展开或收起股票列表，展开后聚焦搜索；统计页搜索排名</dd></div>
         <div><dt><kbd>Enter</kbd></dt><dd>搜索框中打开第一个结果</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>清空并退出搜索 / 关闭此说明</dd></div>
         <div><dt><kbd>?</kbd> / <kbd>F1</kbd></dt><dd>打开快捷键说明</dd></div>

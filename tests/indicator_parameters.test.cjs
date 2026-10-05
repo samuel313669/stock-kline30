@@ -45,7 +45,7 @@ test('every indicator period follows the daily trading duration on all eight tim
     assert.equal(resolved.ma.periods[2], expectedMA20[period]);
     for (const [group, definition] of Object.entries(p.definitions)) {
       for (const [key, info] of Object.entries(definition.fields)) {
-        const convert = n => Math.max(info.minimum, Math.round(n * ratio));
+        const convert = n => info.type === 'number' ? n : Math.max(info.minimum, Math.round(n * ratio));
         const base = settings.dailyParameters[group][key];
         assert.deepEqual(resolved[group][key], Array.isArray(base) ? base.map(convert) : convert(base));
       }
@@ -122,7 +122,7 @@ test('all overlay and sub calculations use effective parameters without changing
   const bars = Array.from({ length: 300 }, (_, i) => ({ c: 20 + Math.sin(i / 3), h: 22 + Math.sin(i / 3), l: 18 + Math.sin(i / 3), v: 100 + i }));
   const settings = { ...indicators.defaults(), overlays: Object.keys(indicators.overlayNames) };
   const customGroups = Object.fromEntries(Object.entries(p.defaults()).map(([group, fields]) => [group,
-    Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, Array.isArray(value) ? value.map(() => 3) : key === 'slow' ? 4 : 3]))]));
+    Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, p.definitions[group].fields[key].type === 'number' ? value : Array.isArray(value) ? value.map(() => 3) : key === 'slow' ? 4 : 3]))]));
   const custom = p.applyParameters(settings, '30', customGroups);
   const checks = { rsi: indicators.rsi(bars.map(b => b.c), 3), cci: indicators.cci(bars, 3), wr: indicators.williams(bars, 3),
     atr: indicators.atr(bars, 3), mfi: indicators.mfi(bars, 3), cmf: indicators.cmf(bars, 3),

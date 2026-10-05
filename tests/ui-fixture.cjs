@@ -1,0 +1,219 @@
+/* Shared browser fixtures; each UI test file runs in a separate Node process. */
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+const indicators = require('../chart-indicators.js');
+const indicatorParameters = require('../indicator-parameters.js');
+const currentBarDefaults = () => ({ 'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(), periodOverrides: { '30': indicatorParameters.defaults() } }) });
+
+function allTimeframesFixture(req) {
+  if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
+  const stock = stocks.find(stock => stock.key === req.route.split('/')[3]);
+  const period = new URL(req.url, 'http://localhost').searchParams.get('period') || '30';
+  const slots = ['day', 'week', 'month'].includes(period) ? ['15:00'] : [570, 780].flatMap(start =>
+    Array.from({ length: 120 / Number(period) }, (_, i) => start + (i + 1) * Number(period)).map(end => `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`));
+  return jsonResponse({ ...stock, bars: dates.flatMap((date, day) => slots.map((time, i) => [date, time, 10 + day, 11 + day, 9 + day, 10.5 + day + i * .01, 100])), meta: { period } });
+}
+
+const project = path.resolve(__dirname, '..');
+const times = ['10:00', '10:30', '11:00', '11:30', '13:30', '14:00', '14:30', '15:00'];
+const year = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date());
+const dates = Array.from({ length: 10 }, (_, i) => `${year}-01-${String(5 + i).padStart(2, '0')}`);
+const stocks = [
+  { key: '000001', code: '000001.SZ', name: '股票甲', exchange: 'sz', searchKeys: ['gupiaojia', 'gpj'] },
+  { key: '000002', code: '000002.SZ', name: '股票乙', exchange: 'sz', searchKeys: ['gupiaoyi', 'gpy'] }
+];
+const summary = times.map(slot => ({ slot, stocks: 2, count: 20, up: 12, down: 6, flat: 2,
+  upRate: 60, avgReturn: .2, avgAmplitude: 1, avgVolume: 100, totalVolume: 2000 }));
+const coverage = { total: 2, participating: 2, success: 2, missing: 0, empty: 0, error: 0,
+  noSamples: 0, issues: [], earliestLastDate: dates.at(-1), latestLastDate: dates.at(-1) };
+const overallSummary = { ...summary[0], slot: undefined, count: 160, up: 96, down: 48, flat: 16, totalVolume: 16000 };
+const dailySummary = { stocks: 2, scopeTotal: 2, up: 2, down: 0, flat: 0, upRate: 100,
+  avgReturn: 3, medianReturn: 3, avgAmplitude: 5, totalVolume: 2000, avgDailyVolume: 100 };
+const indices = [{ id: 'sh:000001', code: '000001.SH', name: '上证指数', category: '主要指数',
+  hasDailyData: true, exchange: 'sh', searchKeys: ['shangzhengzhishu', 'szzs'] }];
+
+async function waitFor(check, message = 'UI did not settle') {
+  const deadline = Date.now() + 2500;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(message);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
+function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:399006', 'sh:000680'], thresholds: {
+  up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 }
+} }, savedStorage = {}) {
+  const dom = new JSDOM(fs.readFileSync(path.join(project, 'index.html'), 'utf8'), {
+    url: 'http://127.0.0.1:8765', runScripts: 'outside-only', pretendToBeVisual: true
+  });
+  t.after(() => dom.window.close());
+  const { window } = dom, requests = [], errors = [], downloads = [];
+  window.innerWidth = 1440;
+  if (markerSettings) window.localStorage.setItem('kline30.chart-reference-markers.v1', JSON.stringify(markerSettings));
+  for (const [key, value] of Object.entries(savedStorage)) window.localStorage.setItem(key, value);
+  window.addEventListener('error', event => errors.push(event.error || event.message));
+  window.ResizeObserver = class { observe() {} disconnect() {} };
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.Element.prototype.getBoundingClientRect = () => ({ width: 1200, height: 440, left: 0, top: 0, right: 1200, bottom: 440 });
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close = function () { this.open = false; };
+  window.URL.createObjectURL = () => 'blob:test-download';
+  window.URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download); };
+  window.fetch = async (url, options = {}) => {
+    const route = new URL(url, window.location.href).pathname;
+    const body = options.body ? JSON.parse(options.body) : {};
+    const request = { route, body, signal: options.signal, url };
+    requests.push(request);
+    const override = intercept?.(request);
+    if (override) return await override;
+    let value;
+    if (route === '/api/stocks') value = { stocks, meta: { counts: { sz: 2, sh: 0, bj: 0 } } };
+    else if (route === '/api/groups') value = { groups: { industry: [], concept: [], board: [], style: [] }, watchlist: [], meta: {} };
+    else if (route === '/api/board-indices') value = { indices, meta: {} };
+    else if (/\/strategy-context$/.test(route)) {
+      const query = new URL(url, window.location.href).searchParams, anchor = query.get('anchorDate');
+      const bars = Array.from({ length: 300 }, (_, i) => [new Date(Date.parse(anchor + 'T00:00:00Z') - (299 - i) * 86400000).toISOString().slice(0, 10), '15:00', 20, 22, 18, 20 + Math.sin(i / 5), 1000]);
+      value = { ...require('./trading-fixture.cjs').referenceDataFor(bars), key: route.split('/')[3], period: query.get('period'), anchorDate: anchor, adjustment: query.get('adjust') };
+    }
+    else if (/\/daily-returns$/.test(route)) value = { key: route.split('/')[3], rows: dates.map((date, i) => ({ date,
+      previousDate: dates[i - 1] || `${year}-01-02`, returnPct: 1, returnRatio: ['1', '1'] })), excluded: [],
+      meta: { source: '通达信日线', adjustment: '前复权', dataEnd: dates.at(-1), cutoff: dates.at(-1), factorFetchedAt: dates.at(-1) } };
+    else if (/^\/api\/stocks\/\d{6}$/.test(route)) {
+      const stock = stocks.find(stock => stock.key === route.split('/')[3]);
+      value = { ...stock, bars: dates.flatMap((date, day) => times.map((time, i) => {
+        const price = 10 + day * .3 + i * .02;
+        return [date, time, price, price + .1, price - .05, price + .04, 100];
+      })), meta: { source: '通达信分钟', adjustment: '前复权', dataEnd: dates.at(-1) } };
+      value.previousCloses = Object.fromEntries(dates.map((date, i) => [date, { date: dates[i - 1] || `${year}-01-02`, close: 10 + i * .3,
+        high: 10.2 + i * .3, low: 9.8 + i * .3, open: 10.1 + i * .3 }]));
+    } else if (route.startsWith('/api/market-stats/jobs')) value = { id: 'v1', status: 'complete', processed: 2, total: 2, success: 2, missing: 0, empty: 0, error: 0, cached: 2 };
+    else if (route === '/api/market-stats/query') value = {
+      version: 'v1', start: body.start || dates[0], end: body.end || dates.at(-1), calendarEnd: dates.at(-1),
+      tradingDays: 10, summary, coverage, page: 1, pageSize: 60, total: 2,
+      ranking: stocks.map(stock => ({ ...stock, ...summary[0] })), dataMeta: { updatedAt: dates.at(-1) }
+    };
+    else if (route.startsWith('/api/period-stats/jobs')) value = { id: 'p1', status: 'complete', warnings: [] };
+    else if (route === '/api/period-stats/query') value = {
+      version: 'v1', periodVersion: 'p1', start: body.start, end: body.end, tradingDays: 10,
+      summary: dailySummary, excluded: 0, issues: [], page: 1, pageSize: 60, total: 2, warnings: [],
+      ranking: stocks.map(stock => ({ ...stock, periodReturn: 3, amplitude: 5, upDays: 10, downDays: 0,
+        flatDays: 0, tradingDays: 10, totalVolume: 1000, avgDailyVolume: 100 })),
+      periods: (body.ranges || []).map(range => ({ ...range, summary: dailySummary, excluded: 0 })),
+      dataMeta: { dataEnd: dates.at(-1), factorFetchedAt: dates.at(-1), updatedAt: dates.at(-1) }
+    };
+    else if (route === '/api/market-stats/compare') {
+      const span = range => ({ ...range, tradingDays: 10, summary, coverage, overallSummary });
+      value = { version: 'v1', scopeTotal: 2, a: span(body.a), b: span(body.b),
+        difference: summary.map(row => ({ ...row, ...Object.fromEntries(Object.keys(row).filter(k => k !== 'slot').map(k => [k, 0])) })),
+        overallDifference: Object.fromEntries(Object.keys(overallSummary).map(k => [k, 0])), periodStatus: 'complete',
+        periodStats: { periodVersion: 'p1', a: { summary: dailySummary, excluded: 0 }, b: { summary: dailySummary, excluded: 0 },
+          difference: Object.fromEntries(Object.keys(dailySummary).map(k => [k, 0])), warnings: [] }
+      };
+    } else if (route === '/api/exports/csv') return new Response('\ufeff股票代码,股票名称\r\n000001,股票甲', { headers: { 'Content-Type': 'text/csv' } });
+    else throw new Error(`Unexpected mock endpoint ${route}`);
+    return new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  };
+  for (const script of window.document.querySelectorAll('script[src]')) {
+    window.eval(fs.readFileSync(path.join(project, script.getAttribute('src')), 'utf8'));
+  }
+  const $ = selector => window.document.querySelector(selector);
+  return { window, $, dom, requests, errors, downloads };
+}
+
+const markerBoards = [
+  { id: 'sz:399006', code: '399006.SZ', name: '创业板指', exchange: 'sz', category: '主要指数', hasDailyData: true },
+  { id: 'sh:000680', code: '000680.SH', name: '科创综指', exchange: 'sh', category: '主要指数', hasDailyData: true },
+  { id: 'sh:000001', code: '000001.SH', name: '上证指数', exchange: 'sh', category: '主要指数', hasDailyData: true },
+  { id: 'sz:399001', code: '399001.SZ', name: '深证成指', exchange: 'sz', category: '主要指数', hasDailyData: true },
+  { id: 'bj:899050', code: '899050.BJ', name: '北证50', exchange: 'bj', category: '主要指数', hasDailyData: true },
+  { id: 'sh:000300', code: '000300.SH', name: '沪深300', exchange: 'sh', category: '主要指数', hasDailyData: true },
+  { id: 'sh:881001', code: '881001.SH', name: '煤炭', category: '行业', hasDailyData: true, searchKeys: ['meitan', 'mt'] },
+  { id: 'sh:880301', code: '880301.SH', name: '旧版煤炭', category: '行业（旧版）', hasDailyData: true },
+  { id: 'sh:880501', code: '880501.SH', name: '测试概念', category: '概念', hasDailyData: true, searchKeys: ['ceshigainian', 'csgn'] },
+  { id: 'sh:880801', code: '880801.SH', name: '测试风格', category: '风格', hasDailyData: false, searchKeys: ['ceshifengge', 'csfg'] }
+];
+const jsonResponse = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+const tradingEngine = require('../trading-engine.js');
+function tradingFixture(req) {
+  if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
+  const period = new URL(req.url, 'http://localhost').searchParams.get('period') || '30';
+  if (period !== 'day') return allTimeframesFixture(req);
+  const stock = stocks.find(row => row.key === req.route.split('/')[3]);
+  const rows = Array.from({ length: 120 }, (_, i) => {
+    const date = new Date(Date.UTC(Number(year), 0, 5 + i)).toISOString().slice(0, 10), c = 20 + Math.sin(i / 5) * 3 + i * .01, o = i ? 20 + Math.sin((i - 1) / 5) * 3 + (i - 1) * .01 : 20;
+    return [date, '15:00', o, Math.max(o, c) + .2, Math.min(o, c) - .2, c, 1000];
+  });
+  return jsonResponse({ ...stock, bars: rows, previousCloses: Object.fromEntries(rows.map((row, i) => [row[0], { date: rows[Math.max(0, i - 1)][0], close: i ? rows[i - 1][5] : 20 }])), meta: { period: 'day', historyDays: 480 } });
+}
+function tradingStorage(strategy = tradingEngine.template()) {
+  return { 'kline30.page-preferences.v1': JSON.stringify({ version: 1, year, stock: '000001', period: 'day', adjustment: 'none', view: 'trading' }),
+    'kline30.trading-system.v1': JSON.stringify({ version: 1, draft: strategy, records: [], ranges: {}, search: { ...tradingEngine.searchDefaults(), riskMode: 'current' } }) };
+}
+
+function rangeReturnFixture(req) {
+  if (req.route === '/api/stocks/000001' && new URL(req.url, 'http://localhost').searchParams.get('period') === 'day') {
+    const rows = Array.from({ length: 45 }, (_, i) => {
+      const date = new Date(Date.UTC(Number(year), 0, 5 + i)).toISOString().slice(0, 10), c = 20 + Math.sin(i / 4) * 3 + i * .05;
+      return [date, '15:00', c, c + .1, c - .1, c, 100];
+    });
+    const previousCloses = Object.fromEntries(rows.map((row, i) => [row[0], {
+      date: i ? rows[i - 1][0] : `${year}-01-02`, close: i ? rows[i - 1][5] : 20 }]));
+    return jsonResponse({ ...stocks[0], bars: rows, previousCloses, meta: { period: 'day', historyDays: 480 } });
+  }
+  return allTimeframesFixture(req);
+}
+
+function chipResponse(req, rows = [ `${year}-01-02`, ...dates ].map((date, i) => ({ date,
+  cost5: 8 + i * .1, cost50: 10 + i * .1, cost95: 12 + i * .1, average: 10.5 + i * .1 }))) {
+  const query = new URL(req.url, 'http://localhost').searchParams;
+  const source = query.get('source') || 'local';
+  return jsonResponse({ key: req.route.split('/')[3], rows, meta: { source: source === 'local' ? '通达信本地成交量分布估算' : 'Tushare cyq_perf',
+    sourceMode: source, estimated: source === 'local', lookback: Number(query.get('lookback')), adjust: query.get('adjust'),
+    anchorDate: query.get('anchorDate'), dataEnd: rows.at(-1)?.date, fetchedAt: new Date().toISOString(), cache: false } });
+}
+
+function markerPayload(body) {
+  const events = [
+    { date: dates[1], sources: [{ boardId: 'sh:000001', name: '上证指数', change: 0, amplitude: 10 }] },
+    { date: dates[2], sources: [{ boardId: 'sz:399006', name: '创业板指', change: 6, amplitude: 8 }, { boardId: 'sh:000680', name: '科创综指', change: -7, amplitude: 10 }] },
+    { date: dates[3], sources: [{ boardId: 'sz:399001', name: '深证成指', change: 6, amplitude: 8 }] },
+    { date: dates[4], sources: [{ boardId: 'bj:899050', name: '北证50', change: -8, amplitude: 12 }, { boardId: 'sh:880501', name: '测试概念', change: 4, amplitude: 7 }] },
+    { date: dates[5], sources: [{ boardId: 'sz:399006', name: '创业板指', change: -6, amplitude: 9 }] },
+    { date: dates[7], sources: [{ boardId: 'sh:881001', name: '煤炭', change: 8, amplitude: 10 }] }
+  ];
+  const thresholds = body.thresholds || { up: body.threshold, down: body.threshold, amplitude: null };
+  const matches = source => Object.entries({ up: source.change, down: -source.change, amplitude: source.amplitude })
+    .filter(([key, value]) => thresholds[key] !== null && thresholds[key] !== undefined && value > thresholds[key]).map(([key]) => key);
+  return { markers: events.map(event => ({ ...event, sources: event.sources.filter(source => body.boardIds.includes(source.boardId) && matches(source).length)
+    .map(source => ({ ...source, reasons: matches(source) })) })).filter(event => event.sources.length),
+    boards: markerBoards.filter(board => body.boardIds.includes(board.id)).map(board => ({ ...board, dataEnd: dates.at(-1) })), issues: [] };
+}
+function referenceFixture(req) {
+  if (req.route === '/api/board-indices') return Promise.resolve(jsonResponse({ indices: markerBoards, meta: {} }));
+  if (req.route === '/api/board-indices/markers') return Promise.resolve(jsonResponse(markerPayload(req.body)));
+  if (/\/daily-returns$/.test(req.route)) {
+    const changes = [-.5, 2, -3, 3, -1, null, 0, 5, 1, -5];
+    return Promise.resolve(jsonResponse({ key: req.route.split('/')[3], rows: changes.map((returnPct, i) => ({ date: dates[i], returnPct,
+      returnRatio: returnPct === null ? undefined : [String(Math.round(returnPct * 100)), '100'], baselineDate: dates[i - 1] || `${year}-01-02`, reason: returnPct === null ? '缺少复权因子' : undefined })),
+      meta: { source: '通达信日线', adjustment: '前复权', cutoff: dates.at(-1), dataEnd: dates.at(-1) } }));
+  }
+}
+
+function setMarkerThresholds(ui, value) {
+  for (const key of ['up', 'down']) {
+    ui.$('.marker-threshold-' + key).value = String(value);
+    ui.$('.marker-threshold-' + key).dispatchEvent(new ui.window.Event('input'));
+  }
+}
+
+function savedPreferences(ui) {
+  ui.window.dispatchEvent(new ui.window.Event('pagehide'));
+  return Object.fromEntries(Array.from({ length: ui.window.localStorage.length }, (_, i) => {
+    const key = ui.window.localStorage.key(i);
+    return [key, ui.window.localStorage.getItem(key)];
+  }));
+}
+
+module.exports = { fs, path, JSDOM, indicators, indicatorParameters, currentBarDefaults, allTimeframesFixture, project, times, year, dates, stocks, summary, coverage, overallSummary, dailySummary, indices, waitFor, setup, markerBoards, jsonResponse, tradingEngine, tradingFixture, tradingStorage, rangeReturnFixture, chipResponse, markerPayload, referenceFixture, setMarkerThresholds, savedPreferences };

@@ -174,6 +174,8 @@ class ChipCostTests(unittest.TestCase):
             self.assertEqual(json.load(response)["rows"][-1]["cost50"], 10)
         with urlopen(base + "/chart-costs.js") as response:
             self.assertIn(b"createChartCosts", response.read())
+        with urlopen(base + "/trading-chart-review.js") as response:
+            self.assertIn(b"createTradingChartReview", response.read())
         for query in ["year=2025&adjust=none", "adjust=qfq", "adjust=bad", "adjust=none&anchorDate=2026-02-30"]:
             with self.subTest(query=query), self.assertRaises(HTTPError) as error:
                 urlopen(base + "/api/stocks/600900/chip-costs?" + query)

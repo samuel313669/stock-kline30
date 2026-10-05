@@ -435,6 +435,19 @@ test('daily backgrounds compare prior complete days strictly and retain independ
   assert.throws(() => indicators.normalizeSettings({ ...legacy, records: { ...settings, enabled: 'true' } }), /日背景/);
 });
 
+test('3 day records require three complete prior days and strict price or volume breakthroughs', () => {
+  const settings = { enabled: true, periods: [3], types: Object.keys(indicators.recordTypes) };
+  const history = [recordDay(0), recordDay(1), recordDay(2)].flat();
+  const date = recordDay(3)[0].date;
+  const highVolume = [...history, ...recordDay(3, 11, 7, 101)];
+  assert.deepEqual(indicators.dailyRecords(highVolume, settings).get(date), { high: [3], low: [3], volumeLow: [], volumeHigh: [3] });
+  assert.deepEqual(indicators.dailyRecords([...history, ...recordDay(3, 11, 7, 99)], settings).get(date), { high: [3], low: [3], volumeLow: [3], volumeHigh: [] });
+  assert.equal(indicators.dailyRecords([...history, ...recordDay(3)], settings).size, 0);
+  assert.equal(indicators.dailyRecords(highVolume.slice(8), settings).size, 0);
+  assert.equal(indicators.dailyRecords(highVolume.filter((_, i) => i !== 8), settings).size, 0);
+  assert.equal(indicators.dailyRecords(highVolume.slice(0, -1), settings).size, 0);
+});
+
 test('10 and 30 day backgrounds respect full lookbacks, missing days and ordered color depth', () => {
   const settings = { enabled: true, periods: [30, 10, 10], types: Object.keys(indicators.recordTypes) };
   const normalized = indicators.normalizeSettings({ ...indicators.defaults(), records: settings }).records;
@@ -452,7 +465,7 @@ test('10 and 30 day backgrounds respect full lookbacks, missing days and ordered
   assert.deepEqual(damaged.get(recordDay(35)[0].date).high, [10]);
   assert.deepEqual(damaged.get(recordDay(36)[0].date).high, [10, 30]);
   assert.equal(indicators.dailyRecords(history.slice(0, -1), normalized).has(history.at(-1).date), false);
-  assert.deepEqual(Object.keys(indicators.recordOpacities).map(Number), [5, 10, 20, 30, 60, 120, 240]);
+  assert.deepEqual(Object.keys(indicators.recordOpacities).map(Number), [3, 5, 10, 20, 30, 60, 120, 240]);
   const opacities = Object.values(indicators.recordOpacities);
   assert.ok(opacities.every((opacity, i) => opacity > 0 && opacity < 1 && (!i || opacity > opacities[i - 1])));
 });

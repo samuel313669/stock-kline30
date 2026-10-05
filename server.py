@@ -18,6 +18,7 @@ from board_indices import BoardIndices
 from period_stats import PeriodStats
 from period_metrics import difference, INDEX_FIELDS
 from segment_search import SegmentSearch
+from strategy_context import load_strategy_context
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -31,6 +32,7 @@ class LocalHTTPServer(ThreadingHTTPServer):
 
 STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/trading-engine.js": ("trading-engine.js", "text/javascript"),
+          "/trading-chart-review.js": ("trading-chart-review.js", "text/javascript"),
           "/trading-system.js": ("trading-system.js", "text/javascript"),
           "/trading-worker.js": ("trading-worker.js", "text/javascript"),
           "/research-tools.js": ("research-tools.js", "text/javascript"),
@@ -208,10 +210,13 @@ def make_handler(provider, statistics=None, periods=None):
                     key = parsed.path.removeprefix("/api/stocks/")
                     daily = key.endswith("/daily-returns")
                     chips = key.endswith("/chip-costs")
+                    strategy_context = key.endswith("/strategy-context")
                     if daily:
                         key = key.removesuffix("/daily-returns")
                     elif chips:
                         key = key.removesuffix("/chip-costs")
+                    elif strategy_context:
+                        key = key.removesuffix("/strategy-context")
                     if len(key) != 6 or not key.isascii() or not key.isdigit():
                         self.json(404, {"error": "股票不存在。"})
                         return
@@ -221,6 +226,10 @@ def make_handler(provider, statistics=None, periods=None):
                     method = provider.chip_costs if chips else provider.daily_returns if daily else provider.stock
                     period = query.get("period", ["30"])[0]
                     options = {}
+                    if strategy_context:
+                        self.json(200, load_strategy_context(provider, boards, key, year, mode, period,
+                                                            query.get("anchorDate", [None])[0], query.get("refresh") == ["1"]))
+                        return
                     if chips:
                         options = {"anchor_date": query.get("anchorDate", [None])[0], "source": query.get("source", ["local"])[0],
                                    "lookback": int(query.get("lookback", ["120"])[0])}

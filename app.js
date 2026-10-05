@@ -43,9 +43,14 @@
   let market = "all";
   let adjustment = "qfq";
   let selectionVersion = 0;
+  let displayedSelection = null;
+  const stockLoadToast = document.createElement("aside"); stockLoadToast.className = "stock-load-toast"; stockLoadToast.hidden = true;
+  stockLoadToast.setAttribute("aria-live", "polite"); document.body.append(stockLoadToast);
   let activeView = "chart";
   const isChartView = () => activeView === "chart" || activeView === "trading";
   let tradingSystem = null;
+  let tradingChartExpanded = false;
+  let activeToolTab = "primary";
   let marketStatistics = null;
   let referenceMarkers = new Map();
   const indicators = window.KlineIndicators;
@@ -69,9 +74,30 @@
   } catch { /* Unavailable preferences keep both sidebars visible. */ }
   const layoutControls = document.querySelector(".layout-controls");
   const layoutControlsHome = document.getElementById("layout-controls-home");
+  const viewSwitch = document.querySelector(".view-switch");
+  const headerUtilities = document.querySelector(".header-utility-menu");
+  let compactHeader = window.innerWidth <= 760;
   let narrowLayout = window.innerWidth <= 1100;
   let mobileSidebar = null;
   let pointerSelect = null;
+  function revealIndicatorButton(button) {
+    const strip = button?.closest(".indicator-strip");
+    if (!strip?.clientWidth) return;
+    const bounds = strip.getBoundingClientRect(), item = button.getBoundingClientRect();
+    if (item.left < bounds.left + 3) strip.scrollLeft -= bounds.left + 3 - item.left;
+    else if (item.right > bounds.right - 3) strip.scrollLeft += item.right - bounds.right + 3;
+  }
+  function bindIndicatorStrips(root) {
+    for (const strip of root.querySelectorAll(".indicator-strip")) {
+      strip.addEventListener("focusin", event => revealIndicatorButton(event.target.closest("button")));
+      strip.addEventListener("wheel", event => {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY) || strip.scrollWidth <= strip.clientWidth) return;
+        const previous = strip.scrollLeft, scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+        strip.scrollLeft += event.deltaY * scale;
+        if (strip.scrollLeft !== previous) { event.preventDefault(); event.stopPropagation(); }
+      }, { passive: false });
+    }
+  }
   document.addEventListener("pointerdown", event => { pointerSelect = event.target.closest?.("select") || null; }, true);
   document.addEventListener("keydown", () => { pointerSelect = null; }, true);
   function focusChart(origin = null) {
@@ -87,7 +113,7 @@
   function updateShortcutState() {
     const target = document.activeElement;
     const editor = target instanceof Element && target.matches("input:not([type='checkbox']), textarea, select, [contenteditable='true']");
-    const group = target instanceof Element && target.closest("[role='tablist'], .indicator-options, .candle-color-buttons, .chart-period-options");
+    const group = target instanceof Element && target.closest("[role='tablist'], .indicator-options, .candle-color-buttons, .chart-period-options, .chart-main-shortcuts, .sub-chart-toolbar");
     const busy = app.getAttribute("aria-busy") === "true";
     resumeShortcuts.hidden = !isChartView();
     resumeShortcuts.disabled = busy || !app.querySelector(".chart-scroll");
@@ -115,9 +141,32 @@
   function mountLayoutControls() {
     const target = isChartView() ? app.querySelector(".layout-controls-mount") : null;
     (target || layoutControlsHome).append(layoutControls);
+    (isChartView() && app.querySelector(".view-switch-mount") || layoutControlsHome).append(viewSwitch);
+    (isChartView() && app.querySelector(".header-utilities-mount") || layoutControlsHome).append(headerUtilities);
+    headerUtilities.open = window.innerWidth > 760;
     layoutControlsHome.hidden = Boolean(target);
     document.getElementById("fallback-period-label").hidden = !isChartView();
   }
+  function selectToolTab(tab, focus = false) {
+    activeToolTab = tab === "references" && isChartView() ? tab : "primary";
+    document.getElementById("primary-tools").hidden = activeToolTab !== "primary";
+    document.getElementById("chart-reference-markers").hidden = activeToolTab !== "references";
+    for (const button of document.querySelectorAll("[data-tool-tab]")) {
+      const selected = button.dataset.toolTab === activeToolTab;
+      button.setAttribute("aria-selected", String(selected)); button.tabIndex = selected ? 0 : -1;
+    }
+    for (const button of document.querySelectorAll('#chart-indicators .indicator-strip [aria-pressed="true"]')) revealIndicatorButton(button);
+    if (focus) document.querySelector(`[data-tool-tab="${activeToolTab}"]`).focus({ preventScroll: true });
+  }
+  document.querySelector(".tool-tabs").addEventListener("click", event => {
+    const button = event.target.closest("[data-tool-tab]"); if (button) selectToolTab(button.dataset.toolTab);
+  });
+  document.querySelector(".tool-tabs").addEventListener("keydown", event => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    selectToolTab(event.key === "Home" ? "primary" : event.key === "End" ? "references" : activeToolTab === "primary" ? "references" : "primary", true);
+  });
   const fallbackPeriod = document.getElementById("fallback-chart-period");
   for (const [value, label] of Object.entries(PERIODS)) fallbackPeriod.append(new Option(label, value));
   fallbackPeriod.value = timeframe;
@@ -137,9 +186,11 @@
     Promise.resolve(changeTimeframe(next)).then(() => { if (fromPointer && timeframe === next) focusChart(origin); });
   });
   function renderLayout() {
+    headerUtilities.open = window.innerWidth > 760;
     const visible = narrowLayout ? { left: mobileSidebar === "left", right: mobileSidebar === "right" } : sidebarVisibility;
     document.getElementById("stock-navigation").hidden = !visible.left;
     document.getElementById("chart-tools").hidden = !visible.right;
+    if (visible.right) for (const button of document.querySelectorAll('#chart-indicators .indicator-strip [aria-pressed="true"]')) revealIndicatorButton(button);
     document.querySelector(".layout").classList.toggle("left-hidden", !visible.left);
     document.querySelector(".workspace-grid").classList.toggle("right-hidden", !visible.right);
     document.querySelector(".workspace-content").inert = Boolean(mobileSidebar);
@@ -149,8 +200,8 @@
       const button = document.getElementById("toggle-" + side + "-sidebar");
       button.setAttribute("aria-pressed", String(visible[side]));
       button.setAttribute("aria-expanded", String(visible[side]));
-      button.title = (visible[side] ? "隐藏" : "显示") + label + (side === "left" ? "（L）" : "（S）");
-      button.setAttribute("aria-keyshortcuts", side === "left" ? "L" : "S");
+      button.title = (visible[side] ? "隐藏" : "显示") + label + (side === "left" ? "（L、/）" : "（S）");
+      button.setAttribute("aria-keyshortcuts", side === "left" ? "L /" : "S");
       const panel = document.getElementById(side === "left" ? "stock-navigation" : "chart-tools");
       if (narrowLayout && visible[side]) { panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true"); }
       else { panel.removeAttribute("role"); panel.removeAttribute("aria-modal"); }
@@ -179,6 +230,11 @@
   for (const button of document.querySelectorAll("[data-close-sidebar]")) button.addEventListener("click", () => closeMobileSidebar());
   document.getElementById("sidebar-backdrop").addEventListener("click", () => closeMobileSidebar());
   window.addEventListener("resize", () => {
+    const compact = window.innerWidth <= 760;
+    if (compact !== compactHeader) {
+      compactHeader = compact;
+      headerUtilities.open = !compact;
+    }
     const narrow = window.innerWidth <= 1100;
     if (narrow !== narrowLayout) {
       closeMobileSidebar();
@@ -213,6 +269,7 @@
       if (["qfq", "hfq", "none"].includes(value.adjustment)) adjustment = value.adjustment;
       if (Object.hasOwn(PERIODS, value.period)) timeframe = value.period;
       if (["chart", "statistics", "trading"].includes(value.view)) activeView = value.view;
+      if (typeof value.tradingChartExpanded === "boolean") tradingChartExpanded = value.tradingChartExpanded;
       if (value.timeSelections && typeof value.timeSelections === "object") {
         for (const [period, slots] of Object.entries(value.timeSelections)) {
           if (Object.hasOwn(PERIODS, period) && Array.isArray(slots) && slots.every(slot => timesForPeriod(period).includes(slot))) timeSelections.set(period, new Set(slots));
@@ -255,6 +312,7 @@
     if (state) { viewStates.delete(key); viewStates.set(key, state); }
     try {
       localStorage.setItem(PAGE_PREFERENCES_KEY, JSON.stringify({ version: 1, year: YEAR, stock: activeKey, adjustment, period: timeframe, view: activeView,
+        tradingChartExpanded,
         timeSelections: Object.fromEntries([...timeSelections].map(([period, slots]) => [period, [...slots]])),
         windows: Object.fromEntries(requestedWindows), positions: [...viewStates].slice(-100),
         filters: { category, market, search: search.value, groupSearch: groupSearch.value, groups: Object.fromEntries(groupSelections) } }));
@@ -628,14 +686,16 @@
     if (next !== current) selectFromKeyboard(matches[next], next);
   }
 
-  function showView(view) {
+  function showView(view, { runAll = false } = {}) {
     activeView = view;
     document.body.dataset.workspaceView = view;
     window.KlineDataStatus?.setContext({ view });
     app.hidden = !isChartView();
     document.querySelector(".data-toolbar").hidden = !isChartView();
-    tradingSystem?.activate(view === "trading");
-    document.getElementById("chart-reference-markers").hidden = !isChartView();
+    tradingSystem?.activate(view === "trading", { runAll });
+    document.getElementById("tool-tab-primary").textContent = view === "trading" ? "策略" : view === "chart" ? "图表" : "工具";
+    document.getElementById("tool-tab-references").disabled = !isChartView();
+    selectToolTab("primary");
     document.getElementById("chart-indicators").hidden = view !== "chart";
     document.getElementById("market-statistics").hidden = view !== "statistics";
     document.getElementById("stats-shortcuts").hidden = view !== "statistics";
@@ -661,9 +721,12 @@
     layoutControlsHome.append(layoutControls);
     layoutControlsHome.hidden = false;
     if (reveal && !isChartView()) showView("chart");
-    tradingSystem?.setContext(null);
+    const retainedView = app.querySelector(".stock-view"), retainedSelection = displayedSelection;
+    const retainedWindowDays = retainedView?.captureState?.().windowDays;
+    const retainedCacheKey = retainedSelection ? stockCacheKey(retainedSelection.key, retainedSelection.mode, retainedSelection.period) : null;
+    const retainedSummary = summaries.get(retainedCacheKey), retainedState = viewStates.get(retainedCacheKey);
+    tradingSystem?.setLoading(true);
     const version = ++selectionVersion;
-    chartCosts.setContext(null);
     selectionRequest?.abort();
     selectionRequest = new AbortController();
     const signal = selectionRequest.signal;
@@ -672,14 +735,12 @@
     const period = timeframe, cacheKey = stockCacheKey(key, mode, period);
     activeKey = key;
     fallbackPeriod.disabled = false; fallbackPeriod.value = period;
-    chartMarkers.setStockContext(stock, groups.industry.filter(group => group.members.has(key)), preserveMarkerSources);
     window.KlineDataStatus?.setContext({ stock: key });
-    if (isChartView()) document.title = stock.name + " · " + (activeView === "trading" ? "交易系统 · " : "") + PERIODS[period] + "K线分析";
     renderNavigation();
     if (refresh) {
       for (const candidate of [...views.keys()]) {
         if (candidate.startsWith(key + ":")) {
-          views.get(candidate).dispose?.();
+          if (views.get(candidate) !== retainedView) views.get(candidate).dispose?.();
           views.delete(candidate);
           viewStates.delete(candidate);
           summaries.delete(candidate);
@@ -687,9 +748,14 @@
       }
     }
     app.setAttribute("aria-busy", "true");
+    if (retainedView) for (const node of retainedView.children) if (!node.matches(".stock-heading")) node.inert = true;
+    stockLoadToast.setAttribute("role", "status"); stockLoadToast.dataset.state = "loading";
+    stockLoadToast.innerHTML = `<span class="spinner" aria-hidden="true"></span><div><strong>正在加载${escapeHTML(stock.name)}</strong><p>${retainedView ? "当前仍显示" + escapeHTML(retainedView.stockData.name) + "，载入后切换。" : "正在读取" + PERIODS[period] + "行情…"}</p></div>`;
+    stockLoadToast.hidden = false;
     try {
       if (!views.has(cacheKey)) {
-        app.innerHTML = `<section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载${escapeHTML(stock.name)}</h2><p>读取通达信${period === "day" ? "最近480个交易日日线" : "今年的行情"}${mode === "none" ? "" : "，并获取 Tushare 复权因子"}…</p></section>`;
+        if (!retainedView) app.innerHTML = '<section class="state-panel" role="status"><h2>正在准备行情画面</h2><p>载入完成后显示K线。</p></section>';
+        mountLayoutControls();
         const payload = await requestData(`/api/stocks/${encodeURIComponent(key)}?year=${YEAR}&adjust=${mode}&period=${period}${refresh ? "&refresh=1" : ""}`, { signal });
         if (version !== selectionVersion) return;
         const data = normalizeData({ [key]: payload })[0];
@@ -708,19 +774,49 @@
         views.delete(oldest);
       }
       app.replaceChildren(view);
-      tradingSystem?.setContext({ stock: view.stockData, period, adjustment: mode });
-      syncChipCosts(refresh);
+      displayedSelection = { key, mode, period };
+      chartMarkers.setStockContext(stock, groups.industry.filter(group => group.members.has(key)), preserveMarkerSources);
+      if (isChartView()) document.title = stock.name + " · " + (activeView === "trading" ? "交易系统 · " : "") + PERIODS[period] + "K线分析";
+      tradingSystem?.setContext({ stock: view.stockData, period, adjustment: mode }, { runAll: activeView === "trading" && Boolean(retainedSelection && retainedSelection.key !== key) });
+      syncChipCosts(refresh, true);
+      if (retainedView && retainedView !== view && ![...views.values()].includes(retainedView)) retainedView.dispose?.();
+      stockLoadToast.hidden = true;
       mountLayoutControls();
       view.syncVisibility?.();
       renderNavigation();
       loadStatus.textContent = stocks.length + " 只 · 通达信 / Tushare";
     } catch (error) {
       if (version !== selectionVersion || error.cancelled) return;
-      app.innerHTML = `<section class="state-panel" role="alert"><h2>${escapeHTML(stock.name)}加载失败</h2><p>${escapeHTML(error.message)}</p><button class="btn retry-stock" type="button">重试这只股票</button></section>`;
-      app.querySelector(".retry-stock").addEventListener("click", () => selectStock(key));
+      const retrySelection = () => {
+        if (timeframe !== period) {
+          requestedWindows.set(timeframe, sharedWindowDays);
+          timeframe = period; selected = selectionForPeriod(period);
+          sharedWindowDays = requestedWindows.get(period) || DEFAULT_WINDOW_DAYS;
+        }
+        adjustment = mode; adjustmentSelect.value = mode;
+        renderChartSettings(false);
+        return selectStock(key, refresh, reveal, preserveMarkerSources);
+      };
+      if (retainedView && retainedSelection) {
+        activeKey = retainedSelection.key; adjustment = retainedSelection.mode; timeframe = retainedSelection.period;
+        sharedWindowDays = retainedWindowDays || requestedWindows.get(timeframe) || DEFAULT_WINDOW_DAYS; adjustmentSelect.value = adjustment; fallbackPeriod.value = timeframe;
+        views.set(retainedCacheKey, retainedView); if (retainedSummary) summaries.set(retainedCacheKey, retainedSummary); if (retainedState) viewStates.set(retainedCacheKey, retainedState);
+        window.KlineDataStatus?.setContext({ stock: activeKey });
+        document.title = retainedView.stockData.name + " · " + (activeView === "trading" ? "交易系统 · " : "") + PERIODS[timeframe] + "K线分析";
+        renderChartSettings(false); renderNavigation(); retainedView.syncVisibility?.();
+        stockLoadToast.setAttribute("role", "alert"); stockLoadToast.dataset.state = "error";
+        stockLoadToast.innerHTML = `<div><strong>${escapeHTML(stock.name)}加载失败</strong><p>${escapeHTML(error.message)}</p><p>已保留${escapeHTML(retainedView.stockData.name)}的画面。</p><div class="stock-load-actions"><button class="btn retry-stock" type="button">重试</button><button class="btn" type="button" data-dismiss-stock-load>关闭</button></div></div>`;
+        stockLoadToast.querySelector(".retry-stock").addEventListener("click", retrySelection);
+        stockLoadToast.querySelector("[data-dismiss-stock-load]").addEventListener("click", () => { stockLoadToast.hidden = true; });
+      } else {
+        stockLoadToast.hidden = true;
+        app.innerHTML = `<section class="state-panel" role="alert"><h2>${escapeHTML(stock.name)}加载失败</h2><p>${escapeHTML(error.message)}</p><button class="btn retry-stock" type="button">重试这只股票</button></section>`;
+        app.querySelector(".retry-stock").addEventListener("click", retrySelection);
+      }
+      mountLayoutControls();
       loadStatus.textContent = "当前股票加载失败 · 可选择其他股票";
     } finally {
-      if (version === selectionVersion) app.setAttribute("aria-busy", "false");
+      if (version === selectionVersion) { if (retainedView) for (const node of retainedView.children) node.inert = false; app.setAttribute("aria-busy", "false"); tradingSystem?.setLoading(false); mountLayoutControls(); }
     }
   }
 
@@ -747,6 +843,7 @@
     const chartNodes = new Map();
     let indicatorKey = null, indicatorData = null;
     let tradingResult = null;
+    let tradingDisplay = { points: true, returns: true };
     let lastWindowKey = null, windowSlotStats = new Map();
     const saved = viewStates.get(cacheKey);
     let windowDays = Math.min(sharedWindowDays, dates.length);
@@ -769,16 +866,16 @@
 
     card.innerHTML = `
       <header class="stock-heading">
-        <div class="stock-name"><h2 title="${escapeHTML(stock.name)}">${escapeHTML(stock.name)}</h2><span class="stock-code">${escapeHTML(stock.code)}</span></div>
-        <strong class="window-range" aria-live="polite"></strong>
-        <div class="stock-heading-actions"><div class="latest" title="截至 ${last.date} ${last.time}"><small>最新收盘</small><strong>${last.c.toFixed(2)}</strong><span>元</span></div><div class="layout-controls-mount"></div></div>
+        <div class="stock-identity"><div class="stock-name"><h2 title="${escapeHTML(stock.name)}">${escapeHTML(stock.name)}</h2><span class="stock-code">${escapeHTML(stock.code)}</span></div><div class="latest ${last.previousClose ? direction(last.c - last.previousClose) : "flat"}" title="截至 ${last.date} ${last.time}"><strong>${last.c.toFixed(2)}</strong><span>元</span>${last.previousClose ? `<b class="latest-change">${signed((last.c / last.previousClose - 1) * 100)}%</b>` : ""}</div></div>
+        <div class="view-switch-mount"></div>
+        <div class="stock-heading-actions"><div class="layout-controls-mount"></div><div class="header-utilities-mount"></div></div>
       </header>
-      <div class="range-toolbar" role="group" aria-label="日期窗口与缩放操作"><strong class="window-range mobile-window-range" aria-live="polite"></strong><div class="range-presets">${(period === "day" ? [1, 5, 20, 60, 120, 240] : [1, 5, 20, 60, 120]).filter(days => days < dates.length).map(days => `<button class="btn range-preset" type="button" data-days="${days}" aria-pressed="false">${days}${rangeUnit}</button>`).join("")}<button class="btn range-preset" type="button" data-days="${dates.length}" aria-pressed="false">${period === "day" ? "全部" + dates.length + "日" : "全年"}</button></div><div class="window-actions"><button class="btn first-window" type="button">${period === "day" ? "最早数据" : "回到年初"}</button><button class="btn previous-window" type="button">← 前10${rangeUnit}</button><button class="btn next-window" type="button">后10${rangeUnit} →</button><button class="btn latest-window" type="button">回到最新</button></div><div class="zoom-actions"><span class="zoom-size"></span><button class="btn zoom-in" type="button" aria-label="放大图表" title="减少显示天数，查看细节">＋ 放大</button><button class="btn zoom-out" type="button" aria-label="缩小图表" title="增加显示天数，查看更多行情">－ 缩小</button><button class="btn reset-zoom" type="button" title="恢复最近${defaultWindowDays}个交易日">重置范围</button></div></div>
+      <div class="range-toolbar" role="group" aria-label="日期窗口与缩放操作"><div class="chart-period-options" role="group" aria-label="价格走势周期">${Object.entries(PERIODS).map(([key, label]) => `<button class="btn chart-period-button" type="button" data-period="${key}" aria-pressed="${key === period}" tabindex="${key === period ? 0 : -1}">${label}</button>`).join("")}</div><div class="range-presets">${(period === "day" ? [1, 5, 20, 60, 120, 240] : [1, 5, 20, 60, 120]).filter(days => days < dates.length).map(days => `<button class="btn range-preset" type="button" data-days="${days}" aria-pressed="false" title="显示${days}${rangeUnit}">${days}</button>`).join("")}<button class="btn range-preset" type="button" data-days="${dates.length}" aria-pressed="false" title="全部已载入行情">${period === "day" ? dates.length : "全年"}</button></div><strong class="window-range" aria-live="polite"></strong></div>
       <section class="panel chart-panel" aria-label="K线图表">
-        <div class="section-heading"><div class="chart-period-heading"><h3>价格走势</h3><div class="chart-period-options" role="group" aria-label="价格走势周期">${Object.entries(PERIODS).map(([key, label]) => `<button class="btn chart-period-button" type="button" data-period="${key}" aria-pressed="${key === period}" tabindex="${key === period ? 0 : -1}">${label}</button>`).join("")}</div></div><div class="chart-legend"><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span title="涨跌幅条件达标时按当日涨跌幅着色，幅度越大越深；多来源优先涨跌幅达标来源"><i class="reference-marker-dot"></i>指数涨跌触发 · 红涨绿跌</span><span title="仅振幅达标时按来源指数当天涨跌分色：橙涨、蓝跌、紫色平盘；振幅越大越深，多来源取最大振幅"><i class="reference-amplitude-dot"></i>仅振幅触发 · 橙涨蓝跌</span><span><i class="reference-amplitude-flat-dot"></i>振幅触发 · 平盘</span></div></div>
+        <div class="section-heading chart-heading"><h3>价格走势</h3><div class="chart-main-shortcuts indicator-strip" role="group" aria-label="主图指标（可叠加）">${Object.entries(mainLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-overlay="${key}" aria-pressed="false" title="${escapeHTML(indicators.overlayNames[key] || "纯K线（无叠加）")}">${label}</button>`).join("")}</div><div class="chart-view-actions"><button class="btn" type="button" data-chart-parameters>参数</button><div class="chart-reference-controls" role="group" aria-label="竖线显示"><button class="btn" type="button" data-chart-references="indices" aria-pressed="false">指数竖线</button><button class="btn" type="button" data-chart-references="industries" aria-pressed="false">行业竖线</button></div><button class="btn trading-chart-expand" type="button" aria-expanded="false">展开K线</button><details class="chart-key"><summary>图例</summary><div class="chart-legend"><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span title="涨跌幅条件达标时按当日涨跌幅着色，幅度越大越深；多来源优先涨跌幅达标来源"><i class="reference-marker-dot"></i>指数涨跌触发 · 红涨绿跌</span><span title="仅振幅达标时按来源指数当天涨跌分色：橙涨、蓝跌、紫色平盘；振幅越大越深，多来源取最大振幅"><i class="reference-amplitude-dot"></i>仅振幅触发 · 橙涨蓝跌</span><span><i class="reference-amplitude-flat-dot"></i>振幅触发 · 平盘</span></div></details></div></div>
         <div class="indicator-legend" aria-label="叠加指标图例" hidden></div>
         <div class="record-legend" aria-label="日背景图例" hidden></div><p class="period-notice section-note" ${stock.meta?.periodNotice || (period === "day" && dates.length < 480) ? "" : "hidden"}>${escapeHTML(stock.meta?.periodNotice || (period === "day" && dates.length < 480 ? "本地历史不足480日，显示已有" + dates.length + "个交易日。" : ""))}</p>
-        <div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="左右方向键移动K线游标，Ctrl或Command加左右键快移10根，再加Shift快移50根；Ctrl或Command加Home和End定位首末K线；方括号切换同一时段的前后交易日；Shift加左右键平移日期窗口" aria-keyshortcuts="ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight Meta+ArrowLeft Meta+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Control+Home Control+End Meta+Home Meta+End [ ] Shift+ArrowLeft Shift+ArrowRight Escape"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}${periodLabel}K线与成交量"></svg></div><div class="tooltip"></div></div>
+        <div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="左右方向键移动K线游标，Ctrl或Command加左右键快移10根，再加Shift快移50根；Ctrl或Command加Home和End定位首末K线；方括号切换同一时段的前后交易日；Shift加左右键平移日期窗口" aria-keyshortcuts="ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight Meta+ArrowLeft Meta+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Control+Home Control+End Meta+Home Meta+End [ ] Shift+ArrowLeft Shift+ArrowRight Escape"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}${periodLabel}K线与成交量"></svg></div><div class="sub-chart-toolbar indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-sub="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div><div class="tooltip"></div></div>
         <div class="sub-indicator-legend indicator-legend" aria-label="副图指标图例">
           <div class="sub-legend-heading"><b class="sub-legend-title"></b><span class="sub-legend-date"></span><div class="sub-legend-actions">
             <button type="button" class="btn sub-parameter-edit" title="设置当前指标参数（E）">参数</button>
@@ -789,10 +886,11 @@
         <p class="gap-location" role="status" hidden></p>
         <p class="chart-help">←/→游标 · ↑/↓缩放 · PgUp/PgDn切股 · 1–8切换周期 · ?帮助</p>
         <div class="timeline"><span>${first.date}</span><input class="date-slider" type="range" min="0" max="${maxStart}" step="1" value="${windowStart}" aria-label="日期窗口" ${maxStart ? "" : "disabled"}><span>${last.date}</span></div>
-        <details class="slot-filter ${TIMES.length > 8 ? "extended-slots" : ""}" ${TIMES.length <= 8 ? "open" : ""}><summary>时段筛选 · ${TIMES.length}个时段（可多选）</summary><div class="controls"><div class="control-heading"><span>显示时段 <span class="visible-count" aria-live="polite"></span></span><div class="control-actions"><button class="btn show-all" type="button">全部显示</button><button class="btn hide-all" type="button">全部隐藏</button></div></div><div class="slot-panel" aria-label="时段筛选"></div></div></details>
+        <div class="chart-navigation"><div class="window-actions"><button class="btn first-window" type="button">最早</button><button class="btn previous-window" type="button" title="前移10${rangeUnit}">← 前移</button><button class="btn next-window" type="button" title="后移10${rangeUnit}">后移 →</button><button class="btn latest-window" type="button">最新</button></div><div class="zoom-actions"><span class="zoom-size"></span><button class="btn zoom-out" type="button" aria-label="缩小图表" title="增加显示天数">－</button><button class="btn zoom-in" type="button" aria-label="放大图表" title="减少显示天数">＋</button><button class="btn reset-zoom" type="button" title="恢复最近${defaultWindowDays}个交易日">重置</button><button class="btn chart-fullscreen" type="button">全屏</button></div></div>
+        <details class="slot-filter ${TIMES.length > 8 ? "extended-slots" : ""}"><summary>时段筛选 · ${TIMES.length}个时段（可多选）</summary><div class="controls"><div class="control-heading"><span>显示时段 <span class="visible-count" aria-live="polite"></span></span><div class="control-actions"><button class="btn show-all" type="button">全部显示</button><button class="btn hide-all" type="button">全部隐藏</button></div></div><div class="slot-panel" aria-label="时段筛选"></div></div></details>
       </section>
+      <details class="analysis-section" aria-label="窗口分析"><summary>窗口分析 <span>窗口统计 · 每日分布 · 价格缺口 · 时段统计</span></summary>
       <section class="metrics-grid window-metrics" aria-label="当前日期窗口统计"></section>
-      <section class="analysis-section" aria-label="窗口分析">
       <div class="analysis-tabs" role="tablist" aria-label="窗口分析类型" aria-keyshortcuts="P Shift+P" title="切换窗口分析（P / Shift+P）">${[["daily", "每日涨跌"], ["gaps", "价格缺口"], ["slots", "时段统计"]].map(([key, label]) => `<button class="btn analysis-tab" type="button" id="analysis-tab-${stock.key}-${key}" data-analysis="${key}" role="tab" aria-selected="${key === "daily"}" aria-controls="analysis-panel-${stock.key}-${key}" tabindex="${key === "daily" ? 0 : -1}">${label}</button>`).join("")}</div>
       <section class="panel daily-return-panel analysis-panel" id="analysis-panel-${stock.key}-daily" role="tabpanel" aria-labelledby="analysis-tab-${stock.key}-daily" tabindex="0" data-analysis="daily"></section>
       <section class="panel gap-panel analysis-panel" id="analysis-panel-${stock.key}-gaps" role="tabpanel" aria-labelledby="analysis-tab-${stock.key}-gaps" tabindex="0" data-analysis="gaps" hidden>
@@ -807,7 +905,7 @@
         <div class="table-scroll"><table aria-label="各${periodLabel}时段统计"><thead><tr><th scope="col">时段</th><th scope="col">样本数</th><th scope="col">涨 / 跌 / 平</th><th scope="col">上涨占比</th><th scope="col">平均涨跌幅</th><th scope="col">平均振幅</th><th scope="col">平均成交量 / 股</th></tr></thead><tbody class="slot-stats-body"></tbody></table></div>
         <details class="stat-method"><summary>统计口径</summary><p>${period === "day" ? "日线载入最近480个已收盘交易日，默认展示全部，可跨年；历史不足480日时显示已有数据。" : "数据范围为北京时间今年1月1日至今；默认窗口为最近60个交易日，不足60日时显示已有数据，可放大至1个交易日或缩小至年内全部数据。"}左侧涨跌幅使用年内全部数据，最新收盘固定为最新行情；窗口指标、缺口和时段明细使用当前日期窗口，随平移及缩放更新。隐藏时段不改变窗口指标。</p><p>窗口涨跌幅 =（末根收盘 − 首根开盘）/ 首根开盘；窗口振幅 =（最高价 − 最低价）/ 首根开盘。最大回撤为窗口内收盘价相对此前最高收盘价的最大跌幅，以正值表示。</p><p>时段汇总仅统计当前窗口内已显示K线。上涨 / 下跌 / 平盘分别按收盘价大于 / 小于 / 等于本根开盘价判断；上涨占比 = 上涨根数 / 样本数（含平盘）。平均涨跌幅、平均振幅分别为每根（收 − 开）/ 开、（高 − 低）/ 开的算术平均，不代表策略累计收益。时段标签为K线结束时间。</p></details>
       </section>
-      </section>`;
+      </details>`;
 
     const analysisTabs = [...card.querySelectorAll(".analysis-tab")];
     function activateAnalysis(key) {
@@ -818,6 +916,7 @@
       for (const panel of card.querySelectorAll(".analysis-panel")) panel.hidden = panel.dataset.analysis !== key;
     }
     for (const button of analysisTabs) button.addEventListener("click", event => {
+      card.querySelector(".analysis-section").open = true;
       activateAnalysis(button.dataset.analysis);
       if (event.detail > 0) focusChart(button);
     });
@@ -859,11 +958,57 @@
     const svg = card.querySelector("svg");
     const tip = card.querySelector(".tooltip");
     const plot = card.querySelector(".chart-scroll");
+    const chartPanel = card.querySelector(".chart-panel");
+    function syncReferenceControls() {
+      const { visibility } = chartMarkers.getSettings();
+      for (const button of card.querySelectorAll("[data-chart-references]")) {
+        const enabled = visibility[button.dataset.chartReferences];
+        button.setAttribute("aria-pressed", String(enabled));
+        button.title = (enabled ? "隐藏" : "显示") + (button.dataset.chartReferences === "industries" ? "行业" : "指数") + "涨跌、振幅提示竖线";
+        button.setAttribute("aria-label", button.title);
+      }
+    }
+    syncReferenceControls();
+    let visibleSubSelection = null, visibleOverlaySelection = [];
+    bindIndicatorStrips(card);
+    card.querySelector(".chart-fullscreen").disabled = typeof chartPanel.requestFullscreen !== "function";
+    const onFullscreenChange = () => { if (app.querySelector(".stock-view") === card) scheduleRender(); };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    card.addEventListener("click", event => {
+      const button = event.target.closest("button"); if (!button || app.getAttribute("aria-busy") === "true") return;
+      if (button.dataset.chartOverlay) {
+        const key = button.dataset.chartOverlay;
+        applyChartSettings({ ...chartSettings, overlays: key === "none" ? [] : chartSettings.overlays.includes(key) ? chartSettings.overlays.filter(value => value !== key) : [...chartSettings.overlays, key] });
+      }
+      if (button.dataset.chartSub) applyChartSettings({ ...chartSettings, subIndicator: button.dataset.chartSub });
+      if (button.hasAttribute("data-chart-parameters")) openParameters();
+      if (button.hasAttribute("data-chart-references")) {
+        const group = button.dataset.chartReferences;
+        chartMarkers.setVisibility({ [group]: !chartMarkers.getSettings().visibility[group] });
+      }
+      if (button.matches(".trading-chart-expand")) { tradingChartExpanded = !tradingChartExpanded; scheduleRender(); queuePreferenceSave(); }
+      if (button.matches(".chart-fullscreen")) {
+        const change = document.fullscreenElement === chartPanel ? document.exitFullscreen() : chartPanel.requestFullscreen();
+        change?.catch(() => { button.title = "浏览器暂未允许全屏，可收起侧栏扩大图表。"; });
+      }
+      if (event.detail > 0 && (button.dataset.chartOverlay || button.dataset.chartSub)) focusChart(button);
+    });
+    for (const group of card.querySelectorAll(".chart-main-shortcuts, .sub-chart-toolbar")) group.addEventListener("keydown", event => {
+      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.target.matches("select")) return;
+      const buttons = [...group.querySelectorAll("button")], current = buttons.indexOf(event.target);
+      if (current < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      const index = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (current + (event.key === "ArrowLeft" ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[index].focus({ preventScroll: true });
+    });
     tip.addEventListener("click", event => {
       if (event.target.closest(".tooltip-close")) { hideChartCursor(); plot.focus({ preventScroll: true }); }
+      const locate = event.target.closest("[data-tooltip-trade-index]");
+      if (locate) card.focusBar(Number(locate.dataset.tooltipTradeIndex));
     });
     let dateCursor = null, cursorLine = null, cursorBackground = null, cursorLabel = null, chartGeometry = null;
     let cursorBarIndex = null, cursorKeyboard = false;
+    let cursorTradeIds = [];
     const subLegend = card.querySelector(".sub-indicator-legend");
     subLegend.addEventListener("click", event => {
       const button = event.target.closest("button");
@@ -910,8 +1055,10 @@
     }
     function hideChartCursor(clearKeyboard = true) {
       tip.style.display = "none";
+      svg.querySelector("[data-trading-connector]")?.setAttribute("display", "none");
       dateCursor?.setAttribute("display", "none");
       if (clearKeyboard) cursorKeyboard = false;
+      if (clearKeyboard) cursorTradeIds = [];
       updateSubLegend();
     }
     const slider = card.querySelector(".date-slider");
@@ -1122,6 +1269,7 @@
       } else if ((key === "[" || key === "]") && !shiftKey) {
         moveCursorDate(key === "[" ? -1 : 1);
       } else if (key === "p" && activeView !== "trading") {
+        card.querySelector(".analysis-section").open = true;
         const current = analysisTabs.findIndex(button => button.getAttribute("aria-selected") === "true");
         activateAnalysis(analysisTabs[(current + analysisTabs.length + (shiftKey ? -1 : 1)) % analysisTabs.length].dataset.analysis);
         queuePreferenceSave();
@@ -1245,10 +1393,13 @@
       legend.hidden = !indicatorData.overlays.length;
       legend.innerHTML = indicatorData.overlays.map(line =>
         `<span style="color:${line.color}">${escapeHTML(line.label)}${line.key.startsWith("gmmaLong") ? "（虚线）" : ""}</span>`).join("");
-      const tradingMainKinds = ["sma", "ema", "wma", "hma", "dema", "tema", "regression", "vwma", "bbi", "boll", "donchian", "highest", "lowest"];
+      const tradingMainKinds = ["sma", "ema", "wma", "hma", "dema", "tema", "regression", "vwma", "bbi", "boll", "donchian", "highest", "lowest", "chandelier"];
       const tradingLines = tradingResult ? window.KlineTradingEngine.catalog(tradingResult.strategy, period).filter(row => Object.hasOwn(tradingResult.series, row.key) && tradingMainKinds.includes(row.kind)).map((row, i) => ({
         key: row.key, label: "策略 " + row.label, values: tradingResult.series[row.key], color: ["#f5f5f5", "#ffd000", "#da48d6", "#23dc87"][i % 4] })) : [];
-      if (tradingResult) { legend.hidden = false; legend.innerHTML += tradingLines.map(line => `<span style="color:${line.color}">${escapeHTML(line.label)}</span>`).join("") + '<span class="indicator-tip">○ 收盘信号 · ▲ 买入成交 · ▼ 卖出成交（放大显示B/S）</span>'; }
+      if (tradingResult?.series["supertrend:line"]) for (const [direction, label, color] of [[1, "上", "#f5f5f5"], [-1, "下", "#ffd000"]]) tradingLines.push({
+        key: "supertrend:" + direction, label: "策略 Supertrend " + label, color,
+        values: tradingResult.series["supertrend:line"].map((value, i) => tradingResult.series["supertrend:direction"]?.[i] === direction ? value : null) });
+      if (tradingResult) { legend.hidden = false; legend.innerHTML += tradingLines.map(line => `<span style="color:${line.color}">${escapeHTML(line.label)}</span>`).join("") + '<span class="indicator-tip">○ 收盘信号 · B 买入成交 · S 卖出成交 · 点击查看单笔净收益</span>'; }
       const waiting = chartSettings.overlays.filter(kind => kind !== "chipCost" && indicatorData.overlays.some(line => line.key.startsWith(kind) && !line.values.some(Number.isFinite)));
       if (waiting.length) legend.innerHTML += '<span class="indicator-tip">' + waiting.map(key => mainLabels[key]).join(" / ") + '：历史样本不足，等待暖机</span>';
       const recordLegend = card.querySelector(".record-legend");
@@ -1267,11 +1418,29 @@
       card.querySelector(".chart-help").textContent = "←/→游标 · Ctrl/⌘+←/→快移10根（加Shift为50根） · [/]同一时段跨日 · ↑/↓缩放 · PgUp/PgDn切股 · 1–8周期 · Esc关闭 · ?帮助";
       let nodeCursor = 0;
       const keep = new Set();
-      const W = Math.max(280, Math.round(plot.getBoundingClientRect().width) || 1200), H = window.innerWidth <= 620 ? 560 : Math.min(800, Math.max(660, window.innerHeight - 180));
+      const compact = activeView === "trading" && !tradingChartExpanded, full = document.fullscreenElement === chartPanel;
+      const W = Math.max(280, Math.round(plot.getBoundingClientRect().width) || 1200), H = full ? Math.max(360, window.innerHeight - 220)
+        : compact ? window.innerWidth <= 620 ? 480 : 640 : window.innerWidth <= 620 ? activeView === "trading" ? 640 : 560
+          : activeView === "trading" ? Math.min(940, Math.max(760, window.innerHeight - 170)) : Math.min(880, Math.max(680, window.innerHeight - 170));
       const PL = 60, PR = 18, PT = 24, PB = 30;
       drawnWidth = W;
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-      const volH = Math.min(140, Math.max(100, Math.round(H * .19))), priceH = H - PT - PB - 26 - volH, volTop = PT + priceH + 26;
+      const volH = Math.min(140, Math.max(100, Math.round(H * .19))), priceH = H - PT - PB - 42 - volH, volTop = PT + priceH + 42;
+      const subToolbar = card.querySelector(".sub-chart-toolbar"); subToolbar.style.top = (volTop - 40) / H * 100 + "%";
+      for (const button of card.querySelectorAll("[data-chart-sub]")) button.setAttribute("aria-pressed", String(button.dataset.chartSub === chartSettings.subIndicator));
+      for (const button of card.querySelectorAll("[data-chart-overlay]")) button.setAttribute("aria-pressed", String(button.dataset.chartOverlay === "none" ? !chartSettings.overlays.length : chartSettings.overlays.includes(button.dataset.chartOverlay)));
+      if (visibleSubSelection !== chartSettings.subIndicator) {
+        revealIndicatorButton(subToolbar.querySelector(`[data-chart-sub="${chartSettings.subIndicator}"]`));
+        visibleSubSelection = chartSettings.subIndicator;
+      }
+      if (visibleOverlaySelection.join(",") !== chartSettings.overlays.join(",")) {
+        const key = chartSettings.overlays.find(value => !visibleOverlaySelection.includes(value)) || chartSettings.overlays.at(-1) || "none";
+        revealIndicatorButton(card.querySelector(`[data-chart-overlay="${key}"]`));
+        visibleOverlaySelection = [...chartSettings.overlays];
+      }
+      const expand = card.querySelector(".trading-chart-expand"); expand.hidden = activeView !== "trading";
+      expand.setAttribute("aria-expanded", String(tradingChartExpanded)); expand.textContent = tradingChartExpanded ? "收起K线" : "展开K线";
+      card.querySelector(".chart-fullscreen").textContent = full ? "退出全屏" : "全屏";
       const slot = (W - PL - PR) / windowBars.length, bw = Math.max(.3, slot * .62);
       const firstIndex = windowBars[0].i;
       const baselines = new Map(windowDates.map(day => [day, windowBars[dateBounds.get(day).start - firstIndex].previousClose]));
@@ -1325,7 +1494,7 @@
           const periods = triggers[type];
           if (!periods?.length) return;
           const isVolume = type.startsWith("volume"), laneHeight = (isVolume ? volH : priceH) / 2;
-          const isLow = type === "low" || type === "volumeLow";
+          const isLow = type === "low";
           const period = periods.at(-1), top = (isVolume ? volTop : PT) + (isLow ? laneHeight : 0);
           el("rect", { x: left, y: top, width, height: laneHeight, fill: value.color, "fill-opacity": indicators.recordOpacities[period],
             "data-record-day": day, "data-record-type": type, "data-record-period": period, "data-record-panel": isVolume ? "sub" : "price" }, undefined, "record:bg:" + day + ":" + type, recordGroup);
@@ -1342,8 +1511,9 @@
       }
       el("text", { x: PL, y: 12, class: "axis-text" }, "价格 / 元");
       svg.setAttribute("aria-label", stock.name + periodLabel + "K线与" + sub.name);
-      el("text", { x: PL, y: volTop - 9, class: "axis-text", "data-sub-indicator": sub.id }, sub.id === "volume"
-        ? "成交量 / 股（阳线空心 · 阴线实心）" : indicators.subNames[sub.id] + (sub.unit ? " / " + sub.unit : ""));
+      el("text", { x: PL, y: volTop - 9, class: "axis-text", "data-sub-indicator": sub.id,
+        "aria-label": sub.id === "volume" ? "成交量 / 股（阳线空心 · 阴线实心）" : sub.name }, sub.id === "volume"
+        ? "成交量 / 股" : indicators.subNames[sub.id] + (sub.unit ? " / " + sub.unit : ""));
       if (sub.id === "volume") el("text", { x: PL - 10, y: volTop + 8, "text-anchor": "end", class: "axis-text" }, fmtVol(volumeMax));
       else {
         for (const value of [subHigh, sub.id === "rangeReturn" ? 0 : (subHigh + subLow) / 2, subLow]) {
@@ -1466,23 +1636,54 @@
         "pointer-events": "none", "data-main-indicator": line.key }, undefined, "overlay:" + line.key);
       for (const line of tradingLines) el("path", { d: linePath(line.values, py), fill: "none", stroke: line.color, "stroke-width": 1.5,
         "stroke-dasharray": "4,2", "pointer-events": "none", "data-strategy-series": line.key }, undefined, "strategy:" + line.key);
-      if (tradingResult) {
+      if (tradingResult && (tradingDisplay.points || tradingDisplay.returns)) {
         for (const signal of tradingResult.signals) {
+          if (!tradingDisplay.points) break;
           const bar = bars[signal.index];
           if (!windowDates.includes(bar.date) || !selected.has(bar.time)) continue;
           const buying = signal.type === "buy", color = buying ? "#ff6b75" : "#42c7ad", y = Math.max(PT + 5, Math.min(PT + priceH - 5, py(buying ? bar.l : bar.h) + (buying ? 6 : -6)));
           const node = el("circle", { cx: x(bar.i), cy: y, r: 3, fill: "none", stroke: color, "stroke-width": 1.5, "pointer-events": "none", "data-trading-signal": signal.type, "data-trading-index": bar.i }, undefined, "trade:signal:" + bar.i);
           node.setAttribute("aria-label", (buying ? "买入" : "卖出") + "信号 · " + (signal.status === "pending" ? "待执行" : "次根开盘已执行"));
         }
+        const markerGroups = new Map(), returnsBounds = [];
         for (const trade of tradingResult.trades) for (const [type, index] of [["buy", trade.buyIndex], ["sell", trade.sellIndex]]) {
-          if (index === null) continue;
-          const bar = bars[index]; if (!windowDates.includes(bar.date) || !selected.has(bar.time)) continue;
+          if (index === null || index === undefined || (type === "sell" && trade.status !== "closed")) continue;
+          const bar = bars[index]; if (!bar || !windowDates.includes(bar.date) || !selected.has(bar.time)) continue;
           const buying = type === "buy", color = buying ? "#ff6b75" : "#42c7ad", y = Math.max(PT + 12, Math.min(PT + priceH - 12, py(buying ? bar.l : bar.h) + (buying ? 17 : -17)));
           const center = x(index), size = Math.min(4, Math.max(2, slot * .4));
-          el("path", { d: buying ? `M${center},${y - size}L${center - size},${y + size}L${center + size},${y + size}Z` : `M${center},${y + size}L${center - size},${y - size}L${center + size},${y - size}Z`, fill: color,
+          if (tradingDisplay.points) el("path", { d: buying ? `M${center},${y - size}L${center - size},${y + size}L${center + size},${y + size}Z` : `M${center},${y + size}L${center - size},${y - size}L${center + size},${y - size}Z`, fill: color,
             "pointer-events": "none", "data-trading-fill": type, "data-trading-index": index, "aria-label": buying ? "买入成交" : "卖出成交" }, undefined, "trade:fill:" + trade.id + ":" + type);
-          if (slot >= 8) el("text", { x: center, y: y + (buying ? 15 : -7), "text-anchor": "middle", fill: color, "font-size": 10, "font-weight": "bold", stroke: "var(--panel)", "stroke-width": 3,
-            "paint-order": "stroke", "pointer-events": "none" }, buying ? "B" : "S", "trade:fill-label:" + trade.id + ":" + type);
+          const bucket = type + ":" + Math.floor((center - PL) / 26), group = markerGroups.get(bucket);
+          if (group) { group.trades.push(trade); continue; }
+          markerGroups.set(bucket, { trade, trades: [trade], type, index, center, y, color, buying });
+        }
+        for (const [key, item] of markerGroups) {
+          const { trade, trades, type, index, center, y, color, buying } = item;
+          const label = (buying ? "B" : "S") + (trades.length > 1 ? trades.length : ""), width = label.length * 7 + 10;
+          const cy = Math.max(PT + 11, Math.min(PT + priceH - 11, y + (buying ? 11 : -11)));
+          const cx = Math.max(PL + width / 2, Math.min(W - PR - width / 2, center));
+          if (tradingDisplay.points) {
+            const badge = el("g", { class: "trading-candle-marker", "data-trading-marker": type, "data-trading-index": index, "data-trading-trade": trade.id, "data-trading-trades": trades.map(trade => trade.id).join(","),
+              "data-trading-count": trades.length, "aria-label": (buying ? "买入" : "卖出") + "成交 · " + bars[index].date + " " + bars[index].time + (trades.length > 1 ? " · " + trades.length + "笔" : "") }, undefined, "trade:badge:" + key);
+            el("rect", { x: cx - width / 2, y: cy - 9, width, height: 18, rx: 4, fill: color, stroke: "var(--panel)", "stroke-width": 1 }, undefined, "trade:badge-bg:" + key, badge);
+            el("text", { x: cx, y: cy + 3.5, "text-anchor": "middle", fill: "#fff", "font-size": 11, "font-weight": "bold" }, label, "trade:badge-text:" + key, badge);
+            el("title", {}, tradingResult.strategy.name + " · " + (buying ? "买入成交 " : "卖出成交 ") + bars[index].date + (trades.length > 1 ? " · 聚合附近" + trades.length + "笔成交，放大查看" : " · 点击查看交易净收益"), "trade:badge-title:" + key, badge);
+          }
+          if (!buying && tradingDisplay.returns && trades.length === 1) {
+            const profit = signed(trade.returnPct) + "%", labelWidth = profit.length * 6.5 + 12;
+            const above = cy - 34 >= PT;
+            const left = Math.max(PL, Math.min(W - PR - labelWidth, above ? cx - labelWidth / 2 : cx + width / 2 + 6)), top = above ? cy - 34 : cy - 9;
+            if (returnsBounds.some(bound => left < bound.right + 4 && left + labelWidth > bound.left - 4 && top < bound.bottom + 4 && top + 18 > bound.top - 4)) continue;
+            returnsBounds.push({ left, right: left + labelWidth, top, bottom: top + 18 });
+            const profitColor = trade.returnPct > 0 ? "var(--up)" : trade.returnPct < 0 ? "var(--down)" : "var(--muted)";
+            const marker = el("g", { class: "trading-candle-marker", "data-trading-return": trade.id, "data-trading-index": index, "data-trading-trade": trade.id }, undefined, "trade:profit:" + trade.id);
+            el("rect", { x: left, y: top, width: labelWidth, height: 18, rx: 3, fill: "var(--panel)", stroke: profitColor, "stroke-width": 1 }, undefined, "trade:profit-bg:" + trade.id, marker);
+            el("text", { x: left + labelWidth / 2, y: top + 12, fill: profitColor, "font-size": 10, "text-anchor": "middle", "font-weight": "bold" }, profit, "trade:profit-text:" + trade.id, marker);
+          }
+        }
+        const linked = cursorKeyboard && tradingResult.trades.find(trade => trade.status === "closed" && (trade.buyIndex === cursorBarIndex || trade.sellIndex === cursorBarIndex));
+        if (linked && windowBars.some(bar => bar.i === linked.buyIndex) && windowBars.some(bar => bar.i === linked.sellIndex)) {
+          el("line", { x1: x(linked.buyIndex), y1: py(linked.buyPrice), x2: x(linked.sellIndex), y2: py(linked.sellPrice), stroke: linked.netProfit >= 0 ? "var(--up)" : "var(--down)", "stroke-width": 1, "stroke-dasharray": "3,4", opacity: .55, "pointer-events": "none", "data-trading-connector": linked.id }, undefined, "trade:connector:" + linked.id);
         }
       }
       if (sub.histogram) for (const bar of windowBars) {
@@ -1565,6 +1766,9 @@
     function showChartCursor(bar, point) {
       if (!bar || !selected.has(bar.time) || !chartGeometry || bar.i < windowBars[0].i || bar.i > windowBars.at(-1).i) { hideChartCursor(); return; }
       const resetTooltipScroll = cursorBarIndex !== bar.i || tip.style.display === "none";
+      if (cursorBarIndex !== bar.i) cursorTradeIds = [];
+      const pointedTrade = point?.target?.closest?.("[data-trading-marker], [data-trading-return]");
+      if (pointedTrade) cursorTradeIds = (pointedTrade.dataset.tradingTrades || pointedTrade.dataset.tradingTrade || "").split(",").map(Number);
       cursorBarIndex = bar.i;
       const cursorX = chartGeometry.left + (bar.i - chartGeometry.firstIndex + .5) * chartGeometry.slot;
       const labelWidth = Math.min(128, chartGeometry.right - chartGeometry.left);
@@ -1606,11 +1810,9 @@
         if (volumeState) indicatorRows.push("量价退出观察：" + (Number.isFinite(volumeState.ratio) ? "量/此前均量 " + volumeState.ratio.toFixed(2) + "倍" : "均量尚未完成预热")
           + (volumeState.events.length ? " · " + volumeState.events.map(type => window.KlineTradingEngine.volumeEventNames[type]).join("、") : ""));
         for (const signal of tradingResult.signals.filter(row => row.index === bar.i)) indicatorRows.push((signal.type === "buy" ? "买入" : "卖出") + "信号 · " + signal.reasons.join("、") + " · " + (signal.status === "pending" ? "待执行" : "次根开盘已执行"));
-        for (const trade of tradingResult.trades) {
-          if (trade.buyIndex === bar.i) indicatorRows.push("买入成交 " + trade.buyPrice.toFixed(2) + " · 含滑点，另计费用 " + trade.buyFee.toFixed(2));
-          if (trade.sellIndex === bar.i) indicatorRows.push("卖出成交 " + trade.sellPrice.toFixed(2) + " · " + trade.reason);
-        }
       }
+      const relatedTrades = tradingResult?.trades.filter(trade => trade.buyIndex === bar.i || trade.sellIndex === bar.i || cursorTradeIds.includes(trade.id)) || [];
+      const tradeTip = relatedTrades.map(trade => `<section class="trading-trade-tip"><b>${escapeHTML(tradingResult.strategy.name)} · ${trade.status === "closed" ? "已平仓" : "持仓中"}</b><div>买入成交 <button class="text-button" type="button" data-tooltip-trade-index="${trade.buyIndex}">${escapeHTML(trade.buyDate + " " + trade.buyTime)}</button> · ${trade.buyPrice.toFixed(2)}</div>${trade.status === "closed" ? `<div>卖出成交 <button class="text-button" type="button" data-tooltip-trade-index="${trade.sellIndex}">${escapeHTML(trade.sellDate + " " + trade.sellTime)}</button> · ${trade.sellPrice.toFixed(2)}</div>` : ""}<div class="${direction(trade.netProfit)}">${trade.status === "closed" ? "本笔净收益 " : "持仓浮动收益 "}${signed(trade.returnPct)}% · ${trade.status === "closed" ? "净盈亏 " : "浮动盈亏 "}${signed(trade.netProfit)}元</div><div>${trade.status === "closed" ? "退出：" + escapeHTML(trade.reason) : "末根收盘计价，未实现盈亏"}</div><div class="indicator-tip">成交价含滑点；买入费用 ${trade.buyFee.toFixed(2)}元${trade.status === "closed" ? "，卖出费用 " + trade.sellFee.toFixed(2) + "元；净收益已扣买卖费用" : "；浮动收益已计买入费用"}</div></section>`).join("");
       const indicatorTip = indicatorRows.map(row => "<br><span class=\"indicator-tip\">" + escapeHTML(row) + "</span>").join("");
       const marker = markerForDate(bar.date);
       const reference = marker ? "<br><span class=\"reference-marker-tip\">竖线："
@@ -1620,7 +1822,8 @@
       const recordTip = records ? "<br>日信号：" + Object.entries(indicators.recordTypes).filter(([type]) => records[type]?.length).map(([type, value]) =>
         `<span style="color:${value.color}">${value.label}：${records[type].join("/")}日</span>`).join(" · ") : "";
       const closeButton = cursorKeyboard ? '<button class="btn tooltip-close" type="button" aria-label="关闭K线游标" title="关闭游标（Esc）">×</button>' : "";
-      tip.innerHTML = `<div class="tooltip-heading"><b>${stock.periodStarts[bar.date] ? stock.periodStarts[bar.date] + " — " : ""}${bar.date} ${bar.time} · ${periodLabel}</b>${closeButton}</div><div class="tooltip-content">开 ${bar.o.toFixed(2)}　高 ${bar.h.toFixed(2)}<br>低 ${bar.l.toFixed(2)}　收 ${bar.c.toFixed(2)}<br>${yesterday}${colorBasis}<br>本根涨跌 ${signed((bar.c - bar.o) / bar.o * 100)}%　量 ${fmtVol(bar.v)} 股${indicatorTip}${recordTip}${reference}</div>`;
+      const candleTip = `开 ${bar.o.toFixed(2)}　高 ${bar.h.toFixed(2)}<br>低 ${bar.l.toFixed(2)}　收 ${bar.c.toFixed(2)}<br>${yesterday}${colorBasis}<br>本根涨跌 ${signed((bar.c - bar.o) / bar.o * 100)}%　量 ${fmtVol(bar.v)} 股${indicatorTip}${recordTip}${reference}`;
+      tip.innerHTML = `<div class="tooltip-heading"><b>${stock.periodStarts[bar.date] ? stock.periodStarts[bar.date] + " — " : ""}${bar.date} ${bar.time} · ${periodLabel}</b>${closeButton}</div><div class="tooltip-content">${tradeTip}${tradeTip ? '<details class="trading-trade-candle-details"><summary>K线、指标与竖线</summary>' + candleTip + '</details>' : candleTip}</div>`;
       if (resetTooltipScroll) tip.scrollTop = 0;
       tip.dataset.pinned = String(cursorKeyboard);
       tip.tabIndex = cursorKeyboard ? 0 : -1;
@@ -1634,6 +1837,11 @@
     }
     svg.addEventListener("mouseleave", () => { if (!cursorKeyboard) hideChartCursor(); });
     svg.addEventListener("click", event => {
+      const marker = event.target.closest("[data-trading-marker], [data-trading-return]");
+      if (marker && !drag?.active) {
+        cursorKeyboard = true; showChartCursor(bars[Number(marker.dataset.tradingIndex)], event);
+        scheduleRender(); plot.focus({ preventScroll: true }); return;
+      }
       const hit = event.target.closest("[data-bar-index]");
       if (hit && !drag?.active) {
         cursorKeyboard = true; showChartCursor(bars[Number(hit.dataset.barIndex)], event);
@@ -1651,13 +1859,13 @@
       analysis: card.querySelector('.analysis-tab[aria-selected="true"]').dataset.analysis });
     card.pause = () => { hideChartCursor(); dailyReturns.pause(); };
     card.syncVisibility = () => { zoomWindow(sharedWindowDays, 1, false); dailyReturns.resume(); scheduleRender(); };
-    card.syncReferenceMarkers = scheduleRender;
-    card.setTradingResult = value => { tradingResult = value; scheduleRender(); };
+    card.syncReferenceMarkers = () => { syncReferenceControls(); scheduleRender(); };
+    card.setTradingResult = (value, display) => { if (value !== tradingResult) { tip.scrollTop = 0; cursorTradeIds = []; } tradingResult = value; if (display) tradingDisplay = { ...display }; scheduleRender(); };
     card.focusBar = index => {
       const bar = bars[index]; if (!bar) return;
       selected.add(bar.time); render(); pinCursor(bar);
     };
-    card.dispose = () => { dailyReturns.dispose(); resizeObserver.disconnect(); if (renderFrame !== null) cancelAnimationFrame(renderFrame); };
+    card.dispose = () => { dailyReturns.dispose(); resizeObserver.disconnect(); document.removeEventListener("fullscreenchange", onFullscreenChange); if (renderFrame !== null) cancelAnimationFrame(renderFrame); };
     return card;
   }
 
@@ -1670,6 +1878,7 @@
     search.disabled = true;
     loadStatus.textContent = "正在读取通达信股票目录";
     app.innerHTML = '<section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载沪深北股票列表</h2><p>选择股票后异步加载行情，默认前复权。</p></section>';
+    mountLayoutControls();
     stockList.innerHTML = '<p class="nav-message">正在加载股票列表…</p>';
     try {
       const catalog = await requestData("/api/stocks");
@@ -1752,7 +1961,7 @@
   document.getElementById("refresh-stock").addEventListener("click", () => { if (activeKey) selectStock(activeKey, true); });
   document.getElementById("show-shortcuts").addEventListener("click", () => shortcutHelp.showModal());
   document.getElementById("stats-shortcuts").addEventListener("click", () => shortcutHelp.showModal());
-  for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => showView(button.dataset.view));
+  for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => showView(button.dataset.view, { runAll: button.dataset.view === "trading" }));
   document.getElementById("close-shortcuts").addEventListener("click", () => shortcutHelp.close());
   document.addEventListener("keydown", event => {
     if (activeView === "trading" && !event.defaultPrevented && shortcutsEnabled.checked && (event.ctrlKey !== event.metaKey) && !event.altKey && !event.shiftKey
@@ -1771,7 +1980,7 @@
     const physicalKey = /^Key[A-Z]$/.test(event.code) ? event.code.slice(-1).toLowerCase()
       : /^Digit[0-9]$/.test(event.code) ? event.code.slice(-1)
       : /^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown|Escape)$/.test(event.code) ? event.code
-      : event.code === "BracketLeft" ? "[" : event.code === "BracketRight" ? "]" : null;
+      : event.code === "BracketLeft" ? "[" : event.code === "BracketRight" ? "]" : event.code === "Slash" && !event.shiftKey ? "/" : null;
     // Windows IME can emit Process/229 outside editors; use the physical chart key.
     if (composing && (editable || !physicalKey)) return;
     const rawKey = !editable && physicalKey && (composing || /^Key[A-Z]$/.test(event.code)) ? physicalKey : event.key;
@@ -1779,6 +1988,17 @@
       : event.shiftKey && "!@#$%^&*".includes(event.key) && event.key.length === 1 ? String("!@#$%^&*".indexOf(event.key) + 1)
       : rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
     if (document.querySelector("dialog[open]") && !shortcutHelp.open) return;
+    if (!shortcutHelp.open && shortcutsEnabled.checked && isChartView() && key === "/" && !event.shiftKey && !search.disabled && (!editable || target === search)) {
+      event.preventDefault();
+      if (!event.repeat) {
+        const visible = narrowLayout ? mobileSidebar === "left" : sidebarVisibility.left;
+        toggleSidebar("left");
+        if (visible) {
+          if (!focusChart()) document.getElementById("toggle-left-sidebar").focus({ preventScroll: true });
+        } else { search.focus(); search.select(); }
+      }
+      return;
+    }
     if (!shortcutHelp.open && shortcutsEnabled.checked && !editable && !event.shiftKey && ["l", "s"].includes(key)) {
       event.preventDefault();
       if (!event.repeat) toggleSidebar(key === "l" ? "left" : "right");
@@ -1820,7 +2040,7 @@
       event.preventDefault();
       return;
     }
-    const navigationGroup = target instanceof Element && target.closest("[role='tablist'], .indicator-options, .candle-color-buttons, .chart-period-options");
+    const navigationGroup = target instanceof Element && target.closest("[role='tablist'], .indicator-options, .candle-color-buttons, .chart-period-options, .chart-main-shortcuts, .sub-chart-toolbar");
     if (isChartView() && key === "Escape" && !event.shiftKey && (control || navigationGroup) && focusChart()) {
       event.preventDefault(); app.querySelector(".stock-view")?.handleShortcut?.("Escape"); return;
     }
@@ -1845,16 +2065,6 @@
       event.preventDefault(); showView(activeView === "chart" ? "statistics" : "chart");
     } else if (activeView === "statistics") {
       if (marketStatistics.shortcut(key)) event.preventDefault();
-    } else if (key === "/" && !search.disabled) {
-      event.preventDefault();
-      if (narrowLayout) openMobileSidebar("left");
-      else if (!sidebarVisibility.left) {
-        sidebarVisibility.left = true;
-        try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(sidebarVisibility)); } catch { /* Keep the current layout in memory. */ }
-        renderLayout();
-      }
-      search.focus();
-      search.select();
     } else if (!event.shiftKey && (key === "PageUp" || key === "PageDown") && stocks.length) {
       event.preventDefault();
       stepStock(key === "PageUp" ? -1 : 1);
@@ -1897,23 +2107,24 @@
   const chartSettingsRoot = document.getElementById("chart-indicators");
   const mainLabels = { none: "纯K线", sma: "MA", ema: "EMA", wma: "WMA", gmma: "顾比均线", regression: "线性回归", boll: "布林带",
     bbi: "BBI", hma: "HMA", dema: "DEMA", tema: "TEMA", donchian: "唐奇安通道", chipCost: "筹码成本", vwma: "VWMA" };
-  const subLabels = { volume: "成交量", rangeReturn: "区间涨幅", macd: "MACD", kdj: "KDJ", rsi: "RSI", cci: "CCI", wr: "W&R", obv: "OBV", atr: "ATR", bias: "BIAS" };
+  const subLabels = { volume: "成交量", macd: "MACD", kdj: "KDJ", rsi: "RSI", rangeReturn: "区间涨幅", cci: "CCI", wr: "W&R", obv: "OBV", atr: "ATR", bias: "BIAS",
+    dmi: "DMI", roc: "ROC", mtm: "MTM", trix: "TRIX", mfi: "MFI", cmf: "CMF", psy: "PSY" };
   const indicatorOptions = (groups, names) => groups.map(([label, keys]) => `<optgroup label="${label}">${keys.map(key => `<option value="${key}">${escapeHTML(names[key])}</option>`).join("")}</optgroup>`).join("");
   const mainOptions = indicatorOptions([["均线", ["sma", "ema", "wma", "hma", "dema", "tema"]], ["综合趋势", ["gmma", "bbi", "regression"]], ["价格通道", ["boll", "donchian"]], ["筹码与成本", ["chipCost", "vwma"]]], indicators.overlayNames);
   const subOptions = indicatorOptions([["价格动量", ["rangeReturn", "macd", "kdj", "rsi", "cci", "wr", "bias", "roc", "mtm", "trix", "psy"]], ["趋势与波动", ["dmi", "atr"]], ["成交量与资金", ["volume", "obv", "mfi", "cmf"]]], indicators.subNames);
   const colorLabels = { previousClose: "昨日收盘", previousLow: "昨日最低价", previousHigh: "昨日最高价", previousOpen: "昨日开盘价", firstHigh: "首根最高价", firstLow: "首根最低价" };
-  chartSettingsRoot.innerHTML = `<section class="panel indicator-preset-section"><div class="section-heading"><h3>图表设置</h3><button class="text-button indicator-reset" type="button" title="恢复默认指标、周期、K线配色和日背景">恢复默认</button></div><div class="chart-settings-body">
-    <fieldset><legend>主图指标</legend><div class="indicator-options" role="group" aria-label="主图指标">${["none", "sma", "ema", "wma", "gmma", "regression", "boll"].map(key =>
+  chartSettingsRoot.innerHTML = `<section class="panel indicator-preset-section"><div class="section-heading"><h3>指标设置</h3><button class="text-button indicator-reset" type="button" title="恢复默认指标、周期、K线配色和日背景">恢复默认</button></div><div class="chart-settings-body">
+    <fieldset><legend>主图指标</legend><div class="indicator-options indicator-strip" role="group" aria-label="主图指标">${Object.keys(mainLabels).map(key =>
       `<button class="btn main-indicator-button" type="button" data-main-mode="${key}" aria-pressed="false" title="${escapeHTML(indicators.overlayNames[key] || "纯K线（无叠加）")}">${mainLabels[key]}</button>`).join("")}</div>
-      <label class="indicator-picker">全部主图指标<select class="main-indicator-select" aria-label="全部主图指标" aria-describedby="main-indicator-description" aria-keyshortcuts="M Shift+M"><option value="none">纯K线（无叠加）</option>${mainOptions}<option value="custom" disabled>多指标叠加</option></select></label>
-      <p class="main-indicator-description section-note" id="main-indicator-description" aria-live="polite"></p><p class="main-indicator-custom section-note" aria-live="polite" hidden></p></fieldset>
-    <fieldset><legend>副图指标</legend><div class="indicator-options" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) =>
+      <details class="indicator-more"><summary>主图指标说明</summary><label class="indicator-picker" hidden>全部主图指标<select class="main-indicator-select" aria-label="全部主图指标" aria-describedby="main-indicator-description" aria-keyshortcuts="M Shift+M"><option value="none">纯K线（无叠加）</option>${mainOptions}<option value="custom" disabled>多指标叠加</option></select></label>
+      <p class="main-indicator-description section-note" id="main-indicator-description" aria-live="polite"></p></details><p class="main-indicator-custom section-note" aria-live="polite" hidden></p></fieldset>
+    <fieldset><legend>副图指标</legend><div class="indicator-options indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) =>
       `<button class="btn sub-indicator-button" type="button" data-sub-mode="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div>
-      <label class="indicator-picker">全部副图指标<select class="sub-indicator-select" aria-label="全部副图指标" aria-describedby="sub-indicator-description" aria-keyshortcuts="I Shift+I">${subOptions}</select></label>
-      <p class="sub-indicator-description section-note" id="sub-indicator-description" aria-live="polite"></p>
+      <details class="indicator-more"><summary>副图指标说明</summary><label class="indicator-picker" hidden>全部副图指标<select class="sub-indicator-select" aria-label="全部副图指标" aria-describedby="sub-indicator-description" aria-keyshortcuts="I Shift+I">${subOptions}</select></label>
+      <p class="sub-indicator-description section-note" id="sub-indicator-description" aria-live="polite"></p></details>
       <div class="sub-display-options"><label><input type="checkbox" class="sub-reference-enabled">参考线</label><label><input type="checkbox" class="sub-state-enabled">状态提示</label></div></fieldset>
     <button class="text-button parameter-edit" type="button" title="编辑当前周期的指标参数（E）" aria-keyshortcuts="E">设置指标参数</button>
-    <fieldset class="cost-settings"><legend>筹码与成本（独立叠加）</legend>
+    <details class="cost-settings"><summary>筹码与成本 · 本地估算</summary>
       <label><input class="cost-overlay-toggle" type="checkbox" data-overlay="chipCost">筹码成本线</label>
       <label class="indicator-picker">筹码来源<select class="chip-source" aria-label="筹码来源"><option value="local">本地估算（无需筹码接口）</option><option value="tushare">Tushare每日筹码（需权限）</option></select></label>
       <label class="indicator-picker chip-lookback-label">估算窗口（交易日）<select class="chip-lookback" aria-label="本地筹码估算窗口">${[20, 60, 120, 240].map(days => `<option value="${days}">${days}日</option>`).join("")}</select></label>
@@ -1924,14 +2135,14 @@
       <button class="text-button vwma-edit" type="button">设置VWMA周期</button>
       <p class="section-note cost-timeframe-note"></p>
       <details class="section-note"><summary>筹码与成本口径</summary><p>默认使用通达信本地日线估算：将窗口内每天典型价（高＋低＋收）÷3按实际成交量加权，取5%、50%、95%分位和均价。它表示成交价格分布，不代表实际持仓或Tushare筹码；不假设换手率。窗口须完整，历史不足或总成交量为零时留空。分钟图使用前一交易日，日/周/月线取本根最后交易日；对应日期缺失时留空。不复权估算无需Tushare；复权估算仍须价格复权因子，缺失时明确报错。Tushare来源须有cyq_perf权限。VWMA独立按当前K线根数计算。</p></details>
-    </fieldset>
+    </details>
     <details class="indicator-advanced"><summary>多指标叠加与周期设置</summary><div class="indicator-advanced-body"><fieldset><legend>主图叠加（可多选）</legend>${Object.entries(indicators.overlayNames).map(([key, label]) =>
       `<label><input type="checkbox" class="chart-overlay" data-overlay="${key}">${label}</label>`).join("")}</fieldset>
     <div class="indicator-parameter-editor"></div></div></details>
     <p class="indicator-status section-note" role="status"></p>
     <details class="section-note"><summary>指标口径</summary><p>全部主副图周期以日线为基准。分钟线按每日240分钟换算；周线按5个交易日，月线按20个交易日近似换算，四舍五入且至少1根，回归至少2根。换算保持近似观察时长，指标仍按当前周期的实际K线计算。MA/EMA/WMA/HMA/DEMA/TEMA共用周期，VWMA独立设置；顾比、通道及副图参数也可编辑。日背景仍按交易日计算，筹码日期及指标系数不变。指标使用年内全部有效K线，不随缩放或时段显隐重算；历史不足或缺失时留空，暖机后恢复。</p></details>
     </div></section>
-    <section class="panel candle-color-section"><div class="section-heading"><h3>K线配色</h3></div><div class="chart-settings-body candle-color-toolbar"><div class="candle-color-buttons" role="group" aria-label="K线配色切换">${Object.entries(colorLabels).map(([mode, label]) =>
+    <section class="panel candle-color-section"><div class="section-heading"><h3>配色基准</h3></div><div class="chart-settings-body candle-color-toolbar"><select class="candle-color-select" aria-label="K线配色基准">${Object.entries(colorLabels).map(([mode, label]) => `<option value="${mode}">${label}</option>`).join("")}</select><div class="candle-color-buttons" role="group" aria-label="K线配色切换">${Object.entries(colorLabels).map(([mode, label]) =>
       `<button class="btn candle-color-button" type="button" data-color-mode="${mode}" aria-pressed="${chartSettings.colorMode === mode}" title="${escapeHTML(indicators.colorNames[mode])}">${label}</button>`).join("")}</div><p class="candle-color-rule section-note" aria-live="polite"></p>
     <details class="section-note"><summary>配色说明</summary><p>昨日收盘、最低价、最高价、开盘价模式均按前一条有效日线比较。首根模式使用当前周期每日第一根与昨收比较，后续与首根最高价或最低价比较；缺少基准时灰色，不用后续K线替代首根。实体和影线可在基准处红绿分色，成交量颜色使用收盘相对同一基准，空心/实心仍由本根开收决定。幅度越大颜色越深，20%及以上最深。</p></details></div></section>
     <section class="panel record-settings"><div class="section-heading"><h3>日背景</h3><label class="record-toggle" title="日背景开关（D）"><input class="record-enabled" type="checkbox" aria-keyshortcuts="D">显示</label></div><div class="chart-settings-body record-settings-body">
@@ -1939,10 +2150,13 @@
         `<label><input class="record-type" type="checkbox" data-record-type="${type}"><i style="background:${value.color}" aria-hidden="true"></i>${value.label}</label>`).join("")}</fieldset>
       <fieldset><legend>比较周期（交易日）</legend>${Object.keys(indicators.recordOpacities).map(period =>
         `<label><input class="record-period" type="checkbox" data-record-period="${period}">${period}日${recordDepthSwatch(period)}</label>`).join("")}</fieldset>
-      <p class="section-note">半透明背景 · 周期越长颜色越深 · 量能背景在副图</p><details class="section-note"><summary>背景说明</summary><p>与此前完整交易日比较最高价、最低价及日成交量；严格突破才标记。新高、新低在主图，地量、天量在副图；同图多信号分区显示。背景不透明度为4%—30%，位于行情线条下方；同一信号命中多个周期时，使用最长周期的颜色深度。分钟图必须有全天完整时段；日、周、月图使用已收盘日线，周/月图显示周期末交易日信号。完整日才参与，样本不足不标记。</p></details>
+      <p class="section-note">半透明背景 · 周期越长颜色越深 · 量能背景在副图</p><details class="section-note"><summary>背景说明</summary><p>与此前完整交易日比较最高价、最低价及日成交量；严格突破才标记。新高、新低在主图，地量、天量在副图；同图多信号分区显示。背景不透明度为2%—30%，位于行情线条下方；同一信号命中多个周期时，使用最长周期的颜色深度。分钟图必须有全天完整时段；日、周、月图使用已收盘日线，周/月图显示周期末交易日信号。完整日才参与，样本不足不标记。</p></details>
     </div></section>`;
+  let settingsMainSelection = null, settingsSubSelection = null;
   function renderChartSettings(syncParameters = true) {
     const parameters = indicatorParameters.resolveParameters(chartSettings, timeframe);
+    chartSettingsRoot.querySelector(".candle-color-select").value = chartSettings.colorMode;
+    chartSettingsRoot.querySelector(".cost-settings > summary").textContent = "筹码与成本 · " + (chartSettings.chipSource === "local" ? "本地估算" : "Tushare");
     chartSettingsRoot.querySelector(".chip-source").value = chartSettings.chipSource;
     chartSettingsRoot.querySelector(".sub-reference-enabled").checked = chartSettings.subDisplay.references;
     chartSettingsRoot.querySelector(".sub-state-enabled").checked = chartSettings.subDisplay.states;
@@ -1973,6 +2187,14 @@
     chartSettingsRoot.querySelector(".sub-indicator-description").textContent = describe(chartSettings.subIndicator, indicators.subDescriptions);
     for (const button of chartSettingsRoot.querySelectorAll(".main-indicator-button")) button.setAttribute("aria-pressed", String(button.dataset.mainMode === mainMode));
     for (const button of chartSettingsRoot.querySelectorAll(".sub-indicator-button")) button.setAttribute("aria-pressed", String(button.dataset.subMode === chartSettings.subIndicator));
+    if (settingsMainSelection !== mainMode) {
+      revealIndicatorButton(chartSettingsRoot.querySelector('.main-indicator-button[aria-pressed="true"]'));
+      settingsMainSelection = mainMode;
+    }
+    if (settingsSubSelection !== chartSettings.subIndicator) {
+      revealIndicatorButton(chartSettingsRoot.querySelector('.sub-indicator-button[aria-pressed="true"]'));
+      settingsSubSelection = chartSettings.subIndicator;
+    }
     const custom = chartSettingsRoot.querySelector(".main-indicator-custom");
     custom.hidden = mainMode !== "custom";
     custom.textContent = mainMode === "custom" ? "叠加：" + chartSettings.overlays.map(key => mainLabels[key]).join(" + ") : "";
@@ -1999,9 +2221,10 @@
     chartSettingsRoot.querySelector(".chip-cost-retry").disabled = !enabled || state.status === "loading" || !app.querySelector(".stock-view")?.stockData?.bars.length;
     window.KlineDataStatus?.setContext({ chipsEnabled: enabled });
   }
-  function syncChipCosts(refresh = false) {
+  function syncChipCosts(refresh = false, commit = false) {
+    if (!commit && app.getAttribute("aria-busy") === "true") return;
     const view = app.querySelector(".stock-view"), stock = view?.stockData;
-    const enabled = chartSettings.overlays.includes("chipCost") && activeView === "chart" && stock?.key === activeKey && stock?.bars.length
+    const enabled = chartSettings.overlays.includes("chipCost") && isChartView() && stock?.key === activeKey && stock?.bars.length
       && (stock.meta?.period || "30") === timeframe && views.get(stockCacheKey()) === view;
     chartCosts.setContext(enabled ? { key: stock.key, year: YEAR, mode: adjustment,
       anchorDate: stock.meta?.factorAnchorDate || stock.bars.at(-1).date, source: chartSettings.chipSource, lookback: chartSettings.chipLookback } : null, refresh);
@@ -2039,10 +2262,12 @@
       ? [...chartSettings.overlays, mode] : [mode, ...costs];
     applyChartSettings({ ...chartSettings, overlays });
   }
+  bindIndicatorStrips(chartSettingsRoot);
   chartSettingsRoot.addEventListener("change", event => {
     const fromPointer = event.target.matches("select") && pointerSelect === event.target;
     if (fromPointer) pointerSelect = null;
     if (event.target.matches(".chip-source")) applyChartSettings({ ...chartSettings, chipSource: event.target.value });
+    if (event.target.matches(".candle-color-select")) applyChartSettings({ ...chartSettings, colorMode: event.target.value });
     if (event.target.matches(".chip-lookback")) applyChartSettings({ ...chartSettings, chipLookback: Number(event.target.value) });
     if (event.target.matches(".cost-overlay-toggle")) applyChartSettings({ ...chartSettings,
       overlays: event.target.checked ? [...chartSettings.overlays, event.target.dataset.overlay] : chartSettings.overlays.filter(key => key !== event.target.dataset.overlay) });
@@ -2071,14 +2296,19 @@
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
     const buttons = [...group.querySelectorAll("button")], current = buttons.indexOf(event.target.closest("button"));
     if (current < 0) return;
-    const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 };
+    const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 };
     const index = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : Object.hasOwn(steps, event.key) ? (current + steps[event.key] + buttons.length) % buttons.length : null;
     if (index === null) return;
     event.preventDefault(); buttons[index].click(); buttons[index].focus({ preventScroll: true });
   });
   chartSettingsRoot.querySelector(".indicator-reset").addEventListener("click", () => applyChartSettings(indicators.defaults(), true));
   chartSettingsRoot.querySelector(".chip-cost-retry").addEventListener("click", () => syncChipCosts(true));
-  function openParameters(vwma = false) {
+  async function openParameters(vwma = false) {
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); }
+      catch { return; }
+    }
+    selectToolTab("primary");
     if (narrowLayout) openMobileSidebar("right");
     else if (!sidebarVisibility.right) toggleSidebar("right");
     if (activeView === "trading") { tradingSystem?.editParameters(); return; }
@@ -2097,7 +2327,8 @@
   chartSettingsRoot.querySelector(".vwma-edit").addEventListener("click", () => openParameters(true));
   chartSettingsRoot.querySelector(".parameter-edit").addEventListener("click", () => openParameters());
   renderChartSettings();
-  tradingSystem = window.createTradingSystem({ settingsRoot: document.getElementById("trading-settings"), resultsRoot: document.getElementById("trading-system"), apiBase: API_BASE,
+  tradingSystem = window.createTradingSystem({ settingsRoot: document.getElementById("trading-settings"), resultsRoot: document.getElementById("trading-system"), apiBase: API_BASE, request: requestData,
+    getChartPanel: () => app.querySelector(".chart-panel"),
     getChartSettings: () => indicators.normalizeSettings(chartSettings),
     getChartWindow: () => app.querySelector(".stock-view")?.getDateWindow?.(),
     onChartWindowChange: (start, count) => app.querySelector(".stock-view")?.setDateWindow?.(start, count),
@@ -2106,7 +2337,8 @@
       const source = markerColorSource(marker);
       return [{ date, color: markerSourceColor(source), title: date + " · " + marker.sources.map(markerSourceText).join("；") + " · " + markerColorBasis(source) }];
     }),
-    onResult: result => app.querySelector(".stock-view")?.setTradingResult?.(result),
+    onResult: (result, display) => app.querySelector(".stock-view")?.setTradingResult?.(result, display),
+    onEditRisk: async () => { if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch { return; } } selectToolTab("primary"); if (narrowLayout) openMobileSidebar("right"); else if (!sidebarVisibility.right) toggleSidebar("right"); tradingSystem.editRisk(); },
     onLocate: index => app.querySelector(".stock-view")?.focusBar?.(index), onReturnToChart: () => focusChart() });
   let preparedScheme = null;
   window.createResearchTools({ root: document.getElementById("research-tools"), year: YEAR,
