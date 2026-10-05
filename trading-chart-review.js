@@ -20,7 +20,7 @@
     const magnitude = Math.abs(value), opacity = .06 + .34 * magnitude / (magnitude + 10);
     return `rgb(${value > 0 ? "241 107 115" : "69 199 145"} / ${opacity.toFixed(4)})`;
   }
-  function createTradingChartReview({ getChartPanel, settingsRoot, getChoices, getWindow, onSelect, onRun, onLocate, onDisplay, onFocusChart }) {
+  function createTradingChartReview({ getChartPanel, settingsRoot, getChoices, getWindow, onSelect, onRun, onLocate, onDisplay, onFocusChart, getMarkerStyle = () => "line", onMarkerStyle = () => {} }) {
     let rows = [], selectedId = "", sequence = 0, active = false, running = false, dialogOrigin = null, selectedType = "全部";
     const display = { points: true, returns: true }, storageKey = "kline30.trading-chart.v1";
     try {
@@ -32,6 +32,11 @@
     toolbar.setAttribute("aria-label", "K线上的策略与收益");
     toolbar.innerHTML = `<div class="trading-chart-filter-row"><h3>图上策略</h3>${typeControls("筛选图上策略类型")}<button class="btn trading-chart-all" type="button" aria-haspopup="dialog">全部策略</button></div><div class="trading-chart-selector"><div class="trading-chart-strategies indicator-strip" role="tablist" aria-label="查看已运行策略"></div></div><p class="trading-type-note section-note" role="status" aria-live="polite" hidden></p><div class="trading-chart-overview"><div class="trading-chart-metrics"></div><div class="trading-chart-display" role="group" aria-label="策略K线显示"><button class="btn" type="button" data-trading-display="points">B/S买卖点</button><button class="btn" type="button" data-trading-display="returns">收益标注</button></div></div><p class="trading-chart-range section-note" role="status" aria-live="polite"></p>`;
     const strip = toolbar.querySelector(".trading-chart-strategies"), metrics = toolbar.querySelector(".trading-chart-metrics"), rangeNote = toolbar.querySelector(".trading-chart-range");
+    const markerControl = document.createElement("label"); markerControl.className = "trading-marker-control";
+    markerControl.innerHTML = '<span>事件样式</span><select class="trading-marker-style" aria-label="回测事件标记样式"><option value="triangle">三角</option><option value="line">竖线</option></select>';
+    toolbar.querySelector(".trading-chart-display").append(markerControl);
+    const syncMarkerStyle = () => { markerControl.querySelector("select").value = getMarkerStyle(); };
+    syncMarkerStyle(); markerControl.querySelector("select").addEventListener("change", event => onMarkerStyle(event.target.value));
     const viewed = document.createElement("div"); viewed.className = "trading-viewed-strategy";
     viewed.innerHTML = '<span>正在查看：<strong class="trading-viewed-name">尚未回测</strong></span><button class="btn trading-viewed-parameters" type="button" disabled>查看参数</button>';
     settingsRoot.querySelector(".trading-editor").prepend(viewed);
@@ -202,6 +207,7 @@
       },
       reset() { rows = []; selectedId = ""; chooser.close(); snapshot.close(); render(); },
       syncWindow: renderWindow,
+      syncMarkerStyle,
       getDisplay: () => ({ ...display }),
       dispose() { typeResize?.disconnect(); window.removeEventListener("resize", revealType); toolbar.remove(); viewed.remove(); chooser.remove(); snapshot.remove(); }
     };

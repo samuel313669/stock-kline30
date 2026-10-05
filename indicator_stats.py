@@ -1,0 +1,736 @@
+"""Versioned market breadth: read-only TDX data, shared Node formulas, compact caches."""
+from __future__ import annotations
+
+import base64
+from collections import OrderedDict
+from contextlib import closing
+import copy
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import threading
+import uuid
+import zlib
+
+import numpy as np
+
+from csv_exports import csv_bytes
+from factor_sync import fetch_day_factors
+from market_data import CHART_PERIODS, DataError, ROOT, TZ, adjust_bars, now, read_minute_bars
+from market_stats import StatsNotReady, stock_scope
+from runtime_support import NetworkGate, redact
+from search_utils import matches_stock, normalize_search
+
+BITS = {"ready": 1, "bull": 2, "bear": 4, "neutral": 8, "crossReady": 16, "golden": 32,
+        "dead": 64, "overbought": 128, "oversold": 256, "high": 512, "low": 1024,
+        "volumeHigh": 2048, "volumeLow": 4096}
+AXES = tuple(BITS)
+LABELS = {"bull": "多头", "bear": "空头", "neutral": "中性", "golden": "金叉", "dead": "死叉",
+          "overbought": "超买", "oversold": "超卖", "high": "新高", "low": "新低", "volumeHigh": "天量", "volumeLow": "地量"}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def packed(value):
+    return zlib.compress(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(), 3)
+
+
+def unpacked(value):
+    return json.loads(zlib.decompress(value))
+
+
+def point_key(date, time, period):
+    if period == "week":
+        year, week, _ = dt.date.fromisoformat(date).isocalendar()
+        return f"{year}-W{week:02}"
+    return date[:7] if period == "month" else date + " " + time
+
+
+class Cancelled(Exception):
+    pass
+
+
+class IndicatorStats:
+    def __init__(self, provider, cache_path=None, clock=now, node_path=None, factor_fetcher=None):
+        self.provider, self.clock = provider, clock
+        self.path = Path(cache_path) if cache_path else ROOT / ".cache/indicator-stats.sqlite"
+        self.node_path = node_path
+        self.factor_fetcher = factor_fetcher
+        self.network_gate = getattr(provider, "network_gate", None) or NetworkGate()
+        self.lock, self.build_lock = threading.RLock(), threading.Lock()
+        self.jobs, self.latest, self.snapshots = {}, {}, OrderedDict()
+        self.descriptions, self.aggregates, self.detail_cache = OrderedDict(), OrderedDict(), OrderedDict()
+        self.processes = {}
+        self.workers = []
+        self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
+                                      ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js")])
+
+    def _connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.path, timeout=30)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS raw_sources (id TEXT PRIMARY KEY, payload BLOB);
+            CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, spec TEXT, source TEXT, payload BLOB);
+            CREATE INDEX IF NOT EXISTS results_spec ON results(spec);
+            CREATE TABLE IF NOT EXISTS factors (code TEXT, date TEXT, value REAL, fetched TEXT, PRIMARY KEY(code,date));
+        """)
+        return db
+
+    def _launch(self):
+        executable = self.node_path or shutil.which("node")
+        if not executable:
+            raise DataError("指标统计需要Node.js，请安装Node.js并重新启动行情服务。")
+        environment = {key: value for key, value in os.environ.items() if key.upper() not in ("TUSHARE_TOKEN", "TS_TOKEN")}
+        try:
+            return subprocess.Popen([executable, str(ROOT / "indicator-stats-worker.cjs")], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", text=True,
+                                    env=environment, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:
+            raise DataError("无法启动Node.js指标计算进程，请检查Node.js安装。") from None
+
+    @staticmethod
+    def _stop(process):
+        if process is None:
+            return
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        for stream in (process.stdin, process.stdout):
+            if stream:
+                stream.close()
+
+    @staticmethod
+    def _exchange(process, command):
+        try:
+            process.stdin.write(json.dumps(command, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n")
+            process.stdin.flush()
+            line = process.stdout.readline()
+            if not line:
+                raise DataError("Node.js指标计算进程已退出，请刷新统计重试。")
+            result = json.loads(line)
+            if result.get("error"):
+                raise DataError(result["error"])
+            return result
+        except (BrokenPipeError, OSError, ValueError):
+            raise DataError("Node.js指标计算结果无效，请刷新统计重试。") from None
+
+    def _describe(self, parameters, period, lookbacks):
+        identity = digest([parameters, period, lookbacks])
+        with self.lock:
+            if identity in self.descriptions:
+                return copy.deepcopy(self.descriptions[identity])
+        process = self._launch()
+        try:
+            try:
+                output, _ = process.communicate(json.dumps({"action": "catalog", "parameters": parameters,
+                                                            "period": period, "lookbacks": lookbacks}, allow_nan=False), timeout=15)
+                result = json.loads(output)
+            except (subprocess.TimeoutExpired, ValueError):
+                raise DataError("指标参数校验失败，请检查Node.js与参数设置。") from None
+            if result.get("error"):
+                raise DataError(result["error"])
+            with self.lock:
+                self.descriptions[identity] = result
+                while len(self.descriptions) > 16:
+                    self.descriptions.popitem(last=False)
+            return copy.deepcopy(result)
+        finally:
+            self._stop(process)
+
+    @staticmethod
+    def _fingerprint(path):
+        try:
+            stat = path.stat()
+            return [stat.st_size, stat.st_mtime_ns]
+        except FileNotFoundError:
+            return None
+
+    def _source_path(self, stock, period):
+        daily = period in ("day", "week", "month")
+        return self.provider.home / "vipdoc" / stock["exchange"] / ("lday" if daily else "fzline") / f"{stock['exchange']}{stock['key']}.{ 'day' if daily else 'lc5'}"
+
+    def _factor_files(self, stocks, year, adjustment):
+        directory = getattr(self.provider, "cache_dir", None)
+        if directory is None or adjustment == "none":
+            return {}
+        return {str(Path(directory) / f"{stock['code']}-{factor_year}.json"): self._fingerprint(Path(directory) / f"{stock['code']}-{factor_year}.json")
+                for stock in stocks.values() for factor_year in range(year - 3, year + 1)}
+
+    @staticmethod
+    def _at(value, clock, period):
+        if value is None:
+            return clock
+        try:
+            parsed = dt.datetime.strptime(value, "%Y-%m-%d %H:%M").replace(tzinfo=TZ)
+            if value != parsed.strftime("%Y-%m-%d %H:%M") or parsed > clock or (period != "day" and parsed.year != clock.year):
+                raise ValueError()
+            return parsed
+        except (TypeError, ValueError):
+            raise DataError("请选择有效且不晚于当前时间的北京时间；分钟、周、月线仅支持今年。") from None
+
+    def start(self, payload):
+        if not isinstance(payload, dict):
+            raise DataError("统计参数必须为JSON对象。")
+        clock = self.clock()
+        period, adjustment = str(payload.get("period", "day")), payload.get("adjust", "qfq")
+        consumer = payload.get("consumer", "statistics")
+        if consumer not in ("statistics", "chart-markers"):
+            raise DataError("统计任务来源无效。")
+        if period not in CHART_PERIODS or adjustment not in ("none", "qfq", "hfq"):
+            raise DataError("K线周期或复权方式无效。")
+        parameters, lookbacks = payload.get("parameters", {}), payload.get("lookbacks", [5, 20, 60])
+        if (not isinstance(parameters, dict) or set(parameters) - {"dailyParameters", "periodOverrides"}
+                or not isinstance(lookbacks, list) or not 1 <= len(lookbacks) <= 8 or any(type(n) is not int for n in lookbacks)):
+            raise DataError("指标参数或新高新低窗口无效。")
+        try:
+            description = self._describe(parameters, period, lookbacks)
+        except (ValueError, OverflowError):
+            raise DataError("指标参数须包含有限有效数值。") from None
+        stocks = {row["key"]: row for row in self.provider.catalog()["stocks"]}
+        scope = sorted(stock_scope(payload, stocks))
+        at = self._at(payload.get("at"), clock, period)
+        catalog_hash = digest(stocks)
+        config = {"period": period, "adjust": adjustment, "parameters": parameters, "lookbacks": description["lookbacks"],
+                  "at": payload.get("at"), "codes": None if payload.get("codes") is None else scope}
+        identity = digest([config, clock.year, str(self.provider.home.resolve()), self.formula_version, consumer])
+        spec = digest([description["parameters"], period, adjustment, description["lookbacks"], self.formula_version])
+        fingerprints = {key: self._fingerprint(self._source_path(stocks[key], period)) for key in scope}
+        with self.lock:
+            old = self.jobs.get(self.latest.get(identity))
+            if old and old["status"] in ("queued", "running"):
+                return self.status(old["id"])
+            if old and old["status"] == "complete" and not payload.get("refresh"):
+                snapshot = self.snapshots.get(old["id"])
+                if (snapshot and snapshot["fingerprints"] == fingerprints and snapshot["catalogHash"] == catalog_hash and not self._due(snapshot)
+                        and snapshot["factorFiles"] == self._factor_files(snapshot["stocks"], clock.year, adjustment)):
+                    return self.status(old["id"])
+            job_id = uuid.uuid4().hex
+            job = {"id": job_id, "status": "queued", "phase": "等待计算", "processed": 0, "total": len(scope),
+                   "cached": 0, "success": 0, "excluded": 0, "warnings": [], "period": period, "adjust": adjustment,
+                   "startedAt": clock.isoformat(), "identity": identity, "spec": spec}
+            self.jobs[job_id] = job
+            self.latest[identity] = job_id
+        thread = threading.Thread(target=self._build, args=(job_id, config, {key: stocks[key] for key in scope},
+                                                             description, clock, at, fingerprints, catalog_hash), daemon=True)
+        with self.lock:
+            self.workers = [worker for worker in self.workers if worker.is_alive()]
+            self.workers.append(thread)
+        thread.start()
+        return self.status(job_id)
+
+    def status(self, job_id):
+        with self.lock:
+            job = self.jobs[job_id]
+            return copy.deepcopy({key: value for key, value in job.items() if key not in ("identity", "spec", "finalized")})
+
+    def close(self):
+        with self.lock:
+            workers = list(self.workers)
+            for identity, job in self.jobs.items():
+                if job["status"] in ("queued", "running"):
+                    self.cancel(identity)
+        for worker in workers:
+            worker.join(timeout=25)
+
+    def _progress(self, job_id, **fields):
+        with self.lock:
+            self.jobs[job_id].update(fields)
+
+    def _check(self, job_id):
+        with self.lock:
+            if self.jobs[job_id]["status"] == "cancelled":
+                raise Cancelled()
+
+    def cancel(self, job_id):
+        with self.lock:
+            job = self.jobs[job_id]
+            if job["status"] in ("queued", "running"):
+                job.update(status="cancelled", phase="已取消")
+                process = self.processes.get(job_id)
+                if process and process.poll() is None:
+                    process.terminate()
+            return self.status(job_id)
+
+    def _raw(self, db, stock, config, clock, at, fingerprint):
+        period = config["period"]
+        cutoff = at.strftime("%Y-%m-%d %H:%M")
+        if at.hour >= 15:
+            cutoff = at.date().isoformat() + " 15:00"
+        path = self._source_path(stock, period)
+        if fingerprint is None:
+            raise DataError("缺少本地日线文件" if period in ("day", "week", "month") else "缺少本地5分钟文件")
+        meta = {"incompleteBars": 0, "recheckAt": None}
+        if period in ("day", "week", "month"):
+            daily, _ = self.provider._daily_rows(stock, clock, history_days=480 if period == "day" else None)
+            observed = daily[-480:] if period == "day" else [row for row in daily if row["date"].startswith(str(clock.year) + "-")]
+            bars = [[row["date"], "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row["volume"]]
+                    for row in observed if row["date"] + " 15:00" <= cutoff]
+            if config["at"] is None and clock.hour < 15:
+                meta["recheckAt"] = clock.date().isoformat() + " 15:00"
+        else:
+            metadata = {}
+            bars, incomplete = read_minute_bars(path, clock.year, at, metadata, minutes=int(period))
+            meta["incompleteBars"] = incomplete
+            if config["at"] is None and metadata.get("nextRecordAt"):
+                meta["recheckAt"] = dt.datetime.fromisoformat(metadata["nextRecordAt"]).strftime("%Y-%m-%d %H:%M")
+        if self._fingerprint(path) != fingerprint:
+            raise DataError("行情文件正在更新，请刷新统计重试。")
+        raw = {"bars": bars, "meta": meta}
+        # Wall-clock movement and partial intervals do not change closed prices.
+        # Keep current coverage metadata while reusing results for the same range.
+        bounds = [bars[0][:2], bars[-1][:2]] if bars else None
+        source_id = digest([str(self.provider.home.resolve()), stock["key"], period, fingerprint, bounds, clock.year, "2"])
+        payload = packed(raw)
+        old = db.execute("SELECT payload FROM raw_sources WHERE id=?", (source_id,)).fetchone()
+        if not old or old[0] != payload:
+            with db:
+                db.execute("INSERT OR REPLACE INTO raw_sources VALUES (?,?)", (source_id, payload))
+        return source_id, raw
+
+    def _import_factors(self, db, stock, dates):
+        directory = getattr(self.provider, "cache_dir", None)
+        if directory is None:
+            return
+        for year in {day[:4] for day in dates}:
+            path = Path(directory) / f"{stock['code']}-{year}.json"
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if data.get("source") != "Tushare" or data.get("code") != stock["code"] or not isinstance(data.get("factors"), dict):
+                    continue
+                stamp = data.get("fetchedDate", "")
+                if not isinstance(stamp, str):
+                    continue
+                rows = [(stock["code"], date, value, stamp) for date, value in data["factors"].items()
+                        if date in dates and type(value) in (int, float) and math.isfinite(value) and value > 0]
+                with db:
+                    db.executemany("""INSERT INTO factors VALUES (?,?,?,?) ON CONFLICT(code,date) DO UPDATE
+                        SET value=excluded.value,fetched=excluded.fetched WHERE excluded.fetched>=factors.fetched""", rows)
+            except (OSError, ValueError, TypeError, AttributeError):
+                continue
+
+    @staticmethod
+    def _factors(db, code, dates):
+        return {date: value for date, value in db.execute("SELECT date,value FROM factors WHERE code=?", (code,)) if date in dates}
+
+    def _sync_factors(self, db, job_id, entries, stocks, config, clock):
+        if config["adjust"] == "none":
+            return
+        required = {}
+        today, warnings = clock.date().isoformat(), []
+        for key, entry in entries.items():
+            self._check(job_id)
+            if "source" not in entry:
+                continue
+            raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
+            dates = {bar[0] for bar in raw["bars"]}
+            self._import_factors(db, stocks[key], dates)
+            for date in dates:
+                required.setdefault(date, set()).add(stocks[key]["code"])
+            if config["codes"] is not None:
+                existing = self._factors(db, stocks[key]["code"], dates)
+                fresh = {date for date, in db.execute("SELECT date FROM factors WHERE code=? AND fetched=?", (stocks[key]["code"], today))}
+                if dates <= existing.keys() and dates <= fresh:
+                    continue
+                try:
+                    factors, meta = self.provider.factors(stocks[key]["code"], clock.year, dates)
+                    stamp = str(meta.get("factorFetchedAt") or "")[:10] if meta.get("factorWarning") else today
+                    with db:
+                        db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)",
+                                       [(stocks[key]["code"], date, factors[date], stamp) for date in dates])
+                    if meta.get("factorWarning"):
+                        warnings.append(meta["factorWarning"])
+                except DataError as exc:
+                    if not dates <= existing.keys():
+                        entry["error"] = str(exc)
+                    else:
+                        warnings.append("复权接口暂不可用，使用覆盖全部行情日期的有效因子缓存。")
+                self._progress(job_id, phase="同步复权因子", current=stocks[key]["name"])
+        if config["codes"] is None:
+            token = os.environ.get("TUSHARE_TOKEN") or os.environ.get("TS_TOKEN")
+            dates = sorted(required)
+            self._progress(job_id, phase="按交易日同步复权因子", processed=0, total=len(dates))
+            for index, date in enumerate(dates):
+                self._check(job_id)
+                rows = {code: (value, stamp) for code, value, stamp in db.execute("SELECT code,value,fetched FROM factors WHERE date=?", (date,))}
+                fresh = {code for code, (_, stamp) in rows.items() if stamp == today}
+                if not required[date] <= fresh:
+                    try:
+                        if not token and self.factor_fetcher is None:
+                            raise DataError("未设置TUSHARE_TOKEN且部分复权因子未缓存，请配置Token或明确切换不复权。")
+                        values = self.factor_fetcher(date) if self.factor_fetcher else fetch_day_factors(date, self.network_gate)
+                        if not isinstance(values, dict) or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in values.values()):
+                            raise DataError("复权因子返回无效数值。")
+                        self._check(job_id)
+                        with db:
+                            db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)", [(code, date, value, today) for code, value in values.items()])
+                    except DataError as exc:
+                        if not warnings:
+                            warnings.append(str(exc))
+                self._progress(job_id, processed=index + 1)
+        self._progress(job_id, warnings=list(dict.fromkeys(warnings))[:5])
+
+    @staticmethod
+    def _prepare(raw, factors, config, calendar_positions):
+        rows = adjust_bars(raw["bars"], factors, config["adjust"])
+        period = config["period"]
+        if period in ("week", "month"):
+            grouped = {}
+            for row in rows:
+                grouped.setdefault(point_key(row[0], row[1], period), []).append(row)
+            rows = [[group[-1][0], "15:00", group[0][2], max(row[3] for row in group), min(row[4] for row in group),
+                     group[-1][5], sum(row[6] for row in group)] for group in grouped.values()]
+        bars, points = [], []
+        for row in rows:
+            point = point_key(row[0], row[1], period)
+            adjacent = bool(points and calendar_positions.get(point, -1) == calendar_positions.get(points[-1], -3) + 1)
+            if adjacent and period not in ("day", "week", "month"):
+                slots = [end for start in (570, 780) for end in range(start + int(period), start + 121, int(period))]
+                minute = int(row[1][:2]) * 60 + int(row[1][3:])
+                previous = int(bars[-1]["time"][:2]) * 60 + int(bars[-1]["time"][3:])
+                adjacent = (row[0] == bars[-1]["date"] and slots.index(minute) == slots.index(previous) + 1
+                            or row[0] != bars[-1]["date"] and previous == slots[-1] and minute == slots[0])
+            points.append(point)
+            bars.append(dict(zip(("date", "time", "o", "h", "l", "c", "v"), row), adjacent=adjacent))
+        return bars, points
+
+    @staticmethod
+    def _accumulate(aggregate, result, points, positions, metrics):
+        indices = np.asarray([positions[point] for point in points], dtype=np.intp)
+        for column, metric in enumerate(metrics):
+            data = np.frombuffer(base64.b64decode(result["states"][metric["id"]], validate=True), dtype="<u2")
+            if len(data) != len(points):
+                raise DataError("指标计算数量与行情不一致。")
+            for axis, state in enumerate(AXES):
+                aggregate[indices, column, axis] += ((data & BITS[state]) != 0).astype(np.uint32)
+
+    def _build(self, job_id, config, stocks, description, clock, at, fingerprints, catalog_hash):
+        db, process = None, None
+        try:
+            with self.build_lock:
+                self._check(job_id)
+                self._progress(job_id, status="running", phase="读取本地行情")
+                db = self._connect()
+                entries, calendar, rechecks = {}, {}, []
+                for index, (key, stock) in enumerate(stocks.items()):
+                    self._check(job_id)
+                    try:
+                        source, raw = self._raw(db, stock, config, clock, at, fingerprints[key])
+                        if not raw["bars"]:
+                            raise DataError("所选时间之前没有有效行情。")
+                        entries[key] = {"source": source, "incompleteBars": raw["meta"]["incompleteBars"]}
+                        if raw["meta"].get("recheckAt"):
+                            rechecks.append(raw["meta"]["recheckAt"])
+                        for row in raw["bars"]:
+                            point = point_key(row[0], row[1], config["period"])
+                            calendar[point] = max(calendar.get(point, ""), row[0] + " " + row[1])
+                    except (DataError, OSError) as exc:
+                        entries[key] = {"error": redact(str(exc)) if isinstance(exc, DataError) else "无法读取本地行情文件。"}
+                    self._progress(job_id, processed=index + 1, current=stock["name"])
+                self._sync_factors(db, job_id, entries, stocks, config, clock)
+                points = sorted(calendar)
+                positions = {point: index for index, point in enumerate(points)}
+                aggregate = np.zeros((len(points), len(description["metrics"]), len(AXES)), dtype="<u4")
+                self._progress(job_id, phase="计算全部指标", processed=0, total=len(stocks))
+                process = self._launch()
+                with self.lock:
+                    self.processes[job_id] = process
+                cached, success = 0, 0
+                for index, (key, stock) in enumerate(stocks.items()):
+                    self._check(job_id)
+                    entry = entries[key]
+                    if "source" in entry and not entry.get("error"):
+                        raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
+                        dates = {row[0] for row in raw["bars"]}
+                        factors = self._factors(db, stock["code"], dates) if config["adjust"] != "none" else {}
+                        try:
+                            bars, stock_points = self._prepare(raw, factors, config, positions)
+                            factor_hash = digest(factors)
+                            result_id = digest([self.jobs[job_id]["spec"], entry["source"], factor_hash, stock_points,
+                                                [bar["adjacent"] for bar in bars]])
+                            old = db.execute("SELECT payload FROM results WHERE id=?", (result_id,)).fetchone()
+                            if old:
+                                result = unpacked(old[0])
+                                cached += 1
+                            else:
+                                computed = self._exchange(process, {"bars": bars, "parameters": config["parameters"],
+                                                                    "period": config["period"], "lookbacks": config["lookbacks"]})
+                                self._check(job_id)
+                                result = {"states": computed["states"], "values": computed["values"], "points": stock_points,
+                                          "lastAt": bars[-1]["date"] + " " + bars[-1]["time"], "factors": factors}
+                                with db:
+                                    db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?)", (result_id, self.jobs[job_id]["spec"], entry["source"], packed(result)))
+                            self._accumulate(aggregate, result, stock_points, positions, description["metrics"])
+                            entry.update(result=result_id, dataEnd=result["lastAt"])
+                            success += 1
+                        except DataError as exc:
+                            if process.poll() is not None:
+                                raise
+                            entry["error"] = redact(str(exc))
+                    self._progress(job_id, processed=index + 1, cached=cached, success=success, excluded=index + 1 - success, current=stock["name"])
+                self._check(job_id)
+                if stocks and not success:
+                    raise DataError("没有股票具备可计算行情。" + next(iter(entries.values())).get("error", "请检查行情及复权因子。"))
+                snapshot = {"id": job_id, "year": clock.year, "config": config, "stocks": stocks, "entries": entries,
+                            "metrics": description["metrics"], "parameters": description["parameters"], "points": points,
+                            "times": [calendar[point] for point in points], "aggregate": aggregate, "fingerprints": fingerprints,
+                            "catalogHash": catalog_hash, "recheckAt": min(rechecks) if rechecks else None, "at": config["at"],
+                            "identity": self.jobs[job_id]["identity"], "spec": self.jobs[job_id]["spec"]}
+                snapshot["factorFiles"] = self._factor_files(stocks, clock.year, config["adjust"])
+                with self.lock:
+                    self._check(job_id)
+                    self.snapshots[job_id] = snapshot
+                    # Retain up to four configurations, with the latest completion first.
+                    specs = list(dict.fromkeys(row["spec"] for row in reversed(self.snapshots.values())))[:4]
+                    for identity in list(self.snapshots):
+                        if self.snapshots[identity]["spec"] not in specs:
+                            del self.snapshots[identity]
+                    while len(self.snapshots) > 8:
+                        self.snapshots.popitem(last=False)
+                    self.jobs[job_id].update(status="complete", phase="完成", version=job_id, current=None,
+                                            dataStart=snapshot["times"][0] if points else None, dataEnd=snapshot["times"][-1] if points else None,
+                                            metrics=description["metrics"], parameters=description["parameters"])
+                    terminal = [key for key, job in self.jobs.items() if job.get("finalized") and key not in self.snapshots]
+                    for key in terminal[:-24]:
+                        del self.jobs[key]
+                    self.latest = {identity: key for identity, key in self.latest.items() if key in self.jobs}
+                with db:
+                    placeholders = ",".join("?" for _ in specs)
+                    db.execute(f"DELETE FROM results WHERE spec NOT IN ({placeholders})", specs)
+                    db.execute("DELETE FROM raw_sources WHERE id NOT IN (SELECT source FROM results)")
+        except Cancelled:
+            self._progress(job_id, status="cancelled", phase="已取消")
+        except Exception as exc:
+            with self.lock:
+                cancelled = self.jobs[job_id]["status"] == "cancelled"
+            self._progress(job_id, status="cancelled" if cancelled else "failed", phase="已取消" if cancelled else "失败",
+                           error=None if cancelled else redact(str(exc))[:300])
+        finally:
+            with self.lock:
+                self.processes.pop(job_id, None)
+                self.jobs[job_id]["finalized"] = True
+            self._stop(process)
+            if db:
+                db.close()
+
+    def _due(self, snapshot):
+        return snapshot["at"] is None and snapshot["recheckAt"] and self.clock().strftime("%Y-%m-%d %H:%M") >= snapshot["recheckAt"]
+
+    def _snapshot(self, payload):
+        if not isinstance(payload, dict):
+            raise DataError("统计查询必须为JSON对象。")
+        if not isinstance(payload.get("version"), str):
+            raise DataError("统计查询须提供已完成的版本ID。")
+        with self.lock:
+            snapshot = self.snapshots.get(payload.get("version"))
+            if not snapshot or self.latest.get(snapshot["identity"]) != snapshot["id"] or snapshot["year"] != self.clock().year:
+                raise StatsNotReady("指标统计未完成、已刷新或缓存已过期，请重新计算。")
+        self._assert_current(snapshot)
+        return snapshot
+
+    def _assert_current(self, snapshot):
+        stocks = {row["key"]: row for row in self.provider.catalog()["stocks"]}
+        if digest(stocks) != snapshot["catalogHash"] or self._due(snapshot):
+            raise StatsNotReady("行情目录或可用时间已更新，请刷新指标统计。")
+        for key, fingerprint in snapshot["fingerprints"].items():
+            if self._fingerprint(self._source_path(snapshot["stocks"][key], snapshot["config"]["period"])) != fingerprint:
+                raise StatsNotReady("本地行情已更新，请刷新指标统计。")
+        for path, fingerprint in snapshot["factorFiles"].items():
+            if self._fingerprint(Path(path)) != fingerprint:
+                raise StatsNotReady("本地复权因子已更新，请刷新指标统计。")
+        with self.lock:
+            if self.latest.get(snapshot["identity"]) != snapshot["id"] or snapshot["id"] not in self.snapshots:
+                raise StatsNotReady("指标统计版本已更新，请重新查询。")
+
+    def _scope_aggregate(self, db, snapshot, payload):
+        scope = sorted(stock_scope(payload, snapshot["stocks"]))
+        if len(scope) == len(snapshot["stocks"]):
+            return scope, snapshot["aggregate"]
+        identity = (snapshot["id"], tuple(scope))
+        with self.lock:
+            if identity in self.aggregates:
+                self.aggregates.move_to_end(identity)
+                return scope, self.aggregates[identity]
+        aggregate = np.zeros_like(snapshot["aggregate"])
+        positions = {point: index for index, point in enumerate(snapshot["points"])}
+        for key in scope:
+            entry = snapshot["entries"][key]
+            if not entry.get("result"):
+                continue
+            row = db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()
+            if not row:
+                raise StatsNotReady("指标缓存已过期，请重新计算。")
+            result = unpacked(row[0])
+            self._accumulate(aggregate, result, result["points"], positions, snapshot["metrics"])
+        with self.lock:
+            self.aggregates[identity] = aggregate
+            while len(self.aggregates) > 4:
+                self.aggregates.popitem(last=False)
+        return scope, aggregate
+
+    @staticmethod
+    def _target(snapshot, payload):
+        if not snapshot["points"]:
+            return None
+        at = payload.get("at")
+        if at is None:
+            return len(snapshot["points"]) - 1
+        if at not in snapshot["times"]:
+            raise DataError("请选择返回的有效K线时间点；周月中途快照请按截止日期重新计算。")
+        return snapshot["times"].index(at)
+
+    @staticmethod
+    def _summary(metric, data, scope_total):
+        counts = {state: int(data[AXES.index(state)]) for state in metric["states"]}
+        eligible = int(data[AXES.index("ready")])
+        cross_eligible = int(data[AXES.index("crossReady")])
+        denominators = {state: cross_eligible if state in ("golden", "dead") else eligible for state in metric["states"]}
+        return {**metric, "eligible": eligible, "crossEligible": cross_eligible, "scopeTotal": scope_total,
+                "unavailable": scope_total - eligible, "counts": counts, "denominators": denominators,
+                "rates": {state: counts[state] / denominators[state] * 100 if denominators[state] else None for state in counts}}
+
+    def query(self, payload):
+        snapshot = self._snapshot(payload)
+        with closing(self._connect()) as db:
+            scope, aggregate = self._scope_aggregate(db, snapshot, payload)
+        target = self._target(snapshot, payload)
+        metrics = snapshot["metrics"]
+        metric_id = payload.get("metric", next((row["id"] for row in metrics if row["id"] == "record:20"), metrics[0]["id"]))
+        if not isinstance(metric_id, str) or metric_id not in {row["id"] for row in metrics}:
+            raise DataError("统计指标无效。")
+        metric_index = next(index for index, row in enumerate(metrics) if row["id"] == metric_id)
+        dates = sorted({value[:10] for value in snapshot["times"]})
+        days = payload.get("days", 60)
+        if type(days) is not int or days not in (0, 20, 60, 120):
+            raise DataError("趋势日期预设须为20、60、120或0（全部已加载）。")
+        start = payload.get("start") or (dates[max(0, len(dates) - days)] if dates and days else dates[0] if dates else None)
+        end = payload.get("end") or (dates[-1] if dates else None)
+        if start is not None or end is not None:
+            try:
+                if start != dt.date.fromisoformat(start).isoformat() or end != dt.date.fromisoformat(end).isoformat() or start > end:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                raise DataError("趋势日期范围无效。") from None
+        series = [{"at": at, **self._summary(metrics[metric_index], aggregate[index, metric_index], len(scope))}
+                  for index, at in enumerate(snapshot["times"]) if start <= at[:10] <= end]
+        zeros = np.zeros(len(AXES), dtype=np.uint32)
+        summary = [self._summary(row, aggregate[target, index] if target is not None else zeros, len(scope)) for index, row in enumerate(metrics)]
+        coverage = {"total": len(scope), "success": sum(bool(snapshot["entries"][key].get("result")) for key in scope),
+                    "issues": [{**snapshot["stocks"][key], "reason": snapshot["entries"][key]["error"]} for key in scope if snapshot["entries"][key].get("error")],
+                    "incompleteBars": sum(snapshot["entries"][key].get("incompleteBars", 0) for key in scope)}
+        self._assert_current(snapshot)
+        return {"version": snapshot["id"], "period": snapshot["config"]["period"], "adjust": snapshot["config"]["adjust"],
+                "at": snapshot["times"][target] if target is not None else None, "times": snapshot["times"], "summary": summary,
+                "series": series, "metric": metric_id, "start": start, "end": end, "coverage": coverage,
+                "parameters": snapshot["parameters"], "warnings": self.status(snapshot["id"])["warnings"],
+                "periodNotice": "周/月线包含截至所选日期的已收盘日线；当前自然周期可能尚未结束。" if snapshot["config"]["period"] in ("week", "month") else ""}
+
+    def stocks(self, payload, *, export=False):
+        snapshot = self._snapshot(payload)
+        metric = next((row for row in snapshot["metrics"] if row["id"] == payload.get("metric")), None)
+        state = payload.get("state", "bull")
+        if metric is None or state not in (*metric["states"], "unavailable"):
+            raise DataError("股票明细指标或状态无效。")
+        target = self._target(snapshot, payload)
+        point = snapshot["points"][target] if target is not None else None
+        search = payload.get("search", "")
+        if not isinstance(search, str) or len(search) > 100:
+            raise DataError("股票搜索须为不超过100字的文本。")
+        page, size = payload.get("page", 1), payload.get("pageSize", 60)
+        if type(page) is not int or page < 1 or type(size) is not int or not 1 <= size <= 200:
+            raise DataError("分页参数无效。")
+        rows, result_data = [], {}
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            for key in sorted(stock_scope(payload, snapshot["stocks"])):
+                stock = snapshot["stocks"][key]
+                if not matches_stock(stock, normalize_search(search)):
+                    continue
+                entry, code, index, result = snapshot["entries"][key], 0, None, None
+                if entry.get("result"):
+                    cached = db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()
+                    if not cached:
+                        raise StatsNotReady("指标缓存已过期，请重新计算。")
+                    result = unpacked(cached[0])
+                    if point in result["points"]:
+                        index = result["points"].index(point)
+                        data = base64.b64decode(result["states"][metric["id"]])
+                        code = int.from_bytes(data[index * 2:index * 2 + 2], "little")
+                hit = not code & BITS["ready"] if state == "unavailable" else bool(code & BITS[state])
+                if not hit:
+                    continue
+                reason = entry.get("error") or ("目标时间没有行情" if index is None else "指标历史不足、参数不足或数值不可计算")
+                row = {**stock, "state": state, "dataEnd": entry.get("dataEnd"), "reason": reason if state == "unavailable" else "", "values": {}}
+                rows.append(row)
+                if result and index is not None:
+                    result_data[key] = (entry['result'], index)
+            total = len(rows)
+            page = min(page, max(1, math.ceil(total / size)))
+            selected = rows if export else rows[(page - 1) * size:page * size]
+            process = None
+            try:
+                for row in selected:
+                    if row["key"] not in result_data or state == "unavailable":
+                        continue
+                    result_id, index = result_data[row["key"]]
+                    result = unpacked(db.execute("SELECT payload FROM results WHERE id=?", (result_id,)).fetchone()[0])
+                    if index == len(result["points"]) - 1:
+                        row["values"] = result["values"].get(metric["id"], {})
+                        continue
+                    cache_key = (snapshot["entries"][row["key"]]["result"], metric["id"], index)
+                    with self.lock:
+                        values = self.detail_cache.get(cache_key)
+                    if values is None:
+                        entry = snapshot["entries"][row["key"]]
+                        raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
+                        bars, _ = self._prepare(raw, result["factors"], snapshot["config"], {point: i for i, point in enumerate(snapshot["points"])})
+                        if process is None:
+                            process = self._launch()
+                        computed = self._exchange(process, {"bars": bars, "parameters": snapshot["config"]["parameters"], "period": snapshot["config"]["period"],
+                                                            "lookbacks": snapshot["config"]["lookbacks"], "metricIds": [metric["id"]], "detailsAt": index})
+                        values = computed["values"].get(metric["id"], {})
+                        with self.lock:
+                            self.detail_cache[cache_key] = values
+                            while len(self.detail_cache) > 128:
+                                self.detail_cache.popitem(last=False)
+                    row["values"] = values
+            finally:
+                self._stop(process)
+        self._assert_current(snapshot)
+        return {"version": snapshot["id"], "at": snapshot["times"][target] if target is not None else None, "period": snapshot["config"]["period"],
+                "metric": metric["id"], "metricName": metric["name"], "state": state, "total": total, "page": page, "pageSize": size, "stocks": selected}
+
+    def export(self, payload):
+        kind, query = payload.get("type"), payload.get("query")
+        if not isinstance(query, dict) or not isinstance(query.get("version"), str):
+            raise DataError("导出必须指定已完成的指标统计版本。")
+        if kind == "indicator-stocks":
+            result = self.stocks(query, export=True)
+            rows = [["时间", "周期", "指标", "状态", "股票代码", "股票名称", "判断数值", "不可计算原因", "版本"]]
+            rows.extend([result["at"], result["period"], result["metricName"], LABELS.get(result["state"], "不可计算"), stock["key"], stock["name"],
+                         json.dumps(stock["values"], ensure_ascii=False), stock["reason"], result["version"]] for stock in result["stocks"])
+        elif kind in ("indicator-summary", "indicator-series"):
+            result = self.query(query)
+            rows = [["时间", "周期", "指标", "状态", "数量", "有效分母", "占比%", "范围股票", "不可计算", "规则", "版本"]]
+            items = result["summary"] if kind == "indicator-summary" else result["series"]
+            for item in items:
+                for state, count in item["counts"].items():
+                    rows.append([item.get("at", result["at"]), result["period"], item["name"], LABELS[state], count, item["denominators"][state],
+                                 item["rates"][state], item["scopeTotal"], item["unavailable"], item["rule"], result["version"]])
+        else:
+            raise DataError("指标统计导出类型无效。")
+        return csv_bytes(rows)

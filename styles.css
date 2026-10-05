@@ -302,6 +302,15 @@ h1 { font-size: 21px; font-weight: 600; }
 .chart-legend .previous-close-dot { width: 14px; height: 0; border-bottom: 1px dashed #e4bc61; vertical-align: middle; }
 .chart-legend .color-depth-dot { width: 18px; background: linear-gradient(90deg, #f6b8bd, #951f35); }
 .chart-legend .reference-marker-dot { width: 8px; height: 12px; border-left: 2px dashed var(--up); border-right: 2px dashed var(--down); }
+.chart-legend .reference-source-key { display: flex; gap: 12px; }
+.chart-legend .reference-source-key i { display: inline-flex; width: 14px; height: 12px; background: none; border: 0; }
+.chart-legend .reference-source-key svg { display: block; width: 14px; height: 12px; }
+.chart-legend .statistics-marker-key { color: #c084fc; }
+.chart-statistics-marker-settings { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.stats-marker-controls { display: grid; gap: 10px; }
+.stats-marker-controls label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+.stats-marker-controls select { width: 100%; min-width: 0; }
+.statistics-marker-tip { color: #c084fc; }
 .chart-legend .reference-amplitude-dot { width: 8px; height: 12px; border-left: 2px dashed var(--reference-amplitude-up); border-right: 2px dashed var(--reference-amplitude-down); }
 .chart-legend .reference-amplitude-flat-dot { width: 0; height: 12px; border-left: 2px dashed var(--reference-amplitude-flat); }
 .gap-number { display: inline-block; min-width: 19px; margin-right: 8px; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-size: 10px; text-align: center; }
@@ -1032,3 +1041,39 @@ body[data-workspace-view="trading"] .stock-view .analysis-section { display: non
 .segment-board-choice { display: flex; align-items: stretch; min-width: 0; }
 .segment-board-choice .segment-board-tile { flex: 1; min-width: 0; }
 .segment-board-choice .board-favorite { background: transparent; border: 0; padding: 0 5px; }
+/* Multi-timeframe market breadth. */
+.statistics-tabs { display: flex; gap: 8px; margin: 0 0 16px; }
+.statistics-tabs [aria-selected="true"] { color: var(--text); background: var(--panel); border-color: var(--accent, #efad46); }
+.indicator-stats-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.indicator-record-windows { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 16px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.indicator-record-windows label { display: flex; gap: 5px; align-items: center; white-space: nowrap; }
+.indicator-record-windows legend { color: var(--muted); padding: 0 6px; font-size: 12px; }
+.indicator-stats-parameters { margin: 12px 16px; }
+.indicator-stats-parameters > summary { cursor: pointer; color: var(--muted); }
+.indicator-breadth-table { min-width: 960px; }
+.indicator-breadth-table th:first-child { min-width: 225px; max-width: 340px; white-space: normal; }
+.indicator-count { display: inline-flex; flex-direction: column; gap: 3px; text-align: right; }
+.indicator-count small { color: var(--muted); font-size: 11px; }
+.indicator-metric-title { font-weight: 600; text-align: left; }
+.indicator-rule { color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 4px; }
+.indicator-rule summary { cursor: pointer; }
+.indicator-rule p { max-width: 300px; line-height: 1.6; margin: 5px 0; }
+.indicator-trend-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 16px; }
+.indicator-trend-legend label { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; }
+.indicator-trend-legend i { background: var(--trend-color); width: 14px; height: 3px; border-radius: 2px; }
+.indicator-trend-wrap { padding: 4px 8px; }
+.indicator-trend-wrap svg { display: block; width: 100%; height: auto; min-height: 200px; cursor: crosshair; }
+.indicator-trend-readout { min-height: 40px; line-height: 1.7; }
+#indicator-statistics [data-indicator-stocks] td:nth-child(2) { white-space: normal; min-width: 260px; }
+@media (max-width: 760px) {
+  .indicator-stats-actions { width: 100%; }
+  #indicator-statistics .section-heading { flex-wrap: wrap; gap: 10px; }
+  .indicator-trend-wrap { overflow-x: auto; }
+  .indicator-trend-wrap svg { min-width: 620px; }
+  .indicator-record-windows { gap: 10px; }
+}
+.event-marker-settings { margin-top: 12px; }
+.event-marker-settings > label { display: flex; align-items: center; gap: 6px; margin: 10px 0; }
+.event-marker-settings fieldset { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+.event-marker-settings fieldset label { display: inline-flex; align-items: center; gap: 4px; }
+.trading-marker-control { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }

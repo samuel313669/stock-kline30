@@ -6,7 +6,12 @@
   const esc = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fmt = (value, suffix = "") => Number.isFinite(value) ? value.toLocaleString("zh-CN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }) + suffix : "—";
   const direction = value => value > 0 ? "up" : value < 0 ? "down" : "flat";
-  function createTradingSystem({ settingsRoot, resultsRoot, getChartPanel, getChartSettings, getReferenceMarkers = () => [], getChartWindow = () => null, onChartWindowChange, onResult, onLocate, onReturnToChart, onEditRisk, request, apiBase = "" }) {
+  function createTradingSystem({ settingsRoot, resultsRoot, getChartPanel, getChartSettings, getReferenceMarkers = () => [], getChartWindow = () => null, onChartWindowChange, onResult, onLocate, onReturnToChart, onEditRisk, onMarkerStyle = () => {}, request, apiBase = "" }) {
+    const getMarkerStyle = () => getChartSettings().markerStyle || "line";
+    const eventMarkup = (options, attributes = "", reference = false) => {
+      const shape = (reference ? window.KlineIndicators.referenceEventShape : window.KlineIndicators.eventShape)(getMarkerStyle(), options);
+      return `<${shape.tag} data-event-style="${getMarkerStyle()}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`;
+    };
     let draft = engine.template(), records = [], selectedId = "", ranges = {}, context = null, contextKey = "", result = null, active = false;
     let worker = null, runId = 0, running = false, timer = null, resultPage = 0, storageAvailable = true, resultStock = null, pendingSelectionRun = false, pendingBatchRun = false, marketLoading = false;
     let searchOptions = engine.searchDefaults(), optimization = null, optimizationPage = 0, taskMode = null;
@@ -109,6 +114,7 @@
     const searchPanel = resultsRoot.querySelector(".trading-search-results"), searchNote = resultsRoot.querySelector(".trading-search-note"), searchData = resultsRoot.querySelector(".trading-search-data");
     const comparisonPanel = resultsRoot.querySelector(".trading-comparison"), comparisonData = resultsRoot.querySelector(".trading-comparison-data"), comparisonNote = resultsRoot.querySelector(".trading-comparison-note"), addComparisonButton = resultsRoot.querySelector(".trading-add-comparison");
     chartReview = window.createTradingChartReview({ getChartPanel, settingsRoot, getWindow: getChartWindow,
+      getMarkerStyle, onMarkerStyle,
       getChoices: () => [{ id: "draft", label: "当前草稿 · " + draft.name, strategy: clone(draft) },
         ...Object.entries(engine.templateNames).map(([id, name]) => ({ id: "template-" + id, label: name + " · 模板", strategy: { ...engine.template(id), capital: draft.capital, position: draft.position, costs: clone(draft.costs), risk: clone(draft.risk) } })),
         ...records.map(row => ({ id: row.id, label: row.strategy.name + " · 已保存", strategy: clone(row.strategy) }))],
@@ -579,7 +585,7 @@
       comparisonNote.textContent = `${context.stock.name} · ${parameters.periodNames[first.period]} · ${{ qfq: "前复权", hfq: "后复权", none: "不复权" }[context.adjustment]} · ${first.observedStart}—${first.observedEnd} · ${comparisonRows.length}个策略。`;
       comparisonData.innerHTML = `${comparisonRows.length === 1 ? '<p class="section-note">再运行一个策略并点击“加入对比”，即可叠加查看。</p>' : ""}
         <div class="trading-comparison-chart"><div class="comparison-manage"><span>${comparisonRows.length}个策略 · 累计收益%</span>${optimization ? '<button type="button" class="text-button" data-comparison-manage>管理策略</button>' : ""}</div><div class="trading-comparison-legend">${comparisonRows.map(row => `<button class="trading-comparison-toggle" type="button" data-comparison-toggle="${esc(row.id)}" aria-pressed="${row.visible}" title="${esc(row.label)}" style="--comparison-color:${row.color}"><i aria-hidden="true"></i><span>${esc(row.result.strategy.name)}</span><b data-comparison-value="${esc(row.id)}"></b></button>`).join("")}<button type="button" class="trading-comparison-benchmark" data-comparison-benchmark-toggle aria-pressed="${comparisonBenchmarkVisible}"><i aria-hidden="true"></i>持有基准 <b data-comparison-benchmark-value></b></button></div>
-        <div class="trading-comparison-point-controls" role="group" aria-label="图形显示设置">${[["buy", "B 买点"], ["sell", "S 卖点"]].map(([side, label]) => `<button class="btn trading-comparison-point-toggle" type="button" data-comparison-points="${side}" aria-pressed="${comparisonPoints[side]}" aria-label="${side === "buy" ? "买点" : "卖点"}">${label}</button>`).join("")}<button class="btn trading-comparison-point-toggle" type="button" data-comparison-references aria-pressed="${comparisonReferences}">指数竖线</button><span class="section-note">买卖点沿用策略颜色 · 指数竖线与主图筛选同步</span></div>
+        <div class="trading-comparison-point-controls" role="group" aria-label="图形显示设置">${[["buy", "B 买点"], ["sell", "S 卖点"]].map(([side, label]) => `<button class="btn trading-comparison-point-toggle" type="button" data-comparison-points="${side}" aria-pressed="${comparisonPoints[side]}" aria-label="${side === "buy" ? "买点" : "卖点"}">${label}</button>`).join("")}<button class="btn trading-comparison-point-toggle" type="button" data-comparison-references aria-pressed="${comparisonReferences}">指数标记</button><span class="section-note">买卖点沿用策略颜色 · 指数标记与主图筛选同步</span></div>
         <div class="trading-comparison-navigation"><button class="btn" type="button" data-comparison-zoom="in" aria-label="放大对比图">＋</button><button class="btn" type="button" data-comparison-zoom="out" aria-label="缩小对比图">－</button><button class="btn" type="button" data-comparison-reset>全区间</button><button class="btn" type="button" data-comparison-fullscreen ${typeof comparisonPanel.requestFullscreen === "function" ? "" : "disabled"}>全屏</button><span class="section-note" title="滚轮缩放，左右拖动，双击恢复全部已载入K线">与K线日期同步</span></div>
         <p class="trading-comparison-window section-note" aria-live="off"></p><p class="trading-comparison-reading section-note" aria-live="off"></p><svg class="trading-comparison-curve" tabindex="0" role="img" aria-label="多策略累计收益与买卖点对比图，可缩放和拖动" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End"></svg></div>
         <div class="table-scroll"><table class="trading-comparison-table"><thead><tr><th>策略</th><th>收益</th><th>最大回撤</th><th>平仓 / 胜率</th><th>期末权益</th><th>仓位 / 初始资金</th><th>费率 / 滑点</th><th>操作</th></tr></thead><tbody>${comparisonRows.map(row => {
@@ -607,7 +613,8 @@
         const curveIndex = curvePositions.get(index); if (curveIndex === undefined) continue;
         const px = x(position + 1), py = y(comparisonReturn(row, curveIndex)), buy = side === "buy";
         const title = `${row.label} · ${buy ? "买入" : "卖出"} · ${trade[side + "Date"]} ${trade[side + "Time"]} · 成交价 ${fmt(trade[side + "Price"])} · 累计收益 ${fmt(comparisonReturn(row, curveIndex), "%")}`;
-        points.push(`<text class="trading-comparison-trade-point" data-comparison-point="${side}" data-comparison-strategy="${esc(row.id)}" data-comparison-index="${index}" data-comparison-trade="${trade.id}" x="${px}" y="${py}" text-anchor="middle" dominant-baseline="central" fill="${row.color}" stroke="var(--panel)" stroke-width="3" paint-order="stroke" font-size="12" font-weight="bold">${buy ? "B" : "S"}<title>${esc(title)}</title></text>`);
+        points.push(eventMarkup({ x: px, y: py + (buy ? 10 : -10), top: 12, bottom: Number(comparisonData.querySelector(".trading-comparison-curve").getAttribute("viewBox").split(" ")[3]) - 32, color: row.color, up: buy, size: 4 }, `data-comparison-event="${side}" data-comparison-event-index="${index}"`)
+          + `<text class="trading-comparison-trade-point" data-comparison-point="${side}" data-comparison-strategy="${esc(row.id)}" data-comparison-index="${index}" data-comparison-trade="${trade.id}" x="${px}" y="${py}" text-anchor="middle" dominant-baseline="central" fill="${row.color}" stroke="var(--panel)" stroke-width="3" paint-order="stroke" font-size="12" font-weight="bold">${buy ? "B" : "S"}<title>${esc(title)}</title></text>`);
       }
       return points.join("");
     }
@@ -648,7 +655,7 @@
       return getReferenceMarkers(context, [...dates.keys()]).map(marker => {
         const position = dates.get(marker.date); if (position === undefined) return "";
         const px = x(position + 1);
-        return `<g data-comparison-reference-date="${esc(marker.date)}"><line x1="${px}" x2="${px}" y1="12" y2="${height - 32}" stroke="${esc(marker.color)}" stroke-width="1.5" stroke-dasharray="6 4" stroke-opacity=".75"/><line x1="${px}" x2="${px}" y1="12" y2="${height - 32}" stroke="transparent" stroke-width="10"><title>${esc(marker.title)}</title></line></g>`;
+        return `<g data-comparison-reference-date="${esc(marker.date)}" data-comparison-reference-type="${esc(marker.sourceType)}">${eventMarkup({ x: px, y: 19, top: 12, bottom: height - 32, color: marker.color, up: marker.up, sourceType: marker.sourceType }, 'stroke-opacity=".75"', true)}<line x1="${px}" x2="${px}" y1="12" y2="${height - 32}" stroke="transparent" stroke-width="10"><title>${esc(marker.title)}</title></line></g>`;
       }).join("");
     }
     function renderComparisonCurve() {
@@ -916,6 +923,7 @@
       getSnapshot: () => result,
       syncDateWindow() { chartReview.syncWindow(); if (comparisonRows.length) renderComparisonCurve(); },
       syncReferenceMarkers() { if (comparisonRows.length) renderComparisonCurve(); },
+      syncMarkerStyle() { chartReview.syncMarkerStyle(); if (comparisonRows.length) renderComparisonCurve(); },
       dispose() { cancel(false); chartReview.dispose(); endComparisonDrag(); cancelAnimationFrame(comparisonFrame); document.removeEventListener("fullscreenchange", renderComparisonCurve); curveObserver?.disconnect(); }
     };
   }

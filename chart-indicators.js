@@ -27,7 +27,26 @@
   const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes) });
   const chipLines = { cost5: "5%成本", cost50: "50%成本", cost95: "95%成本", average: "平均成本" };
   const subUnits = { volume: "股", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%" };
-  const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, colorMode: "previousClose", records: recordDefaults() });
+  const eventTypes = { high: "新高", low: "新低", volumeHigh: "天量", volumeLow: "地量", golden: "金叉", dead: "死叉", overbought: "超买", oversold: "超卖" };
+  const eventDefaults = () => ({ enabled: false, metric: "record:20", lookbacks: [5, 20, 60], types: Object.keys(eventTypes) });
+  function eventShape(style, { x, y, top, bottom, size = 5, up = true, color, hollow = false, dash = false }) {
+    if (style === "line") return { tag: "line", attrs: { x1: x, x2: x, y1: top, y2: bottom, stroke: color, "stroke-width": hollow ? 1 : 1.5, "stroke-dasharray": dash || hollow ? "6,4" : "none" } };
+    return { tag: "path", attrs: { d: up ? `M${x},${y - size}L${x - size},${y + size}L${x + size},${y + size}Z` : `M${x},${y + size}L${x - size},${y - size}L${x + size},${y - size}Z`,
+      fill: hollow ? "none" : color, stroke: color, "stroke-width": hollow ? 1.5 : 1 } };
+  }
+  const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  function referenceEventShape(style, { sourceType, ...options }) {
+    const industry = sourceType === "industry";
+    const shape = eventShape(style, { ...options, hollow: !industry, dash: !industry });
+    if (style === "line") shape.attrs["stroke-width"] = industry ? 2 : 1.25;
+    return shape;
+  }
+  function normalizeEvents(value) {
+    if (!value || typeof value.enabled !== "boolean" || typeof value.metric !== "string" || !/^[a-zA-Z]+(?::\d+)?$/.test(value.metric)
+      || !Array.isArray(value.lookbacks) || !value.lookbacks.length || value.lookbacks.some(n => !Object.hasOwn(recordOpacities, n) || !Number.isInteger(n))
+      || !Array.isArray(value.types) || value.types.some(key => !Object.hasOwn(eventTypes, key))) throw new Error("指标事件标记设置无效。");
+    return { enabled: value.enabled, metric: value.metric, lookbacks: [...new Set(value.lookbacks)].sort((a, b) => a - b), types: [...new Set(value.types)] };
+  }
   function normalizeRecords(value) {
     if (!value || typeof value.enabled !== "boolean" || !Array.isArray(value.periods)
       || value.periods.some(period => !Object.hasOwn(recordOpacities, period) || !Number.isInteger(period))
@@ -47,10 +66,13 @@
     }
     const subDisplay = value.subDisplay === undefined ? { references: true, states: true } : value.subDisplay;
     if (!subDisplay || typeof subDisplay.references !== "boolean" || typeof subDisplay.states !== "boolean") throw new Error("副图显示设置无效。");
+    const markerStyle = value.markerStyle ?? "line";
+    if (!["triangle", "line"].includes(markerStyle)) throw new Error("事件标记样式须选择三角或竖线。");
     return { version: 3, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
       subIndicator: value.subIndicator, colorMode: value.colorMode,
       subDisplay: { references: subDisplay.references, states: subDisplay.states },
-      records: normalizeRecords(value.records === undefined ? recordDefaults() : value.records) };
+      records: normalizeRecords(value.records === undefined ? recordDefaults() : value.records), markerStyle,
+      events: normalizeEvents(value.events === undefined ? eventDefaults() : value.events) };
   }
   const finite = Number.isFinite;
   function checkPeriod(period, minimum = 1) {
@@ -579,7 +601,7 @@
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0]),
       records: dailyRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : times) };
   }
-  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, chipLines, defaults, normalizeSettings, dailyRecords,
+  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, chipLines, eventTypes, eventShape, referenceEventShape, defaults, normalizeSettings, dailyRecords,
     sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorReferences, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;

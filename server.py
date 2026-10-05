@@ -19,6 +19,7 @@ from period_stats import PeriodStats
 from period_metrics import difference, INDEX_FIELDS
 from segment_search import SegmentSearch
 from strategy_context import load_strategy_context
+from indicator_stats import IndicatorStats
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -31,6 +32,9 @@ class LocalHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 STATIC = {"/exports.js": ("exports.js", "text/javascript"),
+          "/indicator-stats-core.js": ("indicator-stats-core.js", "text/javascript"),
+          "/indicator-statistics.js": ("indicator-statistics.js", "text/javascript"),
+          "/chart-statistics-markers.js": ("chart-statistics-markers.js", "text/javascript"),
           "/trading-engine.js": ("trading-engine.js", "text/javascript"),
           "/trading-chart-review.js": ("trading-chart-review.js", "text/javascript"),
           "/trading-system.js": ("trading-system.js", "text/javascript"),
@@ -52,11 +56,12 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/styles.css": ("styles.css", "text/css")}
 
 
-def make_handler(provider, statistics=None, periods=None):
+def make_handler(provider, statistics=None, periods=None, indicators=None):
     statistics = statistics or MarketStats(provider)
     boards = BoardIndices(provider.home, clock=statistics.clock)
     periods = periods or PeriodStats(provider, statistics)
     search = SegmentSearch(boards, statistics)
+    indicators = indicators or IndicatorStats(provider, clock=statistics.clock)
     logger = configure_logging(ROOT / ".cache")
     def compare_payload(payload):
         with statistics.read_snapshot():
@@ -147,6 +152,14 @@ def make_handler(provider, statistics=None, periods=None):
                 path = urlparse(self.path).path
                 if path == "/api/market-stats/jobs":
                     self.json(202, statistics.start())
+                elif path == "/api/indicator-stats/jobs":
+                    self.json(202, indicators.start(payload))
+                elif path == "/api/indicator-stats/query":
+                    self.json(200, indicators.query(payload))
+                elif path == "/api/indicator-stats/stocks":
+                    self.json(200, indicators.stocks(payload))
+                elif path.startswith("/api/indicator-stats/jobs/") and path.endswith("/cancel"):
+                    self.json(200, indicators.cancel(path.removeprefix("/api/indicator-stats/jobs/").removesuffix("/cancel")))
                 elif path == "/api/market-stats/query":
                     self.json(200, statistics.query(payload))
                 elif path == "/api/board-indices/markers":
@@ -154,7 +167,8 @@ def make_handler(provider, statistics=None, periods=None):
                 elif path == "/api/market-stats/compare":
                     self.json(200, compare_payload(payload))
                 elif path == "/api/exports/csv":
-                    self.send_body(200, export_csv(payload, statistics, periods, compare_payload), "text/csv")
+                    body = indicators.export(payload) if isinstance(payload.get("type"), str) and payload["type"].startswith("indicator-") else export_csv(payload, statistics, periods, compare_payload)
+                    self.send_body(200, body, "text/csv")
                 elif path == "/api/period-stats/jobs":
                     self.json(202, periods.start(payload))
                 elif path == "/api/period-stats/query":
@@ -200,6 +214,8 @@ def make_handler(provider, statistics=None, periods=None):
                     self.json(200, provider.groups())
                 elif parsed.path == "/api/board-indices":
                     self.json(200, boards.catalog())
+                elif parsed.path.startswith("/api/indicator-stats/jobs/"):
+                    self.json(200, indicators.status(parsed.path.removeprefix("/api/indicator-stats/jobs/")))
                 elif parsed.path.startswith("/api/market-stats/jobs/"):
                     self.json(200, statistics.status(parsed.path.removeprefix("/api/market-stats/jobs/")))
                 elif parsed.path.startswith("/api/period-stats/jobs/"):
@@ -260,8 +276,9 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     provider = MarketData()
+    indicators = IndicatorStats(provider)
     try:
-        server = LocalHTTPServer(("127.0.0.1", args.port), make_handler(provider))
+        server = LocalHTTPServer(("127.0.0.1", args.port), make_handler(provider, indicators=indicators))
     except OSError as exc:
         raise SystemExit(f"无法启动本机行情服务，端口{args.port}可能已被占用；请关闭重复服务或使用 --port 指定其他端口。") from exc
     print(f"K线研究台：http://127.0.0.1:{args.port} · 通达信 {provider.home}", flush=True)
@@ -270,6 +287,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        indicators.close()
         server.server_close()
 
 

@@ -106,6 +106,6 @@
         }
       }
     });
-    return { render, discardDrafts() { forgetDrafts(); render(); }, editCurrent() { target = "current"; render(); } };
+    return { render, suspend() { root.replaceChildren(); signature = ""; }, discardDrafts() { forgetDrafts(); render(); }, editCurrent() { target = "current"; render(); } };
   };
 })();

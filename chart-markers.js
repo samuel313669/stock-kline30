@@ -1,6 +1,6 @@
 /* Shared reference-index dates stay independent of stock and intraday visibility. */
 "use strict";
-window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
+window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyle = () => "line", onMarkerStyle = () => {} }) => {
   const storageKey = "kline30.chart-reference-markers.v1";
   const labels = { up: "上涨", down: "下跌", amplitude: "振幅" };
   const defaultThresholds = () => ({ up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 } });
@@ -34,17 +34,19 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     const value = JSON.parse(localStorage.getItem(storageKey));
     if (value) { settings = normalizeSettings(value); automaticSources = value.sourceMode === "stock"; }
   } catch { /* Missing or old preferences use defaults. */ }
-  root.innerHTML = `<div class="section-heading"><h3>参考指数</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示竖线</label></div>
+  root.innerHTML = `<div class="section-heading"><h3>参考指数</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示标记</label></div>
+    <label class="indicator-picker">事件标记样式<select class="marker-style" aria-label="参考指数事件标记样式"><option value="triangle">三角</option><option value="line">竖线</option></select></label><p class="section-note">与指标事件、回测买卖点共用样式。</p>
+    <p class="section-note">行业：实线 / 实心三角；指数：虚线 / 空心三角。重叠时优先显示行业，提示保留全部来源。</p>
     <p class="marker-source-summary section-note" aria-live="polite"></p>
     <div class="marker-controls"><details class="marker-quick-indices"><summary>常用指数</summary><div class="marker-main-indices"></div></details>
     <details class="marker-index-picker"><summary>更多指数 <span class="marker-index-count">0</span> 个已选</summary>
       <div class="marker-index-filters"><label>指数分类 <select class="marker-index-category" aria-label="竖线指数分类"><option value="all">全部指数</option><option value="沪市指数">沪市指数</option><option value="深市指数">深市指数</option><option value="北证指数">北交所指数</option><option value="行业">行业指数</option><option value="概念">概念指数</option><option value="风格">风格指数</option><option value="地域">地域指数</option></select></label>
       <input class="marker-index-search" type="search" placeholder="指数名称 / 代码 / 拼音 / 首字母" aria-label="搜索竖线参考指数"></div>
       <div class="marker-index-actions"><button class="text-button marker-index-all" type="button">选中筛选结果</button><button class="text-button marker-index-clear" type="button">取消筛选结果</button><button class="text-button marker-index-clear-all" type="button">清空全部</button></div><div class="marker-index-list"></div></details>
-    <button class="btn marker-refresh" type="button">刷新指数及竖线</button></div>
+    <button class="btn marker-refresh" type="button">刷新指数及标记</button></div>
     <div class="marker-conditions">${Object.entries(labels).map(([key, label]) => `<div><label><input class="marker-trigger-${key}" type="checkbox" aria-label="启用竖线${label}筛选"> ${label}超过</label><input class="marker-threshold-${key}" type="number" min="0" step="any" required aria-label="竖线${label}阈值百分比"><span>%</span></div>`).join("")}</div>
     <p class="marker-status section-note" role="status"></p><details class="marker-issues" hidden><summary>查看日线缺失及异常</summary><ul></ul></details>
-    <details class="marker-method section-note"><summary>竖线规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标线，严格超过阈值才触发。涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。同日多来源优先涨跌幅达标来源，再取对应幅度最大者；悬浮K线查看依据与全部来源。区间结束日包含触发日。</p></details>`;
+    <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。同日或同一周/月周期多来源优先行业，在该类来源中优先涨跌幅达标来源，再取对应幅度最大者；悬浮K线查看依据与全部来源。区间结束日包含触发日。</p></details>`;
   const el = name => root.querySelector(".marker-" + name);
   const normalize = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
   const chosen = () => new Set(settings.boardIds || []);
@@ -62,8 +64,9 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
   }
   function publish(next) {
     const industries = new Set(boards.filter(board => board.category?.startsWith("行业")).map(board => board.id));
-    markers = next.map(marker => ({ ...marker, sources: marker.sources.filter(source =>
-      settings.visibility[industries.has(source.boardId) ? "industries" : "indices"]) })).filter(marker => marker.sources.length);
+    markers = next.map(marker => ({ ...marker, sources: marker.sources.map(source => ({ ...source,
+      sourceType: industries.has(source.boardId) ? "industry" : "index" }))
+      .filter(source => settings.visibility[source.sourceType === "industry" ? "industries" : "indices"]) })).filter(marker => marker.sources.length);
     onChange(markers);
   }
   function renderConditions() {
@@ -195,6 +198,8 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
     save(); renderConditions(); publish(markerResult?.markers || []); renderMarkerStatus();
     if (settings.enabled && !markerResult && !loadingMarkers) return load();
   }
+  el("style").value = getMarkerStyle();
+  el("style").addEventListener("change", () => onMarkerStyle(el("style").value));
   el("enabled").addEventListener("change", () => setEnabled(el("enabled").checked));
   for (const key of Object.keys(labels)) {
     el("trigger-" + key).addEventListener("change", () => {
@@ -221,6 +226,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange }) => {
   el("refresh").addEventListener("click", loadCatalog);
   renderChoices(); loadCatalog();
   return { getSettings: () => normalizeSettings({ ...settings, boardIds: settings.boardIds || [] }), validateSettings: validate, setStockContext, setVisibility,
+    syncMarkerStyle() { el("style").value = getMarkerStyle(); },
     async restoreSettings(value) {
       validate(value); settings = normalizeSettings(value); automaticSources = false; save();
       for (const [key, condition] of Object.entries(settings.thresholds)) el("threshold-" + key).value = condition.value;
