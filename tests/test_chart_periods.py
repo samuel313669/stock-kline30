@@ -1,5 +1,6 @@
 import datetime as dt
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -155,6 +156,29 @@ class ChartPeriodTests(unittest.TestCase):
         for count in (0, 961, True, "480"):
             with self.subTest(count=count), self.assertRaises(DataError):
                 self.provider.daily_returns("600900", adjustment="none", history_days=count)
+
+    def test_daily_history_tail_preserves_unordered_duplicates_and_prior_price_validation(self):
+        records = [daily(f"2026-01-{day:02}", 1000 + day) for day in (8, 5, 9, 6, 7)]
+        records.append(daily("2026-01-08", 2000))
+        rows = self.provider._parse_daily_history(b"".join(records), dt.date(2026, 1, 9), 2)
+        self.assertEqual([row['date'] for row in rows], ['2026-01-07', '2026-01-08', '2026-01-09'])
+        self.assertEqual(rows[1]['close'], 2000)
+        # The record preceding the returned tail is still validated.
+        records[3] = daily("2026-01-06", 1000, low=1500)
+        with self.assertRaisesRegex(DataError, '无效价格'):
+            self.provider._parse_daily_history(b"".join(records), dt.date(2026, 1, 9), 2)
+
+    def test_daily_history_validates_dates_outside_the_tail_and_handles_leap_years(self):
+        valid = daily("2026-01-09", 1000)
+        for packed_date in (19000229, 20250229, 20260230, 20261301, 20260100, 101, 100000101):
+            with self.subTest(date=packed_date), self.assertRaisesRegex(DataError, '无效日期'):
+                invalid = struct.pack('<I', packed_date) + valid[4:]
+                self.provider._parse_daily_history(invalid + valid, dt.date(2026, 1, 9), 1)
+        for date in ('2000-02-29', '2024-02-29'):
+            rows = self.provider._parse_daily_history(daily(date, 1000) + valid, dt.date(2026, 1, 9), 1)
+            self.assertEqual(rows[0]['date'], date)
+        self.assertEqual(self.provider._parse_daily_history(b'', dt.date(2026, 1, 9), 1), [])
+        self.assertEqual(self.provider._parse_daily_history(valid, dt.date(2025, 1, 9), 1), [])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ import re
 import struct
 import threading
 import time
+
+import numpy as np
 from runtime_support import NetworkGate
 from search_utils import pinyin_search_keys
 
@@ -309,18 +311,25 @@ class MarketData:
             raise DataError("日线历史范围须为1—960个交易日。")
         if len(blob) % 32:
             raise DataError("个股日线文件正在写入或不完整，请更新通达信日线后重试。")
-        dates = set()
-        for packed, in struct.iter_unpack("<I28x", blob):
-            try:
-                day = dt.date(packed // 10000, packed // 100 % 100, packed % 100)
-            except ValueError:
-                raise DataError("个股日线文件含无效日期。") from None
-            if day <= cutoff:
-                dates.add(day)
-        ordered = sorted(dates)
-        since = ordered[max(0, len(ordered) - history_days - 1)] if ordered else cutoff
-        # One preceding record supplies a reliable baseline for the first candle.
-        return parse_daily(blob, cutoff, since=since)[-history_days - 1:]
+        packed_dates = np.frombuffer(blob, dtype="<u4")[::8]
+        years, months, days = packed_dates // 10000, packed_dates // 100 % 100, packed_dates % 100
+        month_lengths = np.asarray([0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31])
+        leap = (years % 4 == 0) & ((years % 100 != 0) | (years % 400 == 0))
+        limits = month_lengths[np.minimum(months, 12)] + ((months == 2) & leap)
+        if np.any((years < 1) | (years > 9999) | (months < 1) | (months > 12) | (days < 1) | (days > limits)):
+            raise DataError("个股日线文件含无效日期。")
+        cutoff_date = cutoff.year * 10000 + cutoff.month * 100 + cutoff.day
+        ordered = np.unique(packed_dates[packed_dates <= cutoff_date])
+        if not len(ordered):
+            return []
+        # Parse the requested tail and its preceding record only. Keep the
+        # extra record's validation, duplicate ordering and baseline semantics.
+        since = ordered[max(0, len(ordered) - history_days - 1)]
+        first = ordered[max(0, len(ordered) - history_days - 2)]
+        selected = (packed_dates >= first) & (packed_dates <= cutoff_date)
+        tail = np.frombuffer(blob, dtype="V32")[selected].tobytes()
+        since_date = dt.date(int(since) // 10000, int(since) // 100 % 100, int(since) % 100)
+        return parse_daily(tail, cutoff, since=since_date)[-history_days - 1:]
 
     def _daily_rows(self, stock, as_of, history_days=None):
         from board_indices import parse_daily

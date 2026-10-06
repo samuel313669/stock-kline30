@@ -85,7 +85,7 @@ class IndicatorStatisticsTests(unittest.TestCase):
         self.assertNotIn('dailyBreadth', self.query(job))
         with patch('indicator_stats.unpacked', wraps=unpacked) as decode:
             result = self.query(job, dailyBreadth=True, days=0)
-            self.assertGreater(decode.call_count, 0)
+            self.assertEqual(decode.call_count, 0, 'the first full-scope query should use prepared daily counts')
         daily = result['dailyBreadth']
         self.assertEqual((daily[0]['eligible'], daily[0]['upRate'], daily[0]['downRate']), (0, None, None))
         self.assertEqual((daily[1]['eligible'], daily[1]['up'], daily[1]['down'], daily[1]['flat']), (2, 1, 1, 0))
@@ -168,6 +168,35 @@ class IndicatorStatisticsTests(unittest.TestCase):
             self.query(second)
         third = self.build(codes=['000001'])
         self.assertEqual(third['cached'], 0)
+
+    def test_cached_markers_skip_candle_preparation_and_reuse_daily_states_after_restart(self):
+        first = self.build(metricIds=['record:3', 'sma'], consumer='chart-markers')
+        daily = self.query(first, dailyBreadth=True, days=0)['dailyBreadth']
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        # Parameter validation launches its own short-lived Node process.
+        self.manager._describe(self.params, 'day', [3])
+        with patch.object(self.manager, '_prepare', side_effect=AssertionError('cached candles were rebuilt')), \
+                patch.object(self.manager, '_daily_states', side_effect=AssertionError('cached daily states were recomputed')), \
+                patch.object(self.manager, '_launch', side_effect=AssertionError('cached formulas launched Node')):
+            refreshed = self.build(metricIds=['record:3', 'sma'], consumer='chart-markers')
+        self.assertEqual(refreshed['cached'], 2)
+        self.assertEqual(self.query(refreshed, dailyBreadth=True, days=0)['dailyBreadth'], daily)
+
+    def test_existing_results_without_daily_states_are_upgraded_without_recomputing_formulas(self):
+        job = self.build(metricIds=['record:3', 'sma'])
+        expected = self.query(job, dailyBreadth=True, days=0)['dailyBreadth']
+        with closing(self.manager._connect()) as db, db:
+            from indicator_stats import packed
+            for identity, payload in db.execute('SELECT id,payload FROM results').fetchall():
+                result = unpacked(payload)
+                result.pop('daily')
+                db.execute('UPDATE results SET payload=? WHERE id=?', (packed(result), identity))
+        with patch.object(self.manager, '_exchange', side_effect=AssertionError('existing formulas were recalculated')):
+            upgraded = self.build(metricIds=['record:3', 'sma'], refresh=True)
+        self.assertEqual(upgraded['cached'], 2)
+        self.assertEqual(self.query(upgraded, dailyBreadth=True, days=0)['dailyBreadth'], expected)
 
     def test_marker_metrics_compute_only_requested_formulas_and_match_full_statistics(self):
         ids = ['record:3', 'sma']

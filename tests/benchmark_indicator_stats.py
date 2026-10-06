@@ -55,7 +55,7 @@ def main():
             report[label + 'Cached'] = job['cached']
         started = time.perf_counter()
         result = manager.query({'version': job['version'], 'metric': 'sma',
-                                **({'metricIds': payload['metricIds'], 'days': 0} if args.markers else {})})
+                                **({'metricIds': payload['metricIds'], 'dailyBreadth': True, 'days': 0} if args.markers else {})})
         report.update(querySeconds=round(time.perf_counter() - started, 3), times=len(result['times']), at=result['at'], coverage=result['coverage'], metrics=len(result['summary']))
         for row in result['summary']:
             if 'bull' in row['counts']:

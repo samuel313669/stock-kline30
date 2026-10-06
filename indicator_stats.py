@@ -384,8 +384,7 @@ class IndicatorStats:
             self._check(job_id)
             if "source" not in entry:
                 continue
-            raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
-            dates = {bar[0] for bar in raw["bars"]}
+            dates = entry["dates"]
             self._import_factors(db, stocks[key], dates)
             for date in dates:
                 required.setdefault(date, set()).add(stocks[key]["code"])
@@ -433,7 +432,23 @@ class IndicatorStats:
         self._progress(job_id, warnings=list(dict.fromkeys(warnings))[:5])
 
     @staticmethod
-    def _prepare(raw, factors, config, calendar_positions):
+    def _adjacency(points, period, calendar_positions):
+        slots = ([f"{minute // 60:02}:{minute % 60:02}" for start in (570, 780)
+                  for minute in range(start + int(period), start + 121, int(period))]
+                 if period not in ("day", "week", "month") else [])
+        slot_positions = {time: index for index, time in enumerate(slots)}
+        adjacent = [False] * len(points)
+        for index in range(1, len(points)):
+            point, previous = points[index], points[index - 1]
+            consecutive = calendar_positions.get(point, -1) == calendar_positions.get(previous, -3) + 1
+            if consecutive and slots:
+                consecutive = (point[:10] == previous[:10] and slot_positions[point[11:]] == slot_positions[previous[11:]] + 1
+                               or point[:10] != previous[:10] and previous[11:] == slots[-1] and point[11:] == slots[0])
+            adjacent[index] = consecutive
+        return adjacent
+
+    @classmethod
+    def _prepare(cls, raw, factors, config, calendar_positions):
         rows = adjust_bars(raw["bars"], factors, config["adjust"])
         period = config["period"]
         if period in ("week", "month"):
@@ -442,20 +457,10 @@ class IndicatorStats:
                 grouped.setdefault(point_key(row[0], row[1], period), []).append(row)
             rows = [[group[-1][0], "15:00", group[0][2], max(row[3] for row in group), min(row[4] for row in group),
                      group[-1][5], sum(row[6] for row in group)] for group in grouped.values()]
-        bars, points = [], []
-        slots = ([end for start in (570, 780) for end in range(start + int(period), start + 121, int(period))]
-                 if period not in ("day", "week", "month") else [])
-        slot_positions = {minute: index for index, minute in enumerate(slots)}
-        for row in rows:
-            point = point_key(row[0], row[1], period)
-            adjacent = bool(points and calendar_positions.get(point, -1) == calendar_positions.get(points[-1], -3) + 1)
-            if adjacent and period not in ("day", "week", "month"):
-                minute = int(row[1][:2]) * 60 + int(row[1][3:])
-                previous = int(bars[-1]["time"][:2]) * 60 + int(bars[-1]["time"][3:])
-                adjacent = (row[0] == bars[-1]["date"] and slot_positions[minute] == slot_positions[previous] + 1
-                            or row[0] != bars[-1]["date"] and previous == slots[-1] and minute == slots[0])
-            points.append(point)
-            bars.append(dict(zip(("date", "time", "o", "h", "l", "c", "v"), row), adjacent=adjacent))
+        points = [point_key(row[0], row[1], period) for row in rows]
+        adjacent = cls._adjacency(points, period, calendar_positions)
+        bars = [dict(zip(("date", "time", "o", "h", "l", "c", "v"), row), adjacent=flag)
+                for row, flag in zip(rows, adjacent)]
         return bars, points
 
     @staticmethod
@@ -475,19 +480,23 @@ class IndicatorStats:
                 self._check(job_id)
                 self._progress(job_id, status="running", phase="读取本地行情")
                 db = self._connect()
-                entries, calendar, rechecks = {}, {}, []
+                entries, calendar, rechecks, daily_counts = {}, {}, [], {}
                 for index, (key, stock) in enumerate(stocks.items()):
                     self._check(job_id)
                     try:
                         source, raw = self._raw(db, stock, config, clock, at, fingerprints[key])
                         if not raw["bars"]:
                             raise DataError("所选时间之前没有有效行情。")
-                        entries[key] = {"source": source, "incompleteBars": raw["meta"]["incompleteBars"]}
+                        entries[key] = {"source": source, "incompleteBars": raw["meta"]["incompleteBars"], "points": []}
+                        if config["adjust"] != "none":
+                            entries[key]["dates"] = {row[0] for row in raw["bars"]}
                         if raw["meta"].get("recheckAt"):
                             rechecks.append(raw["meta"]["recheckAt"])
                         for row in raw["bars"]:
                             point = point_key(row[0], row[1], config["period"])
                             calendar[point] = max(calendar.get(point, ""), row[0] + " " + row[1])
+                            if not entries[key]["points"] or entries[key]["points"][-1] != point:
+                                entries[key]["points"].append(point)
                     except (DataError, OSError) as exc:
                         entries[key] = {"error": redact(str(exc)) if isinstance(exc, DataError) else "无法读取本地行情文件。"}
                     self._progress(job_id, processed=index + 1, current=stock["name"])
@@ -496,9 +505,6 @@ class IndicatorStats:
                 positions = {point: index for index, point in enumerate(points)}
                 aggregate = np.zeros((len(points), len(description["metrics"]), len(AXES)), dtype="<u4")
                 self._progress(job_id, phase="计算所选指标" if config.get("metricIds") else "计算全部指标", processed=0, total=len(stocks))
-                process = self._launch()
-                with self.lock:
-                    self.processes[job_id] = process
                 full_spec = digest([description["parameters"], config["period"], config["adjust"],
                                     config["lookbacks"], self.formula_version])
                 cached, success = 0, 0
@@ -506,13 +512,13 @@ class IndicatorStats:
                     self._check(job_id)
                     entry = entries[key]
                     if "source" in entry and not entry.get("error"):
-                        raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
-                        dates = {row[0] for row in raw["bars"]}
-                        factors = self._factors(db, stock["code"], dates) if config["adjust"] != "none" else {}
+                        raw = None
+                        factors = self._factors(db, stock["code"], entry["dates"]) if config["adjust"] != "none" else {}
                         try:
-                            bars, stock_points = self._prepare(raw, factors, config, positions)
+                            stock_points = entry.pop("points")
+                            adjacent = self._adjacency(stock_points, config["period"], positions)
                             factor_hash = digest(factors)
-                            result_parts = [entry["source"], factor_hash, stock_points, [bar["adjacent"] for bar in bars]]
+                            result_parts = [entry["source"], factor_hash, stock_points, adjacent]
                             result_id = digest([self.jobs[job_id]["spec"], *result_parts])
                             old = db.execute("SELECT payload FROM results WHERE id=?", (result_id,)).fetchone()
                             if not old and config.get("metricIds"):
@@ -530,21 +536,34 @@ class IndicatorStats:
                                 result = unpacked(old[0])
                                 cached += 1
                             else:
+                                raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
+                                bars, _ = self._prepare(raw, factors, config, positions)
+                                if process is None:
+                                    process = self._launch()
+                                    with self.lock:
+                                        self.processes[job_id] = process
                                 computed = self._exchange(process, {"bars": bars, "parameters": config["parameters"],
                                                                     "period": config["period"], "lookbacks": config["lookbacks"],
                                                                     "metricIds": config.get("metricIds")})
                                 self._check(job_id)
                                 result = {"states": computed["states"], "values": computed["values"], "points": stock_points,
                                           "lastAt": bars[-1]["date"] + " " + bars[-1]["time"], "factors": factors}
+                            if "daily" not in result:
+                                if raw is None:
+                                    raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
+                                result["daily"] = self._daily_states(raw, factors, config["adjust"])
                                 with db:
                                     db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?)", (result_id, self.jobs[job_id]["spec"], entry["source"], packed(result)))
                             self._accumulate(aggregate, result, stock_points, positions, description["metrics"])
+                            self._accumulate_daily(daily_counts, result["daily"])
                             entry.update(result=result_id, dataEnd=result["lastAt"])
                             success += 1
                         except DataError as exc:
-                            if process.poll() is not None:
+                            if process is not None and process.poll() is not None:
                                 raise
                             entry["error"] = redact(str(exc))
+                    entry.pop("dates", None)
+                    entry.pop("points", None)
                     self._progress(job_id, processed=index + 1, cached=cached, success=success, excluded=index + 1 - success, current=stock["name"])
                 self._check(job_id)
                 if stocks and not success:
@@ -554,6 +573,7 @@ class IndicatorStats:
                             "times": [calendar[point] for point in points], "aggregate": aggregate, "fingerprints": fingerprints,
                             "catalogHash": catalog_hash, "recheckAt": min(rechecks) if rechecks else None, "at": config["at"],
                             "identity": self.jobs[job_id]["identity"], "spec": self.jobs[job_id]["spec"]}
+                snapshot["dailyBreadth"] = self._daily_series(daily_counts, len(stocks))
                 snapshot["factorFiles"] = self._factor_files(stocks, clock.year, config["adjust"])
                 with self.lock:
                     self._check(job_id)
@@ -658,7 +678,47 @@ class IndicatorStats:
             raise DataError("请选择返回的有效K线时间点；周月中途快照请按截止日期重新计算。")
         return snapshot["times"].index(at)
 
+    @staticmethod
+    def _daily_states(raw, factors, adjustment):
+        states, previous = [], None
+        for date, time, _, _, _, close, _ in raw["bars"]:
+            if time != "15:00":
+                continue
+            factor = factors.get(date) if adjustment != "none" else 1.
+            state = None
+            if not isinstance(factor, (int, float)) or not math.isfinite(factor) or factor <= 0:
+                previous = None
+            else:
+                current = close * factor
+                if not math.isfinite(current) or current <= 0:
+                    previous = None
+                else:
+                    if previous is not None:
+                        state = "flat" if math.isclose(current, previous, rel_tol=1e-12, abs_tol=1e-8) else "up" if current > previous else "down"
+                    previous = current
+            states.append([date, state])
+        return states
+
+    @staticmethod
+    def _accumulate_daily(days, states):
+        for date, state in states:
+            if date not in days:
+                days[date] = {"date": date, "at": date + " 15:00", "eligible": 0, "up": 0, "down": 0, "flat": 0}
+            day = days[date]
+            if state is not None:
+                day["eligible"] += 1
+                day[state] += 1
+
+    @staticmethod
+    def _daily_series(days, scope_total):
+        return [{**days[date], "scopeTotal": scope_total, "unavailable": scope_total - days[date]["eligible"],
+                 "upRate": days[date]["up"] / days[date]["eligible"] * 100 if days[date]["eligible"] else None,
+                 "downRate": days[date]["down"] / days[date]["eligible"] * 100 if days[date]["eligible"] else None}
+                for date in sorted(days)]
+
     def _daily_breadth(self, snapshot, scope):
+        if len(scope) == len(snapshot["stocks"]):
+            return snapshot["dailyBreadth"]
         identity = (snapshot["id"], tuple(scope))
         with self.lock:
             cached = self.daily_breadth_cache.get(identity)
@@ -666,41 +726,16 @@ class IndicatorStats:
                 self.daily_breadth_cache.move_to_end(identity)
                 return cached
         days = {}
-        adjusted = snapshot["config"]["adjust"] != "none"
         with closing(self._connect()) as db:
             for key in scope:
                 entry = snapshot["entries"][key]
                 if not entry.get("result"):
                     continue
-                source = db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()
                 result = db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()
-                if not source or not result:
+                if not result:
                     raise StatsNotReady("指标缓存已过期，请重新计算。")
-                factors = unpacked(result[0])["factors"] if adjusted else {}
-                previous = None
-                for date, time, _, _, _, close, _ in unpacked(source[0])["bars"]:
-                    # A minute snapshot cannot stand in for a daily close.
-                    if time != "15:00":
-                        continue
-                    day = days.setdefault(date, {"date": date, "at": date + " 15:00", "eligible": 0,
-                                                 "scopeTotal": len(scope), "up": 0, "down": 0, "flat": 0})
-                    factor = factors.get(date) if adjusted else 1.
-                    if not isinstance(factor, (int, float)) or not math.isfinite(factor) or factor <= 0:
-                        previous = None
-                        continue
-                    current = close * factor
-                    if not math.isfinite(current) or current <= 0:
-                        previous = None
-                        continue
-                    if previous is not None:
-                        state = "flat" if math.isclose(current, previous, rel_tol=1e-12, abs_tol=1e-8) else "up" if current > previous else "down"
-                        day["eligible"] += 1
-                        day[state] += 1
-                    previous = current
-        series = [{**days[date], "unavailable": len(scope) - days[date]["eligible"],
-                   "upRate": days[date]["up"] / days[date]["eligible"] * 100 if days[date]["eligible"] else None,
-                   "downRate": days[date]["down"] / days[date]["eligible"] * 100 if days[date]["eligible"] else None}
-                  for date in sorted(days)]
+                self._accumulate_daily(days, unpacked(result[0])["daily"])
+        series = self._daily_series(days, len(scope))
         with self.lock:
             self.daily_breadth_cache[identity] = series
             while len(self.daily_breadth_cache) > 4:
