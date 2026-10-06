@@ -877,6 +877,13 @@ body[data-workspace-view="trading"] .stock-view .chart-panel { margin-bottom: 0;
 .record-settings-body fieldset:first-of-type label { white-space: nowrap; }
 .record-settings-body fieldset:last-of-type label { white-space: nowrap; }
 .record-settings .record-depth-swatch { width: 12px; flex-basis: 12px; }
+.workspace-tools .record-settings-body .record-price-ranges { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.record-price-range { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end; }
+.record-price-range strong { font-size: 11px; padding-bottom: 8px; }
+.record-settings-body .record-price-range label { display: grid; gap: 4px; font-size: 11px; min-width: 0; }
+.record-price-range input { width: 100%; min-width: 0; padding: 6px 4px; }
+.record-range-status:empty { display: none; }
+.record-range-status { color: var(--down); }
 .trading-editor { padding: 12px; gap: 12px; }
 .trading-step { display: grid; gap: 8px; }
 .trading-step > h4 { margin: 0; font-size: 12px; color: var(--accent); }

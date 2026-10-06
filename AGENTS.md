@@ -15,7 +15,7 @@ This A-share app combines Tongdaxin prices with Tushare adjustment factors. Sour
 Run commands from the repository root with Python 3.10+ and Node.js:
 
 - `python -m pip install -r requirements.txt`: install backend dependencies.
-- `python server.py`: serve the app at `http://127.0.0.1:8765`; use `--port 8766` to override.
+- `python server.py`: serve the app at `http://127.0.0.1:18788`; use `--port 8766` to override.
 - `powershell -ExecutionPolicy Bypass -File .\start.ps1`: start the service in the background with logs under `.cache/`.
 - `npm ci --ignore-scripts --no-audit --no-fund`: install locked test dependencies.
 - `python -m unittest discover -s tests -v`: run Python regressions.

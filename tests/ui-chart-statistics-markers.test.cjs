@@ -497,7 +497,19 @@ test('industry shapes and colors dominate stronger index overlaps on main and co
     await waitFor(() => main(dates[3])?.dataset.eventStyle === style);
     assert.equal(main(dates[0]).dataset.referenceMarkerType, 'index'); assert.equal(main(dates[3]).dataset.referenceMarkerType, 'industry');
     if (style === 'line') {
+      const plotHeight = Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]);
+      const plotBottom = plotHeight - 30;
+      const volumeHeight = Math.min(140, Math.max(100, Math.round(plotHeight * .19)));
+      const priceHeight = plotHeight - 24 - 30 - 42 - volumeHeight;
       assert.equal(main(dates[0]).getAttribute('stroke-dasharray'), '6,4'); assert.equal(main(dates[3]).getAttribute('stroke-dasharray'), 'none');
+      assert.equal(Number(main(dates[0]).getAttribute('y1')), 24); assert.equal(Number(main(dates[0]).getAttribute('y2')), plotBottom);
+      assert.equal(Number(main(dates[1]).getAttribute('y2')), 24 + priceHeight / 2);
+      assert.equal(Number(main(dates[3]).getAttribute('y2')), 24 + priceHeight / 2);
+      assert.ok(Number(main(dates[1]).getAttribute('y2')) < 24 + priceHeight);
+      const comparisonBox = $('.trading-comparison-curve').getAttribute('viewBox').split(' ').map(Number);
+      const comparisonBottom = comparisonBox[3] - 32;
+      assert.equal(Number(comparison(dates[0]).getAttribute('y2')), comparisonBottom);
+      assert.equal(Number(comparison(dates[3]).getAttribute('y2')), (12 + comparisonBottom) / 2);
     } else {
       assert.equal(main(dates[0]).getAttribute('fill'), 'none'); assert.equal(main(dates[3]).getAttribute('fill'), main(dates[3]).getAttribute('stroke'));
     }

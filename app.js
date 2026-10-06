@@ -27,7 +27,7 @@
   const shortcutHelp = document.getElementById("shortcut-help");
   const shortcutsEnabled = document.getElementById("shortcuts-enabled");
   shortcutsEnabled.checked = true;
-  const API_BASE = location.protocol === "file:" ? "http://127.0.0.1:8765" : "";
+  const API_BASE = location.protocol === "file:" ? "http://127.0.0.1:18788" : "";
   const PAGE_SIZE = 60;
   const views = new Map();
   // Visibility and requested zoom are shared; each stock keeps its date position.
@@ -402,7 +402,7 @@
   function recordDepthSwatch(period, types = Object.keys(indicators.recordTypes)) {
     const shownTypes = types.length ? types : Object.keys(indicators.recordTypes);
     return `<i class="record-depth-swatch" aria-hidden="true" style="grid-template-columns:repeat(${shownTypes.length},1fr)">${shownTypes.map(type =>
-      `<b style="background:${indicators.recordTypes[type].color};opacity:${indicators.recordOpacities[period]}"></b>`).join("")}</i>`;
+      `<b style="background:${indicators.recordTypes[type].color};opacity:${indicators.recordOpacity(period)}"></b>`).join("")}</i>`;
   }
 
   const requestClient = window.KlineRequests.createClient({ base: API_BASE });
@@ -891,7 +891,7 @@
       <section class="panel chart-panel" aria-label="K线图表">
         <div class="section-heading chart-heading"><h3>价格走势</h3><div class="chart-main-shortcuts indicator-strip" role="group" aria-label="主图指标（可叠加）">${Object.entries(mainLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-overlay="${key}" aria-pressed="false" title="${escapeHTML(indicators.overlayNames[key] || "纯K线（无叠加）")}">${label}</button>`).join("")}</div><div class="chart-view-actions"><button class="btn" type="button" data-chart-parameters>参数</button><div class="chart-reference-controls" role="group" aria-label="竖线显示"><button class="btn" type="button" data-chart-references="indices" aria-pressed="false">指数竖线</button><button class="btn" type="button" data-chart-references="industries" aria-pressed="false">行业竖线</button></div><button class="btn trading-chart-expand" type="button" aria-expanded="false">展开K线</button><details class="chart-key"><summary>图例</summary><div class="chart-legend"><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span title="涨跌幅条件达标时按当日涨跌幅着色，幅度越大越深；多来源优先涨跌幅达标来源"><i class="reference-marker-dot"></i>指数涨跌触发 · 红涨绿跌</span><span title="仅振幅达标时按来源指数当天涨跌分色：橙涨、蓝跌、紫色平盘；振幅越大越深，多来源取最大振幅"><i class="reference-amplitude-dot"></i>仅振幅触发 · 橙涨蓝跌</span><span><i class="reference-amplitude-flat-dot"></i>振幅触发 · 平盘</span></div></details></div></div>
         <div class="indicator-legend" aria-label="叠加指标图例" hidden></div>
-        <div class="record-legend" aria-label="日背景图例" hidden></div><p class="period-notice section-note" ${stock.meta?.periodNotice || (period === "day" && dates.length < 480) ? "" : "hidden"}>${escapeHTML(stock.meta?.periodNotice || (period === "day" && dates.length < 480 ? "本地历史不足480日，显示已有" + dates.length + "个交易日。" : ""))}</p>
+        <div class="record-legend" aria-label="新高新低与量能背景图例" hidden></div><p class="period-notice section-note" ${stock.meta?.periodNotice || (period === "day" && dates.length < 480) ? "" : "hidden"}>${escapeHTML(stock.meta?.periodNotice || (period === "day" && dates.length < 480 ? "本地历史不足480日，显示已有" + dates.length + "个交易日。" : ""))}</p>
         <div class="chart-statistics-summary" data-chart-statistics-summary aria-label="当前K线统计信息" hidden></div>
         <div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="左右方向键移动K线游标，Ctrl或Command加左右键快移10根，再加Shift快移50根；Ctrl或Command加Home和End定位首末K线；方括号切换同一时段的前后交易日；Shift加左右键平移日期窗口" aria-keyshortcuts="ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight Meta+ArrowLeft Meta+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Control+Home Control+End Meta+Home Meta+End [ ] Shift+ArrowLeft Shift+ArrowRight Escape"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}${periodLabel}K线与成交量"></svg></div><div class="sub-chart-toolbar indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-sub="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div><div class="tooltip"></div></div>
         <div class="sub-indicator-legend indicator-legend" aria-label="副图指标图例">
@@ -987,7 +987,7 @@
         legend.prepend(sourceKey);
         legend.querySelector(".reference-marker-dot").parentElement.lastChild.textContent = "涨跌触发 · 红涨绿跌";
       }
-      sourceKey.title = chartSettings.markerStyle === "line" ? "行业用实线，指数用虚线；重叠时优先显示行业" : "行业用实心三角，指数用空心三角；重叠时优先显示行业";
+      sourceKey.title = chartSettings.markerStyle === "line" ? "行业实线只占主图高度的一半，指数虚线贯穿主图和副图；重叠时优先显示行业" : "行业用实心三角，指数用空心三角；重叠时优先显示行业";
       for (const key of sourceKey.querySelectorAll("[data-reference-kind-key]")) {
         const shape = (key.dataset.referenceKindKey === "statistics" ? indicators.eventShape : indicators.referenceEventShape)(chartSettings.markerStyle, { x: 7, y: 6, top: 1, bottom: 11, size: 4, color: "currentColor", sourceType: key.dataset.referenceKindKey, dash: true });
         if (key.dataset.referenceKindKey === "statistics" && chartSettings.markerStyle === "line") shape.attrs["stroke-dasharray"] = "2,3";
@@ -1480,11 +1480,16 @@
       const waiting = chartSettings.overlays.filter(kind => kind !== "chipCost" && indicatorData.overlays.some(line => line.key.startsWith(kind) && !line.values.some(Number.isFinite)));
       if (waiting.length) legend.innerHTML += '<span class="indicator-tip">' + waiting.map(key => mainLabels[key]).join(" / ") + '：历史样本不足，等待暖机</span>';
       const recordLegend = card.querySelector(".record-legend");
-      recordLegend.hidden = !chartSettings.records.enabled || !chartSettings.records.periods.length || !chartSettings.records.types.length;
-      recordLegend.innerHTML = '<span>日背景：</span>' + Object.entries(indicators.recordTypes).filter(([type]) => chartSettings.records.types.includes(type)).map(([type, value]) =>
+      const priceTypes = chartSettings.records.types.filter(type => !type.startsWith("volume"));
+      const volumeTypes = chartSettings.records.types.filter(type => type.startsWith("volume"));
+      recordLegend.hidden = !chartSettings.records.enabled || (!priceTypes.length && (!volumeTypes.length || !chartSettings.records.periods.length));
+      recordLegend.innerHTML = '<span>背景：</span>' + Object.entries(indicators.recordTypes).filter(([type]) => chartSettings.records.types.includes(type)).map(([type, value]) =>
         `<span title="${type.startsWith("volume") ? "副图量能背景" : "主图价格背景"}"><i style="background:${value.color}"></i>${value.label}</span>`).join("")
-        + '<span class="record-depth-note">由浅到深：</span>' + chartSettings.records.periods.map(period =>
-          `<span class="record-depth-chip" data-record-depth-period="${period}" title="${period}日背景深度">${recordDepthSwatch(period, chartSettings.records.types)}${period}日</span>`).join("");
+        + priceTypes.map(type => `<span class="record-range-chip">${indicators.recordTypes[type].label} ${chartSettings.records.priceRanges[type].min}—${chartSettings.records.priceRanges[type].max}${indicators.recordUnit(period)}</span>`).join("")
+        + (priceTypes.length ? '<span class="record-depth-note">价格色阶：</span>' + [3, 20, 60, 240].map(n =>
+          `<span class="price-record-depth-chip">${recordDepthSwatch(n, priceTypes)}${n}${indicators.recordUnit(period)}</span>`).join("") : "")
+        + (volumeTypes.length ? '<span class="record-depth-note">日量能色阶：</span>' + chartSettings.records.periods.map(n =>
+          `<span class="record-depth-chip" data-record-depth-period="${n}" title="${n}日量能背景深度">${recordDepthSwatch(n, volumeTypes)}${n}日</span>`).join("") : "");
       const standardColor = chartSettings.colorMode === "previousClose";
       card.querySelector(".up-dot").parentElement.lastChild.nodeValue = standardColor ? "高于昨收" : "高于基准";
       card.querySelector(".down-dot").parentElement.lastChild.nodeValue = standardColor ? "低于昨收" : "低于基准";
@@ -1560,26 +1565,35 @@
         if (text !== undefined && node.textContent !== String(text)) node.textContent = text;
         return node;
       }
-      const recordGroup = el("g", { "pointer-events": "none", "aria-label": "完整交易日新高新低与量能背景" }, undefined, "record:group");
-      const recordLabelGroup = el("g", { "pointer-events": "none", "aria-label": "日背景周期标签" }, undefined, "record:labels");
-      const recordEntries = Object.entries(indicators.recordTypes);
+      const recordGroup = el("g", { "pointer-events": "none", "aria-label": "当前周期新高新低与日量能背景" }, undefined, "record:group");
+      const recordLabelGroup = el("g", { "pointer-events": "none", "aria-label": "背景实际周期标签" }, undefined, "record:labels");
+      function drawRecord(type, n, day, at, left, width, index = null) {
+        const value = indicators.recordTypes[type], isVolume = type.startsWith("volume"), isLow = type === "low";
+        const laneHeight = (isVolume ? volH : priceH) / 2, top = (isVolume ? volTop : PT) + (isLow ? laneHeight : 0);
+        const attrs = { "data-record-day": day, "data-record-at": at, "data-record-type": type, "data-record-period": n, "data-record-panel": isVolume ? "sub" : "price" };
+        if (index !== null) attrs["data-record-index"] = index;
+        el("rect", { x: left, y: top, width, height: laneHeight, fill: value.color, "fill-opacity": indicators.recordOpacity(n),
+          ...attrs }, undefined, "record:bg:" + at + ":" + type, recordGroup);
+        if (width >= 24) el("text", { x: left + 4, y: isLow ? top + laneHeight - 4 : top + 13, fill: value.color, "fill-opacity": .8, "font-size": 10,
+          stroke: "var(--panel)", "stroke-width": 2, "stroke-linejoin": "round", "paint-order": "stroke",
+          "data-record-label": type, "data-record-label-day": day, "data-record-label-at": at, "aria-label": n + (isVolume ? "日" : indicators.recordUnit(period)) + value.label },
+          String(n), "record:label:" + at + ":" + type, recordLabelGroup);
+      }
+      for (const bar of windowBars) {
+        if (!selected.has(bar.time)) continue;
+        const triggers = indicatorData.priceRecords[bar.i];
+        for (const type of ["high", "low"]) if (triggers[type] !== null) {
+          drawRecord(type, triggers[type], bar.date, bar.date + " " + bar.time, PL + (bar.i - firstIndex) * slot, slot, bar.i);
+        }
+      }
       for (const day of windowDates) {
         const triggers = indicatorData.records.get(day);
         if (!triggers) continue;
         const bound = dateBounds.get(day), left = PL + (bound.start - firstIndex) * slot, width = (bound.end - bound.start) * slot;
-        recordEntries.forEach(([type, value]) => {
+        for (const type of ["volumeLow", "volumeHigh"]) {
           const periods = triggers[type];
-          if (!periods?.length) return;
-          const isVolume = type.startsWith("volume"), laneHeight = (isVolume ? volH : priceH) / 2;
-          const isLow = type === "low";
-          const period = periods.at(-1), top = (isVolume ? volTop : PT) + (isLow ? laneHeight : 0);
-          el("rect", { x: left, y: top, width, height: laneHeight, fill: value.color, "fill-opacity": indicators.recordOpacities[period],
-            "data-record-day": day, "data-record-type": type, "data-record-period": period, "data-record-panel": isVolume ? "sub" : "price" }, undefined, "record:bg:" + day + ":" + type, recordGroup);
-          if (width >= 24) el("text", { x: left + 4, y: isLow ? top + laneHeight - 4 : top + 13, fill: value.color, "fill-opacity": .8, "font-size": 10,
-            stroke: "var(--panel)", "stroke-width": 2, "stroke-linejoin": "round", "paint-order": "stroke",
-            "data-record-label": type, "data-record-label-day": day, "aria-label": period + "日" + value.label },
-            String(period), "record:label:" + day + ":" + type, recordLabelGroup);
-        });
+          if (periods?.length) drawRecord(type, periods.at(-1), day, day, left, width);
+        }
       }
       for (let g = 0; g <= 4; g++) {
         const price = lo + (hi - lo) * g / 4, y = py(price);
@@ -1627,7 +1641,7 @@
         const source = markerColorSource(marker);
         const gx = x(dateBounds.get(day).start);
         const sourceType = referenceMarkerType(marker);
-        const shape = indicators.referenceEventShape(chartSettings.markerStyle, { x: gx, y: PT + 7, top: PT, bottom: H - PB, color: markerSourceColor(source), up: source?.change > 0, sourceType });
+        const shape = indicators.referenceEventShape(chartSettings.markerStyle, { x: gx, y: PT + 7, top: PT, bottom: H - PB, panelBottom: PT + priceH, color: markerSourceColor(source), up: source?.change > 0, sourceType });
         const line = el(shape.tag, { ...shape.attrs, "pointer-events": "none", "data-reference-marker-date": day, "data-reference-marker-type": sourceType, "data-event-style": chartSettings.markerStyle }, undefined, "decoration:reference-marker:" + day + ":" + chartSettings.markerStyle);
         el("title", {}, day + " · " + marker.sources.map(markerSourceText).join("；") + " · " + referenceMarkerBasis(marker), "reference-marker-title:" + day + ":" + chartSettings.markerStyle, line);
       }
@@ -1944,8 +1958,11 @@
         + marker.sources.map(source => `<span style="color:${markerSourceColor(source)}">${escapeHTML(markerSourceText(source))}</span>`).join("<br>")
         + "<br>" + escapeHTML(referenceMarkerBasis(marker)) + "</span>" : "";
       const records = indicatorData.records.get(bar.date);
-      const recordTip = records ? "<br>日信号：" + Object.entries(indicators.recordTypes).filter(([type]) => records[type]?.length).map(([type, value]) =>
-        `<span style="color:${value.color}">${value.label}：${records[type].join("/")}日</span>`).join(" · ") : "";
+      const priceRecord = indicatorData.priceRecords[bar.i];
+      const priceTip = ["high", "low"].filter(type => priceRecord[type] !== null).map(type =>
+        `<span style="color:${indicators.recordTypes[type].color}">${priceRecord[type]}${indicators.recordUnit(period)}${indicators.recordTypes[type].label}${priceRecord.limited[type] ? "（仅验证已加载的连续有效历史）" : ""}</span>`).join(" · ");
+      const recordTip = (priceTip ? "<br>价格信号：" + priceTip : "") + (records ? "<br>日量能信号：" + Object.entries(indicators.recordTypes).filter(([type]) => records[type]?.length).map(([type, value]) =>
+        `<span style="color:${value.color}">${value.label}：${records[type].join("/")}日</span>`).join(" · ") : "");
       const closeButton = cursorKeyboard ? '<button class="btn tooltip-close" type="button" aria-label="关闭K线游标" title="关闭游标（Esc）">×</button>' : "";
       const statisticsPoint = chartStatisticsMarkers?.snapshot(bar.date, bar.time, period);
       const statisticsTip = statisticsPoint ? '<br><span class="statistics-marker-tip">' + chartStatisticsMarkers.lines(statisticsPoint).map(escapeHTML).join("<br>") + "</span>" : "";
@@ -2326,17 +2343,20 @@
       `<label><input type="checkbox" class="chart-overlay" data-overlay="${key}">${label}</label>`).join("")}</fieldset>
     <div class="indicator-parameter-editor"></div></div></details>
     <p class="indicator-status section-note" role="status"></p>
-    <details class="section-note"><summary>指标口径</summary><p>全部主副图周期以日线为基准。分钟线按每日240分钟换算；周线按5个交易日，月线按20个交易日近似换算，四舍五入且至少1根，回归至少2根。换算保持近似观察时长，指标仍按当前周期的实际K线计算。MA/EMA/WMA/HMA/DEMA/TEMA共用周期，VWMA独立设置；顾比、通道及副图参数也可编辑。日背景仍按交易日计算，筹码日期及指标系数不变。指标使用年内全部有效K线，不随缩放或时段显隐重算；历史不足或缺失时留空，暖机后恢复。</p></details>
+    <details class="section-note"><summary>指标口径</summary><p>全部主副图周期以日线为基准。分钟线按每日240分钟换算；周线按5个交易日，月线按20个交易日近似换算，四舍五入且至少1根，回归至少2根。换算保持近似观察时长，指标仍按当前周期的实际K线计算。MA/EMA/WMA/HMA/DEMA/TEMA共用周期，VWMA独立设置；顾比、通道及副图参数也可编辑。新高新低范围直接按当前K线周期计算，不参与换算；日量能背景仍按交易日计算，筹码日期及指标系数不变。指标使用全部已加载有效K线，不随缩放或时段显隐重算；历史不足或缺失时留空，暖机后恢复。</p></details>
     </div></section>
     <section class="panel candle-color-section"><div class="section-heading"><h3>配色基准</h3></div><div class="chart-settings-body candle-color-toolbar"><select class="candle-color-select" aria-label="K线配色基准">${Object.entries(colorLabels).map(([mode, label]) => `<option value="${mode}">${label}</option>`).join("")}</select><div class="candle-color-buttons" role="group" aria-label="K线配色切换">${Object.entries(colorLabels).map(([mode, label]) =>
       `<button class="btn candle-color-button" type="button" data-color-mode="${mode}" aria-pressed="${chartSettings.colorMode === mode}" title="${escapeHTML(indicators.colorNames[mode])}">${label}</button>`).join("")}</div><p class="candle-color-rule section-note" aria-live="polite"></p>
     <details class="section-note"><summary>配色说明</summary><p>昨日收盘、最低价、最高价、开盘价模式均按前一条有效日线比较。首根模式使用当前周期每日第一根与昨收比较，后续与首根最高价或最低价比较；缺少基准时灰色，不用后续K线替代首根。实体和影线可在基准处红绿分色，成交量颜色使用收盘相对同一基准，空心/实心仍由本根开收决定。幅度越大颜色越深，20%及以上最深。</p></details></div></section>
-    <section class="panel record-settings"><div class="section-heading"><h3>日背景</h3><label class="record-toggle" title="日背景开关（D）"><input class="record-enabled" type="checkbox" aria-keyshortcuts="D">显示</label></div><div class="chart-settings-body record-settings-body">
+    <section class="panel record-settings"><div class="section-heading"><h3>新高新低与量能背景</h3><label class="record-toggle" title="背景开关（D）"><input class="record-enabled" type="checkbox" aria-keyshortcuts="D">显示</label></div><div class="chart-settings-body record-settings-body">
       <fieldset><legend>标识类型</legend>${Object.entries(indicators.recordTypes).map(([type, value]) =>
         `<label><input class="record-type" type="checkbox" data-record-type="${type}"><i style="background:${value.color}" aria-hidden="true"></i>${value.label}</label>`).join("")}</fieldset>
-      <fieldset><legend>比较周期（交易日）</legend>${Object.keys(indicators.recordOpacities).map(period =>
-        `<label><input class="record-period" type="checkbox" data-record-period="${period}">${period}日${recordDepthSwatch(period)}</label>`).join("")}</fieldset>
-      <p class="section-note">半透明背景 · 周期越长颜色越深 · 量能背景在副图</p><details class="section-note"><summary>背景说明</summary><p>与此前完整交易日比较最高价、最低价及日成交量；严格突破才标记。新高、新低在主图，地量、天量在副图；同图多信号分区显示。背景不透明度为2%—30%，位于行情线条下方；同一信号命中多个周期时，使用最长周期的颜色深度。分钟图必须有全天完整时段；日、周、月图使用已收盘日线，周/月图显示周期末交易日信号。完整日才参与，样本不足不标记。</p></details>
+      <fieldset class="record-price-ranges"><legend>价格比较范围（<span class="record-price-unit"></span>）</legend>${["high", "low"].map(type =>
+        `<div class="record-price-range"><strong>${indicators.recordTypes[type].label}</strong><label>最小<input class="record-range" type="number" data-record-range-type="${type}" data-record-range-bound="min" min="1" max="240" step="1" required aria-label="${indicators.recordTypes[type].label}最小周期"></label><label>最大<input class="record-range" type="number" data-record-range-type="${type}" data-record-range-bound="max" min="1" max="240" step="1" required aria-label="${indicators.recordTypes[type].label}最大周期"></label></div>`).join("")}</fieldset>
+      <p class="record-range-status section-note" role="status" aria-live="polite"></p>
+      <fieldset><legend>量能比较周期（交易日）</legend>${Object.keys(indicators.recordOpacities).map(period =>
+        `<label><input class="record-period" type="checkbox" data-record-period="${period}">${period}日${recordDepthSwatch(period, ["volumeLow", "volumeHigh"])}</label>`).join("")}</fieldset>
+      <p class="section-note">显示范围内实际最长周期 · 周期越长颜色越深 · 量能背景在副图</p><details class="section-note"><summary>背景说明</summary><p>新高、新低分别设置范围，最高价严格超过此前K线最高价、最低价严格低于此前K线最低价才标记，相等不算突破，不包含当前根。数字显示实际最长周期，低于下限不显示，达到上限则封顶；日线按交易日，分钟线按根数，周线按周，月线按月。使用全部已加载历史，残缺数据切断连续历史，仅显示已验证周期。新高在主图上半区，新低在下半区；背景深度随实际周期变化，不透明度为2%—30%。地量、天量保持按完整交易日比较，显示在副图上半区；分钟图日量能要求全天时段完整，周/月图取期末交易日信号。缩放和时段显隐不改变计算。</p></details>
     </div></section>`;
   let settingsMainSelection = null, settingsSubSelection = null;
   function renderChartSettings(syncParameters = true) {
@@ -2373,6 +2393,9 @@
     }
     chartSettingsRoot.querySelector(".cost-timeframe-note").textContent = "当前" + PERIODS[timeframe] + " VWMA：" + [...new Set(parameters.vwma.periods)].join("/") + "根。";
     chartSettingsRoot.querySelector(".record-enabled").checked = chartSettings.records.enabled;
+    chartSettingsRoot.querySelector(".record-price-unit").textContent = indicators.recordUnit(timeframe) === "日" ? "交易日" : indicators.recordUnit(timeframe);
+    chartSettingsRoot.querySelector(".record-range-status").textContent = "";
+    for (const input of chartSettingsRoot.querySelectorAll(".record-range")) input.value = chartSettings.records.priceRanges[input.dataset.recordRangeType][input.dataset.recordRangeBound];
     for (const input of chartSettingsRoot.querySelectorAll(".record-type")) input.checked = chartSettings.records.types.includes(input.dataset.recordType);
     for (const input of chartSettingsRoot.querySelectorAll(".record-period")) input.checked = chartSettings.records.periods.includes(Number(input.dataset.recordPeriod));
     const mainMode = !chartSettings.overlays.length ? "none" : chartSettings.overlays.length === 1 ? chartSettings.overlays[0] : "custom";
@@ -2487,11 +2510,27 @@
       references: chartSettingsRoot.querySelector(".sub-reference-enabled").checked, states: chartSettingsRoot.querySelector(".sub-state-enabled").checked } });
     if (event.target.matches(".chart-overlay")) applyChartSettings({ ...chartSettings,
       overlays: [...chartSettingsRoot.querySelectorAll(".chart-overlay:checked")].map(input => input.dataset.overlay) });
+    if (event.target.matches(".record-range")) {
+      try {
+        applyChartSettings(readPriceRangeSettings());
+      } catch (error) { chartSettingsRoot.querySelector(".record-range-status").textContent = error.message; return; }
+    }
     if (event.target.matches(".record-enabled, .record-type, .record-period")) applyChartSettings({ ...chartSettings, records: {
+      ...chartSettings.records,
       enabled: chartSettingsRoot.querySelector(".record-enabled").checked,
       types: [...chartSettingsRoot.querySelectorAll(".record-type:checked")].map(input => input.dataset.recordType),
       periods: [...chartSettingsRoot.querySelectorAll(".record-period:checked")].map(input => Number(input.dataset.recordPeriod)) } });
     if (fromPointer) focusChart();
+  });
+  function readPriceRangeSettings() {
+    const priceRanges = { high: {}, low: {} };
+    for (const input of chartSettingsRoot.querySelectorAll(".record-range")) priceRanges[input.dataset.recordRangeType][input.dataset.recordRangeBound] = input.valueAsNumber;
+    return indicators.normalizeSettings({ ...chartSettings, records: { ...chartSettings.records, priceRanges } });
+  }
+  chartSettingsRoot.addEventListener("input", event => {
+    if (!event.target.matches(".record-range")) return;
+    try { readPriceRangeSettings(); chartSettingsRoot.querySelector(".record-range-status").textContent = ""; }
+    catch (error) { chartSettingsRoot.querySelector(".record-range-status").textContent = error.message; }
   });
   chartSettingsRoot.addEventListener("click", event => {
     const button = event.target.closest("button");

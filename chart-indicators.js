@@ -24,7 +24,8 @@
   const recordOpacities = { 3: .02, 5: .04, 10: .07, 20: .10, 30: .14, 60: .18, 120: .24, 240: .30 };
   const dayTimes = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
   const colors = ["#f5f5f5", "#ffd000", "#da48d6", "#23dc87", "#ff4d4f", "#2997ff", "#ff9f43", "#80dfdd"];
-  const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes) });
+  const priceRangeDefaults = () => ({ high: { min: 3, max: 240 }, low: { min: 3, max: 240 } });
+  const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes), priceRanges: priceRangeDefaults() });
   const chipLines = { cost5: "5%成本", cost50: "50%成本", cost95: "95%成本", average: "平均成本" };
   const subUnits = { volume: "股", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%" };
   const eventTypes = { high: "新高", low: "新低", volumeHigh: "天量", volumeLow: "地量", golden: "金叉", dead: "死叉", overbought: "超买", oversold: "超卖" };
@@ -35,8 +36,12 @@
       fill: hollow ? "none" : color, stroke: color, "stroke-width": hollow ? 1.5 : 1 } };
   }
   const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
-  function referenceEventShape(style, { sourceType, ...options }) {
+  function referenceEventShape(style, { sourceType, panelBottom, ...options }) {
     const industry = sourceType === "industry";
+    if (style === "line" && industry) {
+      const paneBottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
+      options = { ...options, bottom: options.top + (paneBottom - options.top) / 2 };
+    }
     const shape = eventShape(style, { ...options, hollow: !industry, dash: !industry });
     if (style === "line") shape.attrs["stroke-width"] = industry ? 2 : 1.25;
     return shape;
@@ -53,7 +58,15 @@
       || !Array.isArray(value.types) || value.types.some(type => !Object.hasOwn(recordTypes, type))) {
       throw new Error("日背景设置无效；周期可选3、5、10、20、30、60、120、240个交易日。");
     }
-    return { enabled: value.enabled, periods: [...new Set(value.periods)].sort((a, b) => a - b), types: [...new Set(value.types)] };
+    const priceRanges = value.priceRanges === undefined ? priceRangeDefaults() : value.priceRanges;
+    if (!priceRanges || ["high", "low"].some(type => !priceRanges[type]
+      || !Number.isInteger(priceRanges[type].min) || !Number.isInteger(priceRanges[type].max)
+      || priceRanges[type].min < 1 || priceRanges[type].max > 240 || priceRanges[type].min > priceRanges[type].max)) {
+      throw new Error("新高、新低范围须为1—240的整数，最小周期不得大于最大周期。");
+    }
+    return { enabled: value.enabled && !(value.priceRanges === undefined && !value.periods.length),
+      periods: [...new Set(value.periods)].sort((a, b) => a - b), types: [...new Set(value.types)],
+      priceRanges: Object.fromEntries(["high", "low"].map(type => [type, { min: priceRanges[type].min, max: priceRanges[type].max }])) };
   }
   function normalizeSettings(value) {
     const selectedChipLines = value?.chipLines === undefined ? Object.keys(chipLines) : value.chipLines;
@@ -89,6 +102,46 @@
     return result;
   }
   const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
+  function recordOpacity(period) {
+    const stops = Object.keys(recordOpacities).map(Number);
+    if (period <= stops[0]) return recordOpacities[stops[0]];
+    for (let i = 1; i < stops.length; i++) if (period <= stops[i]) {
+      const left = stops[i - 1], right = stops[i];
+      return recordOpacities[left] + (recordOpacities[right] - recordOpacities[left]) * (period - left) / (right - left);
+    }
+    return recordOpacities[stops.at(-1)];
+  }
+  const recordUnit = period => ({ day: "日", week: "周", month: "月" }[period] || "根");
+  // Nearest equal-or-more-extreme predecessors bound the strict record length.
+  function priceRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
+    const settings = normalizeRecords(rawSettings);
+    const result = bars.map(() => ({ high: null, low: null, limited: { high: false, low: false } }));
+    if (!settings.enabled) return result;
+    const stacks = { high: [], low: [] };
+    let start = 0;
+    for (let i = 0; i < bars.length; i++) {
+      const bar = bars[i], previous = bars[i - 1];
+      const contiguous = !previous || (bar.adjacent !== undefined ? bar.adjacent : times.length === 1
+        ? previous.date < bar.date : (previous.date === bar.date ? times.indexOf(bar.time) === times.indexOf(previous.time) + 1
+          : previous.date < bar.date && previous.time === times.at(-1) && bar.time === times[0]));
+      if (!contiguous) { stacks.high.length = stacks.low.length = 0; start = i; }
+      if (![bar.h, bar.l, bar.c, bar.v].every(finite) || bar.h < bar.l || bar.v < 0 || !times.includes(bar.time)) {
+        stacks.high.length = stacks.low.length = 0; start = i + 1; continue;
+      }
+      for (const [type, field] of [["high", "h"], ["low", "l"]]) {
+        if (!settings.types.includes(type)) continue;
+        const stack = stacks[type], range = settings.priceRanges[type];
+        while (stack.length && (type === "high" ? bars[stack.at(-1)][field] < bar[field] : bars[stack.at(-1)][field] > bar[field])) stack.pop();
+        const length = i - (stack.at(-1) ?? start - 1) - 1;
+        if (length >= range.min) {
+          result[i][type] = Math.min(length, range.max);
+          result[i].limited[type] = !stack.length && length < range.max;
+        }
+        stack.push(i);
+      }
+    }
+    return result;
+  }
   // A daily annotation is available only after all eight observed bars exist.
   // An incomplete day invalidates lookbacks containing it instead of being skipped.
   function dailyRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
@@ -598,10 +651,12 @@
       sub.lines = [series("cmf", "CMF" + p.cmf.period, cmf(bars, p.cmf.period), colors[0])]; sub.references = [-.05, 0, .05];
     }
     sub.states = subStates(sub, bars, times);
+    const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0]),
-      records: dailyRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : times) };
+      priceRecords: priceRecords(bars, settings.records, recordTimes),
+      records: dailyRecords(recordBars || bars, { ...settings.records, types: settings.records.types.filter(type => type.startsWith("volume")) }, recordBars ? ["15:00"] : recordTimes) };
   }
-  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, chipLines, eventTypes, eventShape, referenceEventShape, defaults, normalizeSettings, dailyRecords,
+  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, recordOpacity, recordUnit, priceRecords, chipLines, eventTypes, eventShape, referenceEventShape, defaults, normalizeSettings, dailyRecords,
     sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorReferences, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;

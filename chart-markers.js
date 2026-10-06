@@ -50,7 +50,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   } catch { /* Missing or old preferences use defaults. */ }
   root.innerHTML = `<div class="section-heading"><h3>参考指数</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示标记</label></div>
     <label class="indicator-picker">事件标记样式<select class="marker-style" aria-label="参考指数事件标记样式"><option value="triangle">三角</option><option value="line">竖线</option></select></label><p class="section-note">与指标事件、回测买卖点共用样式。</p>
-    <p class="section-note">行业：实线 / 实心三角；指数：虚线 / 空心三角。重叠时优先显示行业，提示保留全部来源。</p>
+    <p class="section-note">行业：主图一半实线 / 实心三角；指数：贯穿虚线 / 空心三角。重叠时优先显示行业，提示保留全部来源。</p>
     <p class="marker-source-summary section-note" aria-live="polite"></p>
     <div class="marker-controls"><details class="marker-quick-indices"><summary>常用指数</summary><div class="marker-main-indices"></div></details>
     <details class="marker-index-picker"><summary>更多指数 <span class="marker-index-count">0</span> 个已选</summary>

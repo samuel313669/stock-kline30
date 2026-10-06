@@ -504,3 +504,86 @@ test('partial, duplicated or invalid daily bars invalidate lookbacks and daily b
     assert.deepEqual(result.get(recordDay(64)[0].date).high, [5, 20], '60-day lookback remains unavailable');
   }
 });
+
+const priceBar = (i, h, l) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), time: '15:00', h, l, c: (h + l) / 2, v: 100 });
+test('price records report an exact non-preset length with independent high and low ranges and strict ties', () => {
+  const bars = [priceBar(0, 100, 0), ...Array.from({ length: 37 }, (_, i) => priceBar(i + 1, 50 + i / 10, 10 - i / 10)), priceBar(38, 99, 1)];
+  const settings = { ...indicators.defaults().records, priceRanges: { high: { min: 3, max: 240 }, low: { min: 5, max: 20 } } };
+  const records = indicators.priceRecords(bars, settings, ['15:00']);
+  assert.deepEqual(records.at(-1), { high: 37, low: 20, limited: { high: false, low: false } });
+  assert.equal(indicators.priceRecords([...bars, priceBar(39, 99, 1)], settings, ['15:00']).at(-1).high, null);
+  assert.equal(indicators.priceRecords([...bars, priceBar(39, 99, 1)], settings, ['15:00']).at(-1).low, null);
+  settings.priceRanges.high.min = 38;
+  assert.equal(indicators.priceRecords(bars, settings, ['15:00']).at(-1).high, null);
+  assert.equal(indicators.recordOpacity(37), .14 + (.18 - .14) * 7 / 30);
+  assert.equal(indicators.recordOpacity(1), .02);
+  assert.equal(indicators.recordOpacity(240), .30);
+});
+
+test('price records enforce lower bounds, cap at 240, explain limited history and remain causal', () => {
+  const bars = Array.from({ length: 260 }, (_, i) => priceBar(i, 1000 + i, 500 - i));
+  const records = indicators.priceRecords(bars, undefined, ['15:00']);
+  assert.equal(records[2].high, null);
+  assert.deepEqual(records[3], { high: 3, low: 3, limited: { high: true, low: true } });
+  assert.equal(records[239].high, 239);
+  assert.equal(records[239].limited.high, true);
+  assert.deepEqual(records[240], { high: 240, low: 240, limited: { high: false, low: false } });
+  assert.deepEqual(records.at(-1), records[240]);
+  assert.deepEqual(indicators.priceRecords(bars.slice(0, 40), undefined, ['15:00']), records.slice(0, 40));
+});
+
+test('price records restart after invalid data and minute gaps without skipping damaged observations', () => {
+  const bars = Array.from({ length: 9 }, (_, i) => priceBar(i, 100 + i, 90 - i));
+  bars[4].v = -1;
+  const records = indicators.priceRecords(bars, undefined, ['15:00']);
+  assert.equal(records[3].high, 3);
+  assert.equal(records[4].high, null);
+  assert.equal(records[7].high, null);
+  assert.equal(records[8].high, 3);
+  const minutes = daySlots.map((time, i) => ({ ...priceBar(0, 100 + i, 90 - i), time }));
+  const missing = indicators.priceRecords(minutes.filter((_, i) => i !== 3));
+  assert.equal(missing[3].high, null);
+  assert.equal(missing[5].high, null);
+  assert.equal(missing[6].high, 3);
+  minutes[3] = { ...minutes[2] };
+  assert.equal(indicators.priceRecords(minutes)[3].high, null, 'a duplicate timestamp cannot extend a record');
+  const duplicates = Array.from({ length: 5 }, (_, i) => priceBar(i, 100 + i, 90 - i));
+  duplicates[3].date = duplicates[2].date;
+  assert.equal(indicators.priceRecords(duplicates, undefined, ['15:00'])[3].high, null);
+});
+
+test('daily, weekly and monthly calculation returns price records without minute-slot configuration', () => {
+  const bars = Array.from({ length: 10 }, (_, i) => priceBar(i, 100 + i, 90 - i));
+  for (const period of ['day', 'week', 'month']) {
+    const calculated = indicators.calculate(bars, indicators.defaults(), { period });
+    assert.equal(calculated.priceRecords.at(-1).high, 9);
+    assert.equal(calculated.priceRecords.at(-1).low, 9);
+    assert.equal(calculated.records.has(bars.at(-1).date), false, 'flat volume must not acquire a price signal');
+  }
+});
+
+test('record range normalization migrates old settings, preserves disabled backgrounds and rejects malformed ranges', () => {
+  const defaults = indicators.defaults(), legacy = { enabled: true, periods: [5, 20], types: ['high', 'volumeLow'] };
+  assert.deepEqual(indicators.normalizeSettings({ ...defaults, records: legacy }).records.priceRanges, defaults.records.priceRanges);
+  assert.equal(indicators.normalizeSettings({ ...defaults, records: { ...legacy, periods: [] } }).records.enabled, false);
+  assert.equal(indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, periods: [] } }).records.enabled, true);
+  for (const range of [{ min: 0, max: 240 }, { min: 3, max: 241 }, { min: 4, max: 3 }, { min: 3.5, max: 20 }, { min: NaN, max: 20 }]) {
+    assert.throws(() => indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, priceRanges: { high: range, low: { min: 3, max: 240 } } } }), /新高、新低范围/);
+  }
+  const one = indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, priceRanges: { high: { min: 1, max: 1 }, low: { min: 240, max: 240 } } } });
+  assert.equal(one.records.priceRanges.high.max, 1);
+});
+
+test('industry vertical lines occupy half the main panel while index lines span the full plot', () => {
+  const industry = indicators.referenceEventShape('line', { x: 10, top: 24, bottom: 850, panelBottom: 668, color: '#23dc87', sourceType: 'industry' });
+  const index = indicators.referenceEventShape('line', { x: 20, top: 24, bottom: 850, panelBottom: 668, color: '#ff4d4f', sourceType: 'index' });
+  assert.equal(industry.attrs.y1, 24);
+  assert.equal(industry.attrs.y2, 346);
+  assert.equal(industry.attrs['stroke-dasharray'], 'none');
+  assert.equal(index.attrs.y1, 24);
+  assert.equal(index.attrs.y2, 850);
+  assert.equal(index.attrs['stroke-dasharray'], '6,4');
+  const triangle = indicators.referenceEventShape('triangle', { x: 10, y: 31, top: 24, bottom: 850, panelBottom: 668, color: '#23dc87', up: true, sourceType: 'industry' });
+  assert.equal(triangle.tag, 'path');
+  assert.equal(triangle.attrs.fill, '#23dc87');
+});

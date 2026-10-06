@@ -273,7 +273,7 @@ def make_handler(provider, statistics=None, periods=None, indicators=None):
 
 def main():
     parser = argparse.ArgumentParser(description="通达信行情 + Tushare复权，本地30分钟K线研究台")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=18788)
     args = parser.parse_args()
     provider = MarketData()
     indicators = IndicatorStats(provider)

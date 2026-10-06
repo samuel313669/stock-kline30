@@ -993,32 +993,30 @@ test('new indicator combinations restore with schemes, shared parameters and emp
   assert.deepEqual(ui.errors, []);
 });
 
-test('daily record backgrounds retain history across hiding and zooming and persist independent display choices', async t => {
+test('price backgrounds retain offscreen history across hiding and zooming and persist independent display choices', async t => {
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg [data-record-type="high"]'));
   const reads = ui.requests.filter(req => req.route === '/api/stocks/000001').length;
   assert.equal($('.record-legend').hidden, false);
-  assert.equal(window.document.querySelectorAll('.chart-svg [data-record-type="high"]').length, 5);
-  const day = dates.at(-1), key = `[data-record-day="${day}"][data-record-type="high"]`;
+  assert.equal(window.document.querySelectorAll('.chart-svg [data-record-type="high"]').length, 77);
+  const day = dates.at(-1), key = `[data-record-at="${day} 11:00"][data-record-type="high"]`;
   const band = $(key), opacity = band.getAttribute('fill-opacity');
-  assert.equal(band.dataset.recordPeriod, '5');
+  assert.equal(band.dataset.recordPeriod, '74');
   const hover = () => $(`[data-date="${day}"][data-time="11:00"]`).dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-  hover(); assert.match($('.tooltip').textContent, /新高：5日/);
+  hover(); assert.match($('.tooltip').textContent, /74根新高.*仅验证已加载/);
   $('.slot-toggle').click(); $('.range-preset[data-days="1"]').click();
   await waitFor(() => $('.zoom-size').textContent === '1 / 10 天');
   assert.equal($(key), band);
   assert.equal(band.getAttribute('fill-opacity'), opacity);
-  assert.ok(Number(band.getAttribute('width')) > 1000);
+  assert.equal($(`[data-record-label="high"][data-record-label-at="${day} 11:00"]`).textContent, '74');
   $('.sub-indicator-button[data-sub-mode="macd"]').click();
   await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'macd');
   assert.equal($(key), band);
   const change = input => { input.checked = !input.checked; input.dispatchEvent(new window.Event('change', { bubbles: true })); };
   change($('.record-period[data-record-period="5"]'));
-  await waitFor(() => !$(key));
-  change($('.record-period[data-record-period="5"]'));
-  await waitFor(() => $(key));
+  assert.equal($(key), band, 'volume window changes must not alter price windows');
   change($('.record-type[data-record-type="high"]'));
-  await waitFor(() => !$(key)); hover(); assert.doesNotMatch($('.tooltip').textContent, /日信号/);
+  await waitFor(() => !$(key)); hover(); assert.doesNotMatch($('.tooltip').textContent, /价格信号/);
   assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3')).records.types, ['low', 'volumeLow', 'volumeHigh']);
   change($('.record-enabled'));
   await waitFor(() => $('.record-legend').hidden);
@@ -1030,53 +1028,80 @@ test('daily record backgrounds retain history across hiding and zooming and pers
   assert.deepEqual(ui.errors, []);
 });
 
-test('extended record periods persist in schemes and high and low labels use opposite edges', async t => {
-  const recordDates = Array.from({ length: 40 }, (_, i) => new Date(Date.UTC(Number(year), 0, 5 + i)).toISOString().slice(0, 10));
-  const ui = setup(t, ({ route }) => {
+test('actual price ranges persist in schemes and reload while high, low and daily volume use separate windows', async t => {
+  const recordDates = Array.from({ length: 39 }, (_, i) => new Date(Date.UTC(Number(year), 0, 5 + i)).toISOString().slice(0, 10));
+  const fixture = ({ route }) => {
     if (route !== '/api/stocks/000001') return;
-    const value = { ...stocks[0], bars: recordDates.flatMap((date, i) => times.map(time =>
-      [date, time, 100, 102 + i, 100 - i, 101, 1000 - i])), meta: { source: '测试行情', adjustment: '不复权', dataEnd: recordDates.at(-1) } };
-    return jsonResponse(value);
-  }), { $, window } = ui;
-  await waitFor(() => $('.chart-svg [data-record-type="high"]'));
-  assert.deepEqual([...window.document.querySelectorAll('.record-period')].map(input => Number(input.dataset.recordPeriod)), [3, 5, 10, 20, 30, 60, 120, 240]);
-  const change = (period, checked) => {
-    const input = $(`.record-period[data-record-period="${period}"]`);
-    input.checked = checked; input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    return jsonResponse({ ...stocks[0], bars: recordDates.map((date, i) => [date, '15:00', 100, i ? 100 + i : 150, i ? 50 - i : 1, 100, 1000 - i]),
+      meta: { period: 'day', source: '测试行情', adjustment: '不复权', dataEnd: recordDates.at(-1) } });
   };
-  change(3, true); change(10, true); change(30, true); change(120, true); change(240, true); change(5, false); change(20, false); change(60, false);
+  const storage = { 'kline30.page-preferences.v1': JSON.stringify({ version: 1, year, stock: '000001', period: 'day', adjustment: 'none', view: 'chart' }) };
+  const ui = setup(t, fixture, undefined, storage), { $, window } = ui;
+  await waitFor(() => $('.chart-svg [data-record-type="high"]'));
+  const range = (type, bound, value) => {
+    const input = $(`.record-range[data-record-range-type="${type}"][data-record-range-bound="${bound}"]`);
+    input.value = value; input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  range('low', 'min', 5); range('low', 'max', 20);
   $('.range-preset[data-days="5"]').click();
-  await waitFor(() => $('[data-record-type="high"]').dataset.recordPeriod === '30' && $('[data-record-label="high"]'));
-  for (const type of ['high', 'low']) {
-    const label = $(`[data-record-label="${type}"]`);
-    assert.equal(label.textContent, '30');
-    assert.equal(label.getAttribute('aria-label'), '30日' + (type === 'high' ? '新高' : '新低'));
-    assert.equal($(`[data-record-type="${type}"]`).getAttribute('fill-opacity'), '0.14');
+  const day = recordDates.at(-1), band = type => $(`[data-record-type="${type}"][data-record-day="${day}"]`);
+  const label = type => $(`[data-record-label="${type}"][data-record-label-day="${day}"]`);
+  await waitFor(() => label('high')?.textContent === '37' && label('low')?.textContent === '20');
+  assert.equal(label('high').getAttribute('aria-label'), '37日新高');
+  assert.equal(label('low').textContent, '20');
+  assert.equal(label('low').getAttribute('aria-label'), '20日新低');
+  assert.equal(band('high').getAttribute('fill-opacity'), String(indicators.recordOpacity(37)));
+  assert.equal(band('low').getAttribute('fill-opacity'), '0.1');
+  assert.equal(label('volumeLow').textContent, '20');
+  for (const type of ['high', 'low', 'volumeLow']) {
+    assert.equal(Number(label(type).getAttribute('y')), Number(band(type).getAttribute('y')) + (type === 'low' ? Number(band(type).getAttribute('height')) - 4 : 13));
+    assert.equal(label(type).parentNode.compareDocumentPosition(band(type).parentNode) & window.Node.DOCUMENT_POSITION_PRECEDING, window.Node.DOCUMENT_POSITION_PRECEDING);
   }
-  assert.equal($('[data-record-label="volumeLow"]').textContent, '30');
-  for (const label of window.document.querySelectorAll('[data-record-label]')) {
-    const band = $(`rect[data-record-day="${label.dataset.recordLabelDay}"][data-record-type="${label.dataset.recordLabel}"]`);
-    const isLow = label.dataset.recordLabel === 'low';
-    assert.equal(Number(label.getAttribute('y')), Number(band.getAttribute('y')) + (isLow ? Number(band.getAttribute('height')) - 4 : 13));
-    assert.equal(label.parentNode.compareDocumentPosition(band.parentNode) & window.Node.DOCUMENT_POSITION_PRECEDING, window.Node.DOCUMENT_POSITION_PRECEDING);
+  $('[data-bar-index="38"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.match($('.tooltip').textContent, /37日新高.*20日新低/);
+  const input = $('.record-range[data-record-range-type="high"][data-record-range-bound="min"]');
+  for (const invalid of ['', '0', '3.5', '241']) {
+    input.value = invalid; input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.match($('.record-range-status').textContent, /1—240/);
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(label('high').textContent, '37');
+    assert.equal(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3')).records.priceRanges.high.min, 3);
   }
-  $('[data-bar-index="319"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  assert.match($('.tooltip').textContent, /新高：3\/10\/30日/);
-  assert.match($('.tooltip').textContent, /新低：3\/10\/30日/);
-  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3')).records.periods, [3, 10, 30, 120, 240]);
-  $('.scheme-name').value = '扩展周期背景'; $('.scheme-save').click();
+  range('high', 'min', 3); range('high', 'max', 30);
+  await waitFor(() => label('high').textContent === '30');
+  range('high', 'min', 31);
+  assert.match($('.record-range-status').textContent, /最小周期不得大于最大周期/);
+  range('high', 'min', 3);
+  $('.scheme-name').value = '实际新高新低范围'; $('.scheme-save').click();
   $('.indicator-reset').click(); $('.scheme-restore').click();
-  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $('[data-record-type="high"]')?.dataset.recordPeriod === '30');
-  assert.deepEqual([...window.document.querySelectorAll('.record-period:checked')].map(input => Number(input.dataset.recordPeriod)), [3, 10, 30, 120, 240]);
-  change(30, false);
-  await waitFor(() => $('[data-record-type="high"]').dataset.recordPeriod === '10');
-  assert.equal($('[data-record-label="high"]').textContent, '10');
-  assert.equal($('[data-record-type="high"]').getAttribute('fill-opacity'), '0.07');
-  assert.deepEqual([...window.document.querySelectorAll('.record-depth-chip')].map(node => Number(node.dataset.recordDepthPeriod)), [3, 10, 120, 240]);
-  change(10, false);
-  await waitFor(() => $('[data-record-type="high"]').dataset.recordPeriod === '3');
-  assert.equal($('[data-record-label="high"]').textContent, '3');
-  assert.equal($('[data-record-label="low"]').textContent, '3');
-  assert.equal($('[data-record-type="high"]').getAttribute('fill-opacity'), '0.02');
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && label('high')?.textContent === '30');
+  assert.equal(label('low').textContent, '20');
+  const saved = savedPreferences(ui), reopened = setup(t, fixture, undefined, saved);
+  await waitFor(() => reopened.$(`[data-record-label="high"][data-record-label-day="${day}"]`)?.textContent === '30');
+  assert.equal(reopened.$('.record-range[data-record-range-type="low"][data-record-range-bound="min"]').value, '5');
+  range('high', 'min', 31);
+  range('high', 'max', 40);
+  await waitFor(() => label('high')?.textContent === '37');
+  range('high', 'min', 38);
+  await waitFor(() => !band('high'));
+  assert.equal(label('low').textContent, '20');
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
+test('price background units and counts follow all eight chart periods and do not reuse daily volume signals', async t => {
+  const ui = setup(t, allTimeframesFixture), { $, window } = ui;
+  window.Element.prototype.getBoundingClientRect = () => ({ width: 1440, height: 440, left: 0, top: 0, right: 1440, bottom: 440 });
+  await waitFor(() => $('.stock-view'));
+  for (const period of ['5', '15', '30', '60', '120', 'day', 'week', 'month']) {
+    $(`.chart-period-button[data-period="${period}"]`).click();
+    await waitFor(() => $('.chart-period-button[aria-pressed="true"]')?.dataset.period === period && $('#app').getAttribute('aria-busy') === 'false' && $('.chart-svg [data-record-type="high"]'));
+    $('.range-preset[data-days="1"]').click();
+    await waitFor(() => $('[data-record-label="high"]'));
+    const unit = indicators.recordUnit(period);
+    assert.equal($('.record-price-unit').textContent, unit === '日' ? '交易日' : unit);
+    assert.match($('[data-record-label="high"]').getAttribute('aria-label'), new RegExp(unit + '新高$'));
+    assert.equal($('.chart-svg [data-record-type="volumeHigh"]'), null);
+    assert.equal($('.chart-svg [data-record-type="low"]'), null);
+  }
   assert.deepEqual(ui.errors, []);
 });
