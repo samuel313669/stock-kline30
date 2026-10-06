@@ -12,7 +12,7 @@ const {
 test('marker sources include main markets, concepts and styles with searchable category selection', async t => {
   const ui = setup(t, referenceFixture), { $, window } = ui;
   await waitFor(() => $('.marker-status').textContent.includes('个触发日'));
-  assert.equal(window.document.querySelectorAll('.marker-main-indices input').length, 5);
+  assert.equal(window.document.querySelectorAll('.marker-main-indices [data-marker-board]').length, 5);
   for (const id of ['sh:000001', 'sz:399001', 'bj:899050']) {
     const input = $(`.marker-main-indices [data-marker-board="${id}"]`);
     input.checked = true; input.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -44,6 +44,98 @@ test('marker sources include main markets, concepts and styles with searchable c
   assert.deepEqual(saved().boardIds, []);
   assert.equal(window.document.querySelectorAll('[data-reference-marker-date]').length, 0);
   assert.deepEqual(ui.errors, []);
+});
+
+test('fresh independent thresholds default to five percent up/down and seven percent amplitude', async t => {
+  const ui = setup(t, referenceFixture, null), { $, window } = ui;
+  await waitFor(() => $('.marker-status').textContent.includes('个触发日'));
+  for (const group of window.document.querySelectorAll('.marker-independent-conditions')) {
+    assert.equal(group.querySelector('[data-marker-value="up"]').value, '5');
+    assert.equal(group.querySelector('[data-marker-value="down"]').value, '5');
+    assert.equal(group.querySelector('[data-marker-value="amplitude"]').value, '7');
+    assert.ok([...group.querySelectorAll('[data-marker-trigger]')].every(input => input.checked));
+  }
+  const body = ui.requests.filter(req => req.route === '/api/board-indices/markers').at(-1).body;
+  assert.deepEqual(body.thresholds, { up: 5, down: 5, amplitude: 7 });
+  for (const category of ['行业', '概念', '风格']) assert.deepEqual(body.categoryThresholds[category], body.thresholds);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('individual indices and sector categories use independent thresholds and persist in preferences and schemes', async t => {
+  const preferences = { enabled: true, sourceMode: 'manual', boardIds: ['sz:399006', 'sh:000680', 'sh:881001', 'sh:880501', 'sh:880801'], thresholds: {
+    up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 }
+  } };
+  const ui = setup(t, referenceFixture, preferences), { $, window } = ui;
+  await waitFor(() => $('.marker-status').textContent.includes('个触发日'));
+  const edit = (attribute, id, key, value) => {
+    const input = $(`[${attribute}="${id}"] [data-marker-value="${key}"]`);
+    input.value = String(value); input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+  const body = () => ui.requests.filter(req => req.route === '/api/board-indices/markers').at(-1).body;
+  const datesShown = () => [...window.document.querySelectorAll('[data-reference-marker-date]')].map(node => node.dataset.referenceMarkerDate);
+  const calls = ui.requests.filter(req => req.route === '/api/board-indices/markers').length;
+  edit('data-marker-threshold-board', 'sz:399006', 'up', 6);
+  edit('data-marker-threshold-board', 'sh:000680', 'down', 7);
+  edit('data-marker-threshold-category', '行业', 'up', 9);
+  edit('data-marker-threshold-category', '概念', 'up', 3);
+  edit('data-marker-threshold-category', '风格', 'amplitude', 9);
+  await waitFor(() => $('.marker-status').textContent.includes('按指数 / 分类独立阈值') && body().categoryThresholds['行业'].up === 9);
+  assert.equal(ui.requests.filter(req => req.route === '/api/board-indices/markers').length, calls + 1);
+  assert.deepEqual(body().boardThresholds['sz:399006'], { up: 6, down: 5, amplitude: null });
+  assert.deepEqual(body().boardThresholds['sh:000680'], { up: 5, down: 7, amplitude: null });
+  assert.deepEqual(body().categoryThresholds['概念'], { up: 3, down: 5, amplitude: null });
+  assert.equal(body().categoryThresholds['风格'].amplitude, null);
+  assert.equal(body().thresholds.up, 5); assert.equal(body().thresholds.down, 5);
+  await waitFor(() => datesShown().length === 2);
+  assert.deepEqual(datesShown(), [dates[4], dates[5]]);
+  assert.match($(`[data-reference-marker-date="${dates[4]}"] title`).textContent, /阈值：上涨 > 3%/);
+  const styleTrigger = $('[data-marker-threshold-category="风格"] [data-marker-trigger="amplitude"]');
+  styleTrigger.checked = true; styleTrigger.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => body().categoryThresholds['风格'].amplitude === 9);
+  const saved = savedPreferences(ui), reopened = setup(t, referenceFixture, null, saved);
+  await waitFor(() => reopened.$('.marker-status').textContent.includes('个触发日'));
+  assert.equal(reopened.$('[data-marker-threshold-board="sz:399006"] [data-marker-value="up"]').value, '6');
+  assert.equal(reopened.$('[data-marker-threshold-category="行业"] [data-marker-value="up"]').value, '9');
+  assert.equal(reopened.$('[data-marker-threshold-category="概念"] [data-marker-value="up"]').value, '3');
+  assert.equal(reopened.$('[data-marker-threshold-category="风格"] [data-marker-value="amplitude"]').value, '9');
+  $('.scheme-name').value = '独立参考阈值'; $('.scheme-save').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('已保存'));
+  edit('data-marker-threshold-board', 'sz:399006', 'up', 2);
+  edit('data-marker-threshold-category', '行业', 'up', 2);
+  await waitFor(() => body().boardThresholds['sz:399006'].up === 2);
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复'));
+  assert.equal($('[data-marker-threshold-board="sz:399006"] [data-marker-value="up"]').value, '6');
+  assert.equal($('[data-marker-threshold-category="行业"] [data-marker-value="up"]').value, '9');
+  $('.marker-reset-thresholds').click();
+  await waitFor(() => $('.marker-status').textContent.includes('振幅 > 7%'));
+  assert.deepEqual(body().boardThresholds, {});
+  for (const category of ['行业', '概念', '风格']) assert.deepEqual(body().categoryThresholds[category], { up: 5, down: 5, amplitude: 7 });
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
+test('invalid individual thresholds clear old markers without saving invalid values and late results stay discarded', async t => {
+  const fixture = referenceFixture; let release, block = false;
+  const ui = setup(t, req => {
+    const response = fixture(req);
+    if (req.route === '/api/board-indices/markers' && block) { block = false; return new Promise(resolve => { release = () => resolve(response); }); }
+    return response;
+  }), { $, window } = ui;
+  await waitFor(() => $('.marker-status').textContent.includes('个触发日'));
+  const input = $('[data-marker-threshold-board="sz:399006"] [data-marker-value="up"]');
+  const edit = value => { input.value = value; input.dispatchEvent(new window.Event('input', { bubbles: true })); };
+  block = true; edit('4'); await waitFor(() => release);
+  edit('8'); await waitFor(() => $('.marker-status').textContent.includes('个触发日') && !documentDate(dates[2]));
+  release(); await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(documentDate(dates[2]), null);
+  edit(''); assert.match($('.marker-status').textContent, /非负有限的上涨/);
+  await waitFor(() => !ui.$('[data-reference-marker-date]'));
+  const saved = JSON.parse(window.localStorage.getItem('kline30.chart-reference-markers.v1'));
+  assert.equal(saved.boardThresholds['sz:399006'].up.value, 8);
+  assert.equal(saved.thresholds.up.value, 5);
+  edit('6'); await waitFor(() => $('.marker-status').textContent.includes('个触发日'));
+  assert.deepEqual(ui.errors, []);
+  function documentDate(date) { return $(`[data-reference-marker-date="${date}"] title`)?.textContent.includes('创业板指') ? $(`[data-reference-marker-date="${date}"]`) : null; }
 });
 
 test('exchange filters include major indices in search and bulk selection while excluding industry baskets', async t => {

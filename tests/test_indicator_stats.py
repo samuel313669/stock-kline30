@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from unittest.mock import patch
 
-from indicator_stats import IndicatorStats
+from indicator_stats import IndicatorStats, unpacked
 from market_data import DataError, MarketData, TZ
 from market_stats import MarketStats, StatsNotReady
 from server import make_handler
@@ -80,6 +80,69 @@ class IndicatorStatisticsTests(unittest.TestCase):
         ma = next(row for row in earlier['summary'] if row['id'] == 'sma')
         self.assertEqual((ma['eligible'], ma['counts']['bull'], ma['counts']['bear']), (2, 1, 1))
 
+    def test_daily_breadth_excludes_missing_dates_and_first_closes_and_caches_queries(self):
+        job = self.build(metricIds=['record:3', 'sma'], consumer='chart-markers')
+        self.assertNotIn('dailyBreadth', self.query(job))
+        with patch('indicator_stats.unpacked', wraps=unpacked) as decode:
+            result = self.query(job, dailyBreadth=True, days=0)
+            self.assertGreater(decode.call_count, 0)
+        daily = result['dailyBreadth']
+        self.assertEqual((daily[0]['eligible'], daily[0]['upRate'], daily[0]['downRate']), (0, None, None))
+        self.assertEqual((daily[1]['eligible'], daily[1]['up'], daily[1]['down'], daily[1]['flat']), (2, 1, 1, 0))
+        self.assertEqual((daily[1]['upRate'], daily[1]['downRate'], daily[1]['scopeTotal']), (50, 50, 3))
+        self.assertEqual((daily[-1]['eligible'], daily[-1]['upRate'], daily[-1]['downRate'], daily[-1]['unavailable']), (1, 100, 0, 2))
+        with patch('indicator_stats.unpacked', wraps=unpacked) as decode:
+            self.assertEqual(self.query(job, dailyBreadth=True, days=0)['dailyBreadth'], daily)
+            self.assertEqual(decode.call_count, 0, 'repeat daily queries should not unpack every stock again')
+        self.write(1, [1000] * 6)
+        with self.assertRaises(StatsNotReady):
+            self.query(job, dailyBreadth=True)
+
+    def test_daily_breadth_respects_scope_and_trend_range_and_rejects_invalid_switches(self):
+        job = self.build()
+        scoped = self.query(job, dailyBreadth=True, codes=['000001'], start=self.days[1], end=self.days[3])['dailyBreadth']
+        self.assertEqual([row['date'] for row in scoped], self.days[1:4])
+        self.assertTrue(all(row['eligible'] == row['scopeTotal'] == 1 and row['upRate'] == 100 for row in scoped))
+        self.assertEqual(self.query(job, dailyBreadth=True, codes=[])['dailyBreadth'], [])
+        for switch in (1, 'true', None, []):
+            with self.subTest(switch=switch), self.assertRaisesRegex(DataError, '布尔'):
+                self.query(job, dailyBreadth=switch)
+
+    def test_daily_breadth_uses_adjusted_closes_and_never_counts_missing_factors(self):
+        self.write(1, [2000, 1000, 1000, 1000, 1000, 1000])
+        self.manager.factor_fetcher = lambda day: {self.stocks[0]['code']: 1. if day == self.days[0] else 2.}
+        adjusted = self.build(adjust='qfq')
+        daily = self.query(adjusted, dailyBreadth=True)['dailyBreadth']
+        self.assertEqual((daily[1]['eligible'], daily[1]['up'], daily[1]['down'], daily[1]['flat']), (1, 0, 0, 1))
+        self.assertEqual((daily[1]['upRate'], daily[1]['downRate'], daily[1]['unavailable']), (0, 0, 2))
+        self.assertTrue(any('复权因子' in row['reason'] for row in self.query(adjusted)['coverage']['issues']))
+        raw = self.build(adjust='none', codes=['000001'])
+        daily = self.query(raw, dailyBreadth=True)['dailyBreadth']
+        self.assertEqual((daily[1]['down'], daily[1]['downRate']), (1, 100))
+
+    def test_week_month_daily_breadth_retains_every_day_in_the_period_and_obeys_cutoff(self):
+        for period in ('week', 'month'):
+            with self.subTest(period=period):
+                job = self.build(period=period, codes=['000001'], at=self.days[3] + ' 15:00')
+                result = self.query(job, dailyBreadth=True, days=0)
+                self.assertEqual([row['date'] for row in result['dailyBreadth']], self.days[:4])
+                self.assertEqual(result['at'], self.days[3] + ' 15:00')
+                self.assertEqual(result['dailyBreadth'][-1]['upRate'], 100)
+
+    def test_minute_daily_breadth_requires_closed_days_and_does_not_replace_close_with_intraday_prices(self):
+        slots = [*range(575, 691, 5), *range(785, 901, 5)]
+        self.file(1, True).write_bytes(b''.join(minute(dt.date.fromisoformat(day), slot, (close, close + 1, close - 1, close), 100)
+                                              for day, close in zip(self.days, [10, 11, 12, 13, 14, 15]) for slot in slots))
+        for period in ('5', '15', '30', '60', '120'):
+            with self.subTest(period=period):
+                job = self.build(period=period, codes=['000001'], at=self.days[-1] + ' 14:00')
+                daily = self.query(job, dailyBreadth=True, days=0)['dailyBreadth']
+                self.assertEqual([row['date'] for row in daily], self.days[:-1])
+                self.assertEqual(daily[0]['eligible'], 0)
+                self.assertTrue(all(row['upRate'] == 100 for row in daily[1:]))
+                closed = self.build(period=period, codes=['000001'], at=self.days[-1] + ' 15:00')
+                self.assertEqual(self.query(closed, dailyBreadth=True)['dailyBreadth'][-1]['date'], self.days[-1])
+
     def test_scope_empty_scope_and_search_do_not_change_summary_denominator(self):
         job = self.build()
         result = self.query(job, codes=['000001'])
@@ -105,6 +168,119 @@ class IndicatorStatisticsTests(unittest.TestCase):
             self.query(second)
         third = self.build(codes=['000001'])
         self.assertEqual(third['cached'], 0)
+
+    def test_marker_metrics_compute_only_requested_formulas_and_match_full_statistics(self):
+        ids = ['record:3', 'sma']
+        with patch.object(self.manager, '_exchange', wraps=self.manager._exchange) as exchange:
+            marker = self.build(metricIds=ids, consumer='chart-markers')
+        self.assertEqual(exchange.call_count, 2)
+        for call in exchange.call_args_list:
+            self.assertEqual(set(call.args[1]['metricIds']), set(ids))
+        batched = self.query(marker, metric='record:3', metricIds=ids, days=0)
+        self.assertEqual({row['id'] for row in marker['metrics']}, set(ids))
+        full = self.build()
+        for metric in ids:
+            expected = self.query(full, metric=metric, days=0)
+            self.assertEqual([row for row in batched['series'] if row['id'] == metric], expected['series'])
+            self.assertEqual(batched['coverage'], expected['coverage'])
+        with self.assertRaises(DataError):
+            self.query(marker, metric='macd')
+
+    def test_markers_reuse_full_result_cache_and_metric_selection_is_canonical(self):
+        full = self.build()
+        with patch.object(self.manager, '_exchange', wraps=self.manager._exchange) as exchange:
+            marker = self.build(metricIds=['sma', 'record:3'], consumer='chart-markers')
+        self.assertEqual(marker['cached'], 2)
+        self.assertEqual(exchange.call_count, 0)
+        same = self.build(metricIds=['record:3', 'sma'], consumer='chart-markers')
+        self.assertEqual(marker['id'], same['id'])
+        changed = self.build(metricIds=['record:3', 'macd'], consumer='chart-markers')
+        self.assertNotEqual(changed['id'], marker['id'])
+        self.assertEqual(changed['cached'], 2)
+        self.assertGreater(len(full['metrics']), len(changed['metrics']))
+        with closing(self.manager._connect()) as db:
+            from indicator_stats import unpacked
+            entry = self.manager.snapshots[marker['id']]['entries']['000001']
+            stored = unpacked(db.execute('SELECT payload FROM results WHERE id=?', (entry['result'],)).fetchone()[0])
+        self.assertEqual(set(stored['states']), {'sma', 'record:3'})
+
+    def test_selected_metrics_reject_invalid_lists_for_jobs_and_queries(self):
+        job = self.build()
+        for value in (None, [], 'sma', [True], ['missing'], ['sma', 'record:20']):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(DataError, '指标列表'):
+                    self.build(metricIds=value)
+                with self.assertRaisesRegex(DataError, '指标列表'):
+                    self.query(job, metricIds=value)
+
+    def test_batched_trends_validate_source_twice_instead_of_once_per_metric(self):
+        job = self.build()
+        with patch.object(self.manager, '_assert_current', wraps=self.manager._assert_current) as validate:
+            result = self.query(job, metricIds=['record:3', 'sma'], days=0)
+        self.assertEqual(validate.call_count, 2)
+        for metric in ('record:3', 'sma'):
+            self.assertEqual([row for row in result['series'] if row['id'] == metric], self.query(job, metric=metric, days=0)['series'])
+
+    def test_daily_raw_cache_survives_restart_and_invalidates_when_prices_change(self):
+        first = self.build(codes=['000001'], metricIds=['record:3', 'sma'])
+        with patch.object(self.provider, '_daily_rows', wraps=self.provider._daily_rows) as read:
+            self.build(codes=['000001'], metricIds=['record:3', 'sma'], refresh=True)
+        self.assertEqual(read.call_count, 0)
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        with patch.object(self.provider, '_daily_rows', wraps=self.provider._daily_rows) as read:
+            restarted = self.build(codes=['000001'], metricIds=['record:3', 'sma'])
+        self.assertEqual(read.call_count, 0)
+        self.assertEqual(restarted['cached'], 1)
+        self.assertEqual(first['dataEnd'], restarted['dataEnd'])
+        self.write(1, [1000, 1100, 1200, 1300, 1400, 1600])
+        with patch.object(self.provider, '_daily_rows', wraps=self.provider._daily_rows) as read:
+            updated = self.build(codes=['000001'], metricIds=['record:3', 'sma'])
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(updated['cached'], 0)
+
+    def test_minute_raw_cache_preserves_partial_coverage_and_refreshes_at_next_record(self):
+        self.file(1, True).write_bytes(b''.join(minute(dt.date.fromisoformat(self.days[-1]), slot, (10, 11, 9, 10.5), 100)
+                                              for slot in range(575, 691, 5)))
+        self.clock = dt.datetime(2026, 1, 12, 10, 5, tzinfo=TZ)
+        first = self.build(codes=['000001'], period='30', metricIds=['record:3', 'sma'])
+        self.clock = self.clock.replace(minute=6)
+        import indicator_stats
+        with patch('indicator_stats.read_minute_bars', wraps=indicator_stats.read_minute_bars) as read:
+            repeated = self.build(codes=['000001'], period='30', metricIds=['record:3', 'sma'], refresh=True)
+        self.assertEqual(read.call_count, 0)
+        self.assertEqual(self.query(repeated)['coverage']['incompleteBars'], 1)
+        self.assertEqual(self.manager.snapshots[repeated['id']]['recheckAt'], '2026-01-12 10:10')
+        self.clock = self.clock.replace(minute=30)
+        with patch('indicator_stats.read_minute_bars', wraps=indicator_stats.read_minute_bars) as read:
+            updated = self.build(codes=['000001'], period='30', metricIds=['record:3', 'sma'])
+        self.assertEqual(read.call_count, 1)
+        self.assertNotEqual(first['dataEnd'], updated['dataEnd'])
+        self.assertEqual(self.query(updated)['coverage']['incompleteBars'], 0)
+
+    def test_raw_cache_does_not_use_future_prices_for_earlier_historical_cutoffs(self):
+        for period in ('day', 'week', 'month', '30'):
+            with self.subTest(period=period):
+                if period == '30':
+                    self.file(1, True).write_bytes(b''.join(minute(dt.date.fromisoformat(day), slot, (10, 11, 9, 10.5), 100)
+                                                          for day in self.days for slot in range(575, 691, 5)))
+                latest = self.build(codes=['000001'], period=period, at='2026-01-12 15:00')
+                earlier = self.build(codes=['000001'], period=period, at='2026-01-07 15:00')
+                self.assertEqual(earlier['dataEnd'], '2026-01-07 ' + ('11:30' if period == '30' else '15:00'))
+                self.assertNotEqual(latest['dataEnd'], earlier['dataEnd'])
+
+    def test_minute_raw_cache_reuses_finished_source_when_clock_advances_after_close(self):
+        self.file(1, True).write_bytes(b''.join(minute(dt.date.fromisoformat(self.days[-1]), slot, (10, 11, 9, 10.5), 100)
+                                              for slot in range(575, 691, 5)))
+        first = self.build(codes=['000001'], period='30')
+        self.clock += dt.timedelta(minutes=1)
+        import indicator_stats
+        with patch('indicator_stats.read_minute_bars', wraps=indicator_stats.read_minute_bars) as read:
+            updated = self.build(codes=['000001'], period='30', refresh=True)
+        self.assertEqual(read.call_count, 0)
+        self.assertEqual(updated['cached'], 1)
+        self.assertEqual(first['dataEnd'], updated['dataEnd'])
 
     def test_historical_values_and_exports_include_full_matching_set(self):
         job = self.build()

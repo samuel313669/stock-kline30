@@ -335,7 +335,9 @@
   const signed = value => (value > 0 ? "+" : "") + (Math.abs(value) < .005 ? 0 : value).toFixed(2);
   const markerSourceText = source => source.name + " " + signed(source.change) + "%"
     + (Number.isFinite(source.amplitude) ? " · 振幅 " + source.amplitude.toFixed(2) + "%" : "")
-    + (source.reasons?.length ? "（" + source.reasons.map(key => ({ up: "上涨", down: "下跌", amplitude: "振幅" })[key]).join("、") + "触发）" : "");
+    + (source.reasons?.length ? "（" + source.reasons.map(key => ({ up: "上涨", down: "下跌", amplitude: "振幅" })[key]).join("、") + "触发）" : "")
+    + (source.thresholds ? " · 阈值：" + Object.entries(source.thresholds).filter(([, value]) => value !== null)
+      .map(([key, value]) => ({ up: "上涨", down: "下跌", amplitude: "振幅" })[key] + " > " + value + "%").join(" / ") : "");
   const percent = value => value === null ? "—" : value.toFixed(2) + "%";
   const normalizeSearch = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
   const matchesSearch = (texts, query) => texts.some(text => normalizeSearch(text).includes(query));
@@ -890,6 +892,7 @@
         <div class="section-heading chart-heading"><h3>价格走势</h3><div class="chart-main-shortcuts indicator-strip" role="group" aria-label="主图指标（可叠加）">${Object.entries(mainLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-overlay="${key}" aria-pressed="false" title="${escapeHTML(indicators.overlayNames[key] || "纯K线（无叠加）")}">${label}</button>`).join("")}</div><div class="chart-view-actions"><button class="btn" type="button" data-chart-parameters>参数</button><div class="chart-reference-controls" role="group" aria-label="竖线显示"><button class="btn" type="button" data-chart-references="indices" aria-pressed="false">指数竖线</button><button class="btn" type="button" data-chart-references="industries" aria-pressed="false">行业竖线</button></div><button class="btn trading-chart-expand" type="button" aria-expanded="false">展开K线</button><details class="chart-key"><summary>图例</summary><div class="chart-legend"><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span title="涨跌幅条件达标时按当日涨跌幅着色，幅度越大越深；多来源优先涨跌幅达标来源"><i class="reference-marker-dot"></i>指数涨跌触发 · 红涨绿跌</span><span title="仅振幅达标时按来源指数当天涨跌分色：橙涨、蓝跌、紫色平盘；振幅越大越深，多来源取最大振幅"><i class="reference-amplitude-dot"></i>仅振幅触发 · 橙涨蓝跌</span><span><i class="reference-amplitude-flat-dot"></i>振幅触发 · 平盘</span></div></details></div></div>
         <div class="indicator-legend" aria-label="叠加指标图例" hidden></div>
         <div class="record-legend" aria-label="日背景图例" hidden></div><p class="period-notice section-note" ${stock.meta?.periodNotice || (period === "day" && dates.length < 480) ? "" : "hidden"}>${escapeHTML(stock.meta?.periodNotice || (period === "day" && dates.length < 480 ? "本地历史不足480日，显示已有" + dates.length + "个交易日。" : ""))}</p>
+        <div class="chart-statistics-summary" data-chart-statistics-summary aria-label="当前K线统计信息" hidden></div>
         <div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="左右方向键移动K线游标，Ctrl或Command加左右键快移10根，再加Shift快移50根；Ctrl或Command加Home和End定位首末K线；方括号切换同一时段的前后交易日；Shift加左右键平移日期窗口" aria-keyshortcuts="ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight Meta+ArrowLeft Meta+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Control+Home Control+End Meta+Home Meta+End [ ] Shift+ArrowLeft Shift+ArrowRight Escape"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}${periodLabel}K线与成交量"></svg></div><div class="sub-chart-toolbar indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-sub="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div><div class="tooltip"></div></div>
         <div class="sub-indicator-legend indicator-legend" aria-label="副图指标图例">
           <div class="sub-legend-heading"><b class="sub-legend-title"></b><span class="sub-legend-date"></span><div class="sub-legend-actions">
@@ -997,9 +1000,7 @@
         statisticsButton.setAttribute("data-chart-statistics", ""); statisticsButton.textContent = "统计标记";
         card.querySelector(".chart-reference-controls").append(statisticsButton);
       }
-      const statisticsEnabled = chartStatisticsMarkers?.getSettings().enabled || false;
-      statisticsButton.setAttribute("aria-pressed", String(statisticsEnabled));
-      statisticsButton.title = (statisticsEnabled ? "隐藏" : "显示") + "新高新低、多头空头统计信息标记";
+      syncStatisticsStatus();
       for (const button of card.querySelectorAll("[data-chart-references]")) {
         const enabled = visibility[button.dataset.chartReferences];
         button.setAttribute("aria-pressed", String(enabled));
@@ -1007,6 +1008,40 @@
         button.title = (enabled ? "隐藏" : "显示") + (button.dataset.chartReferences === "industries" ? "行业" : "指数") + "涨跌、振幅事件标记";
         button.setAttribute("aria-label", button.title);
       }
+    }
+    function syncStatisticsStatus() {
+      const enabled = chartStatisticsMarkers?.getSettings().enabled || false;
+      const state = chartStatisticsMarkers?.getStatus();
+      const button = card.querySelector("[data-chart-statistics]");
+      button.setAttribute("aria-pressed", String(enabled));
+      button.setAttribute("aria-busy", String(enabled && Boolean(state?.busy)));
+      button.title = (enabled ? "隐藏" : "显示") + "新高新低、多头空头统计信息标记" + (enabled && state?.text ? " · " + state.text : "");
+      let note = card.querySelector("[data-chart-statistics-status]");
+      if (!note) {
+        note = document.createElement("p"); note.className = "section-note chart-statistics-status";
+        note.setAttribute("data-chart-statistics-status", ""); note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
+        chartPanel.insertBefore(note, card.querySelector("[data-chart-statistics-summary]"));
+      }
+      note.hidden = !enabled;
+      note.textContent = enabled && state?.text ? "统计标记：" + state.text : "";
+      if (!enabled || state?.busy) {
+        const summary = card.querySelector("[data-chart-statistics-summary]");
+        summary.hidden = true; summary.textContent = ""; delete summary.dataset.statisticsSummaryAt;
+      }
+    }
+    function syncStatisticsSummary(bar = windowBars.findLast(row => selected.has(row.time))) {
+      const summary = card.querySelector("[data-chart-statistics-summary]");
+      const point = bar && chartStatisticsMarkers?.snapshot(bar.date, bar.time, period);
+      summary.hidden = !point;
+      if (!point) { summary.textContent = ""; delete summary.dataset.statisticsSummaryAt; return; }
+      const count = (row, key) => row.denominators[key] ? Number(row.counts[key]).toLocaleString("zh-CN") + "只" : "—（无有效样本）";
+      const values = [[`${point.lookback}根新高`, point.records, "high"], [`${point.lookback}根新低`, point.records, "low"],
+        ["多头", point.breadth, "bull"], ["空头", point.breadth, "bear"]];
+      summary.dataset.statisticsSummaryAt = bar.date + " " + bar.time;
+      summary.innerHTML = `<div class="statistics-summary-heading"><strong>统计信息 · ${escapeHTML(point.scopeLabel)}</strong><span>截至 ${escapeHTML(point.at)}</span></div>
+        <div class="statistics-summary-counts">${values.map(([label, row, key]) => `<span>${escapeHTML(label)} <b data-statistics-count="${key}">${escapeHTML(count(row, key))}</b></span>`).join("")}</div>
+        <p class="section-note">${escapeHTML(point.breadth.name)} · 新高新低有效 ${point.records.eligible}/${point.records.scopeTotal} · 多空有效 ${point.breadth.eligible}/${point.breadth.scopeTotal} · 悬停或点击K线选择日期</p>
+        <p class="section-note statistics-trigger-summary">${escapeHTML(chartStatisticsMarkers.triggerText(point))}</p>`;
     }
     syncReferenceControls();
     let visibleSubSelection = null, visibleOverlaySelection = [];
@@ -1101,6 +1136,7 @@
       if (clearKeyboard) cursorKeyboard = false;
       if (clearKeyboard) cursorTradeIds = [];
       updateSubLegend();
+      syncStatisticsSummary();
     }
     const slider = card.querySelector(".date-slider");
     const panel = card.querySelector(".slot-panel");
@@ -1595,12 +1631,27 @@
         const line = el(shape.tag, { ...shape.attrs, "pointer-events": "none", "data-reference-marker-date": day, "data-reference-marker-type": sourceType, "data-event-style": chartSettings.markerStyle }, undefined, "decoration:reference-marker:" + day + ":" + chartSettings.markerStyle);
         el("title", {}, day + " · " + marker.sources.map(markerSourceText).join("；") + " · " + referenceMarkerBasis(marker), "reference-marker-title:" + day + ":" + chartSettings.markerStyle, line);
       }
+      const statisticsGroup = el("g", { "aria-label": "统计信息标记" }, undefined, "statistics:group");
+      const markedStatisticsDates = new Set(), filterStatistics = chartStatisticsMarkers?.getSettings().trigger.enabled;
       for (const bar of windowBars) {
-        const point = chartStatisticsMarkers?.snapshot(bar.date, bar.time, period); if (!point) continue;
-        const shape = indicators.eventShape(chartSettings.markerStyle, { x: x(bar.i + (chartSettings.markerStyle === "line" ? .25 : 0)), y: PT + 21, top: PT, bottom: H - PB, color: "#c084fc", dash: true });
+        const point = chartStatisticsMarkers?.markerPoint(bar.date, bar.time, period);
+        if (!point || !selected.has(bar.time) || filterStatistics && markedStatisticsDates.has(bar.date)) continue;
+        markedStatisticsDates.add(bar.date);
+        const at = bar.date + " " + bar.time;
+        const center = x(bar.i + (chartSettings.markerStyle === "line" ? .25 : 0));
+        const shape = indicators.eventShape(chartSettings.markerStyle, { x: center, y: PT + 21, top: PT, bottom: H - PB, color: "#c084fc", dash: true });
         if (chartSettings.markerStyle === "line") { shape.attrs["stroke-width"] = 1; shape.attrs["stroke-dasharray"] = "2,3"; shape.attrs["stroke-opacity"] = .45; }
-        const node = el(shape.tag, { ...shape.attrs, "pointer-events": "none", "data-statistics-marker-at": point.at, "data-event-style": chartSettings.markerStyle }, undefined, "decoration:statistics-marker:" + point.at + ":" + chartSettings.markerStyle);
-        el("title", {}, chartStatisticsMarkers.lines(point).join(" · "), "statistics-marker-title:" + point.at + ":" + chartSettings.markerStyle, node);
+        const marker = el("g", { class: "statistics-candle-marker", "data-statistics-index": bar.i,
+          "aria-label": chartStatisticsMarkers.lines(point).join(" · ") + " · 点击固定详情" }, undefined, "statistics:marker:" + at, statisticsGroup);
+        const hitWidth = Math.min(chartSettings.markerStyle === "line" ? 10 : 14, slot * .5);
+        el("rect", { x: center - hitWidth / 2, y: chartSettings.markerStyle === "line" ? PT : PT + 14, width: hitWidth,
+          height: chartSettings.markerStyle === "line" ? H - PB - PT : 14, fill: "transparent", "pointer-events": "all",
+          "data-statistics-marker-hit": at }, undefined, "statistics:hit:" + at, marker);
+        const node = el(shape.tag, { ...shape.attrs, "data-statistics-marker-at": at, "data-event-style": chartSettings.markerStyle }, undefined, "statistics:shape:" + at + ":" + chartSettings.markerStyle, marker);
+        el("title", {}, chartStatisticsMarkers.lines(point).join(" · "), "statistics-marker-title:" + at + ":" + chartSettings.markerStyle, node);
+        if (chartSettings.markerStyle === "line") el("line", { x1: center, x2: center, y1: PT + 4, y2: PT + 16,
+          stroke: "#c084fc", "stroke-width": Math.min(2.5, Math.max(1, slot * .35)), "stroke-opacity": 1,
+          "vector-effect": "non-scaling-stroke", "data-statistics-marker-head": at }, undefined, "statistics:head:" + at, marker);
       }
       // A hard color boundary in price coordinates splits both body and wick.
       // Price-based depth is fixed across zoom levels and shared within each day.
@@ -1816,6 +1867,9 @@
       const order = [...chartNodes].filter(([key]) => key.startsWith("decoration:"));
       for (let i = order.length - 1; i >= 0; i--) svg.insertBefore(order[i][1], svg.firstChild);
       svg.insertBefore(recordGroup, svg.firstChild);
+      // Statistics need a click target above candle hit areas, below trading badges.
+      svg.appendChild(statisticsGroup);
+      for (const marker of svg.querySelectorAll(".trading-candle-marker")) svg.appendChild(marker);
       svg.appendChild(recordLabelGroup);
       svg.appendChild(dateCursor);
       if (cursorKeyboard) showChartCursor(bars[cursorBarIndex]);
@@ -1823,13 +1877,13 @@
     svg.addEventListener("mousemove", event => {
       if (drag?.active || !chartGeometry) { hideChartCursor(); return; }
       if (cursorKeyboard) return;
-      const hit = event.target.closest("[data-bar-index]");
+      const hit = event.target.closest("[data-bar-index], [data-statistics-index]");
       const svgRect = svg.getBoundingClientRect();
       const pointerX = (event.clientX - svgRect.left) / svgRect.width * chartGeometry.width;
       const pointerY = (event.clientY - svgRect.top) / svgRect.height * chartGeometry.height;
       const inside = pointerX >= chartGeometry.left && pointerX < chartGeometry.right
         && pointerY >= chartGeometry.top && pointerY <= chartGeometry.bottom;
-      const bar = hit ? bars[Number(hit.dataset.barIndex)] : inside
+      const bar = hit ? bars[Number(hit.dataset.barIndex ?? hit.dataset.statisticsIndex)] : inside
         ? windowBars[Math.floor((pointerX - chartGeometry.left) / chartGeometry.slot)] : null;
       showChartCursor(bar, event);
     });
@@ -1840,6 +1894,7 @@
       const pointedTrade = point?.target?.closest?.("[data-trading-marker], [data-trading-return]");
       if (pointedTrade) cursorTradeIds = (pointedTrade.dataset.tradingTrades || pointedTrade.dataset.tradingTrade || "").split(",").map(Number);
       cursorBarIndex = bar.i;
+      syncStatisticsSummary(bar);
       const cursorX = chartGeometry.left + (bar.i - chartGeometry.firstIndex + .5) * chartGeometry.slot;
       const labelWidth = Math.min(128, chartGeometry.right - chartGeometry.left);
       const labelX = Math.max(chartGeometry.left, Math.min(cursorX - labelWidth / 2, chartGeometry.right - labelWidth));
@@ -1914,9 +1969,9 @@
         cursorKeyboard = true; showChartCursor(bars[Number(marker.dataset.tradingIndex)], event);
         scheduleRender(); plot.focus({ preventScroll: true }); return;
       }
-      const hit = event.target.closest("[data-bar-index]");
+      const hit = event.target.closest("[data-bar-index], [data-statistics-index]");
       if (hit && !drag?.active) {
-        cursorKeyboard = true; showChartCursor(bars[Number(hit.dataset.barIndex)], event);
+        cursorKeyboard = true; showChartCursor(bars[Number(hit.dataset.barIndex ?? hit.dataset.statisticsIndex)], event);
         plot.focus({ preventScroll: true });
       }
     });
@@ -1932,6 +1987,7 @@
     card.pause = () => { hideChartCursor(); dailyReturns.pause(); };
     card.syncVisibility = () => { zoomWindow(sharedWindowDays, 1, false); dailyReturns.resume(); scheduleRender(); };
     card.syncReferenceMarkers = () => { syncReferenceControls(); scheduleRender(); };
+    card.syncStatisticsStatus = syncStatisticsStatus;
     card.setTradingResult = (value, display) => { if (value !== tradingResult) { tip.scrollTop = 0; cursorTradeIds = []; } tradingResult = value; if (display) tradingDisplay = { ...display }; scheduleRender(); };
     card.focusBar = index => {
       const bar = bars[index]; if (!bar) return;
@@ -2225,7 +2281,8 @@
   chartStatisticsMarkers = window.createChartStatisticsMarkers({ root: statisticsMarkerRoot, request: requestData,
     getScope: () => ({ codes: filteredStocks().map(stock => stock.key), label: CATEGORY_NAMES[category] + (currentGroup() ? " / " + currentGroup().name : "") + (market === "all" ? "" : " / " + ({ sh: "沪市", sz: "深市", bj: "北市" })[market]) + (search.value.trim() ? " / 搜索“" + search.value.trim() + "”" : "") }),
     getContext: () => ({ period: timeframe, adjustment, settings: chartSettings }),
-    onChange: () => app.querySelector(".stock-view")?.syncReferenceMarkers?.(), escapeHTML });
+    onChange: () => app.querySelector(".stock-view")?.syncReferenceMarkers?.(),
+    onStatus: () => app.querySelector(".stock-view")?.syncStatisticsStatus?.(), escapeHTML });
   const chartSettingsRoot = document.getElementById("chart-indicators");
   const mainLabels = { none: "纯K线", sma: "MA", ema: "EMA", wma: "WMA", gmma: "顾比均线", regression: "线性回归", boll: "布林带",
     bbi: "BBI", hma: "HMA", dema: "DEMA", tema: "TEMA", donchian: "唐奇安通道", chipCost: "筹码成本", vwma: "VWMA" };

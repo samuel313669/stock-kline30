@@ -60,7 +60,7 @@ def parse_daily(blob, cutoff, since=None):
     return [rows[day] for day in sorted(rows)]
 
 
-def thresholds_from(payload):
+def thresholds_from(payload, allow_disabled=False):
     values = payload.get("thresholds", {"up": 3, "down": 3, "amplitude": 5})
     if not isinstance(values, dict) or set(values) - {"up", "down", "amplitude"}:
         raise DataError("阈值须包含上涨、下跌或振幅数值。")
@@ -77,7 +77,7 @@ def thresholds_from(payload):
         if not valid:
             raise DataError("阈值必须是非负有限百分比；不启用的条件请设为 null。")
         thresholds[key] = Fraction(str(value))
-    if all(value is None for value in thresholds.values()):
+    if not allow_disabled and all(value is None for value in thresholds.values()):
         raise DataError("至少启用一个分割条件。")
     return thresholds
 
@@ -265,14 +265,34 @@ class BoardIndices:
         identities = payload.get("boardIds", [])
         if not isinstance(identities, list) or len(identities) > 1000 or any(not isinstance(key, str) for key in identities):
             raise DataError("请选择不超过1000个有效参考指数。")
-        if "thresholds" in payload:
-            thresholds = thresholds_from(payload)
-        else:
-            threshold = payload.get("threshold", 5)
-            thresholds = thresholds_from({"thresholds": {"up": threshold, "down": threshold}})
         catalog = {row["id"]: row for row in self.catalog()["indices"]}
         if any(key not in catalog for key in identities):
             raise DataError("竖线包含已不存在的参考指数，请刷新指数列表。")
+        board_values = payload.get("boardThresholds", {})
+        category_values = payload.get("categoryThresholds", {})
+        if not isinstance(board_values, dict) or len(board_values) > 1000 or any(key not in catalog for key in board_values):
+            raise DataError("指数独立阈值须对应不超过1000个有效参考指数。")
+        if not isinstance(category_values, dict) or set(category_values) - {"行业", "概念", "风格"}:
+            raise DataError("分类阈值只支持行业、概念、风格。")
+        board_thresholds = {key: thresholds_from({"thresholds": value}, allow_disabled=True) for key, value in board_values.items()}
+        category_thresholds = {key: thresholds_from({"thresholds": value}, allow_disabled=True) for key, value in category_values.items()}
+        if "thresholds" in payload:
+            thresholds = thresholds_from(payload, allow_disabled=bool(board_values or category_values))
+        elif "threshold" in payload:
+            threshold = payload["threshold"]
+            thresholds = thresholds_from({"thresholds": {"up": threshold, "down": threshold}})
+        else:
+            thresholds = thresholds_from({"thresholds": {"up": 5, "down": 5, "amplitude": 7}})
+        effective_thresholds = {}
+        for identity in dict.fromkeys(identities):
+            category = catalog[identity]["category"]
+            if category.startswith("行业"):
+                category = "行业"
+            effective_thresholds[identity] = board_thresholds.get(identity, category_thresholds.get(category, thresholds))
+        if identities and all(all(value is None for value in conditions.values()) for conditions in effective_thresholds.values()):
+            raise DataError("至少为一个所选指数启用上涨、下跌或振幅条件。")
+        def serialize(conditions):
+            return {key: float(value) if value is not None else None for key, value in conditions.items()}
         start = f"{year}-01-01"
         cutoff = (as_of.date() - dt.timedelta(days=as_of.hour < 15)).isoformat()
         series, boards, issues, calendar = {}, [], [], set()
@@ -298,16 +318,21 @@ class BoardIndices:
             issues.extend({**issue, "boardId": board["id"], "boardName": board["name"]} for issue in missing)
             for day, values in signals.items():
                 change = values["up"]
-                reasons = [key for key, threshold in thresholds.items()
+                conditions = effective_thresholds[board["id"]]
+                reasons = [key for key, threshold in conditions.items()
                            if threshold is not None and values[key] > threshold]
                 if reasons:
                     events.setdefault(day, []).append({"boardId": board["id"], "name": board["name"],
                                                        "code": board["code"], "change": float(change),
                                                        "amplitude": float(values["amplitude"]), "reasons": reasons,
+                                                       "thresholds": serialize(conditions),
                                                        "direction": "up" if change > 0 else "down" if change < 0 else "flat"})
         legacy_threshold = thresholds["up"] if thresholds["up"] == thresholds["down"] else None
         return {"year": year, "threshold": float(legacy_threshold) if legacy_threshold is not None else None,
-                "thresholds": {key: float(value) if value is not None else None for key, value in thresholds.items()},
+                "thresholds": serialize(thresholds),
+                "boardThresholds": {key: serialize(value) for key, value in board_thresholds.items()},
+                "categoryThresholds": {key: serialize(value) for key, value in category_thresholds.items()},
+                "effectiveThresholds": {key: serialize(value) for key, value in effective_thresholds.items()},
                 "start": start, "end": cutoff,
                 "markers": [{"date": day, "sources": events[day]} for day in sorted(events)],
                 "boards": boards, "issues": issues, "meta": {"source": "通达信指数日线", "cutoff": cutoff}}

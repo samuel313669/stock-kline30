@@ -310,7 +310,24 @@ h1 { font-size: 21px; font-weight: 600; }
 .stats-marker-controls { display: grid; gap: 10px; }
 .stats-marker-controls label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
 .stats-marker-controls select { width: 100%; min-width: 0; }
+.statistics-marker-conditions { margin: 12px 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.statistics-marker-conditions > label { display: block; margin-bottom: 10px; }
+.statistics-marker-conditions > div { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+.statistics-marker-conditions input[type="number"] { width: 70px; min-width: 0; }
+.statistics-marker-conditions .section-note { margin: 10px 0 0; }
 .statistics-marker-tip { color: #c084fc; }
+.chart-statistics-status { margin: 6px 12px; color: #c084fc; }
+.chart-statistics-summary { margin: 6px 12px 10px; padding: 10px 12px; border: 1px solid #694783; border-radius: 6px; background: #211a2c; }
+.statistics-summary-heading { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: #c084fc; }
+.statistics-summary-heading span { color: var(--muted); }
+.statistics-summary-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 7px 0; font-size: 12px; }
+.statistics-summary-counts span { color: var(--muted); }
+.statistics-summary-counts b { color: var(--text); white-space: nowrap; }
+.chart-statistics-summary .section-note { margin: 0; }
+.chart-statistics-summary .statistics-trigger-summary { margin-top: 6px; color: #c084fc; }
+@media (max-width: 620px) { .statistics-summary-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.statistics-candle-marker { cursor: pointer; }
+.chart-scroll.dragging .statistics-candle-marker { cursor: grabbing; }
 .chart-legend .reference-amplitude-dot { width: 8px; height: 12px; border-left: 2px dashed var(--reference-amplitude-up); border-right: 2px dashed var(--reference-amplitude-down); }
 .chart-legend .reference-amplitude-flat-dot { width: 0; height: 12px; border-left: 2px dashed var(--reference-amplitude-flat); }
 .gap-number { display: inline-block; min-width: 19px; margin-right: 8px; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-size: 10px; text-align: center; }
@@ -411,6 +428,18 @@ h1 { font-size: 21px; font-weight: 600; }
 .marker-conditions label { display: inline-flex; align-items: center; gap: 6px; }
 .marker-conditions input[type="number"] { width: 75px; padding: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); color: var(--text); }
 .marker-conditions input:disabled { opacity: .5; }
+.marker-index-entry { width: 100%; min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.marker-index-entry > p { margin: 0 0 6px; font-size: 12px; }
+.marker-independent-conditions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 7px; }
+.marker-threshold-cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 3px; align-items: center; font-size: 11px; }
+.marker-threshold-cell > label { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.marker-threshold-cell > input[type="number"] { width: 100%; min-width: 0; padding: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); color: var(--text); }
+.marker-threshold-cell > input:disabled { opacity: .5; }
+.marker-category-groups, .marker-selected-thresholds, .marker-unified-thresholds { margin: 10px 12px; font-size: 11px; }
+.marker-category-thresholds { margin-top: 10px; }
+.marker-category-thresholds > summary, .marker-selected-thresholds > summary, .marker-unified-thresholds > summary { cursor: pointer; color: var(--accent); }
+.workspace-tools .marker-unified-thresholds .marker-conditions { padding-left: 0; padding-right: 0; }
+.marker-reset-thresholds { margin: 0 12px; font-size: 11px; }
 .marker-status, .marker-method, .marker-issues { margin: 10px 20px; }
 .marker-method summary { cursor: pointer; }
 .marker-method p { margin-top: 8px; }
@@ -816,6 +845,7 @@ body[data-workspace-view="trading"] .stock-view .chart-panel { margin-bottom: 0;
 .chart-view-actions .btn { white-space: nowrap; }
 .chart-reference-controls { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
 [data-chart-references][aria-pressed="true"] { color: var(--accent); border-color: #426895; background: #20324a; }
+[data-chart-statistics][aria-pressed="true"] { color: #c084fc; border-color: #8f60bf; background: #302040; }
 .chart-key > summary { cursor: pointer; font-size: 11px; color: var(--muted); }
 .chart-key .chart-legend { position: absolute; top: 100%; right: 8px; z-index: 3; padding: 14px; width: min(420px, calc(100% - 16px)); border: 1px solid #426895; border-radius: 6px; background: var(--panel2); }
 .chart-main-shortcuts .text-button { font-size: 11px; padding: 5px; }

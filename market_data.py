@@ -79,22 +79,26 @@ def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30):
     blob = path.read_bytes()
     if len(blob) % 32:
         raise DataError("通达信分钟文件正在写入或不完整，请稍后重试。")
-    points = {}
+    as_of_date, as_of_minute = as_of.date(), as_of.hour * 60 + as_of.minute
+    dates, buckets, next_record = {}, {}, None
+    intervals = {minute: end for end in ends for minute in range(end - minutes + 5, end + 1, 5)}
     for packed, minute, o, h, low, c, amount, volume, reserved in struct.iter_unpack("<HHfffffII", blob):
         record_year = packed // 2048 + 2004
         if record_year != year:
             continue
-        md = packed % 2048
-        try:
-            day = dt.date(record_year, md // 100, md % 100)
-        except ValueError as exc:
-            raise DataError("通达信分钟文件含无效日期。") from exc
-        if day > as_of.date() or (day == as_of.date() and minute > as_of.hour * 60 + as_of.minute):
+        if packed not in dates:
+            md = packed % 2048
+            try:
+                day = dt.date(record_year, md // 100, md % 100)
+            except ValueError as exc:
+                raise DataError("通达信分钟文件含无效日期。") from exc
+            dates[packed] = (day, day.isoformat())
+        day, date = dates[packed]
+        if day > as_of_date or (day == as_of_date and minute > as_of_minute):
             if metadata is not None and 0 <= minute < 1440:
-                record_at = dt.datetime.combine(day, dt.time(minute // 60, minute % 60), TZ).isoformat()
-                previous = metadata["nextRecordAt"]
-                if previous is None or record_at < previous:
-                    metadata["nextRecordAt"] = record_at
+                record_at = (day, minute)
+                if next_record is None or record_at < next_record:
+                    next_record = record_at
             continue
         if not ((570 < minute <= 690) or (780 < minute <= 900)) or minute % 5:
             continue
@@ -102,11 +106,12 @@ def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30):
         o, h, low, c = prices
         if not all(math.isfinite(p) and p > 0 for p in prices) or low > min(o, c) or h < max(o, c) or low > h:
             raise DataError("通达信分钟文件含无效价格，请重新下载该股票的分钟数据。")
-        points[(day.isoformat(), minute)] = (o, h, low, c, volume)
-    buckets = {}
-    for (day, minute), values in sorted(points.items()):
-        end = next(end for end in ends if minute <= end)
-        buckets.setdefault((day, end), {})[minute] = values
+        # Assign directly to a session bucket; duplicate slots retain the last
+        # record, and sorting the buckets below also handles unordered files.
+        buckets.setdefault((date, intervals[minute]), {})[minute] = (o, h, low, c, volume)
+    if metadata is not None and next_record is not None:
+        day, minute = next_record
+        metadata["nextRecordAt"] = dt.datetime.combine(day, dt.time(minute // 60, minute % 60), TZ).isoformat()
     bars, incomplete = [], 0
     for (day, end), points_in_bar in sorted(buckets.items()):
         expected = list(range(end - minutes + 5, end + 1, 5))

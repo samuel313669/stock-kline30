@@ -120,3 +120,64 @@ class ChartMarkerTests(unittest.TestCase):
                            {'amplitude': True}, {'amplitude': -1}, {'down': float('nan')}, {'up': '5'}):
             with self.subTest(thresholds=thresholds), self.assertRaises(DataError):
                 self.boards.marker_dates({'boardIds': ['sh:000001'], 'thresholds': thresholds})
+
+    def test_index_overrides_are_independent_and_preserve_exact_comparisons(self):
+        payload = {'boardIds': ['sz:399006', 'sh:000680'], 'thresholds': {'up': 5, 'down': 5},
+                   'boardThresholds': {'sz:399006': {'up': 6, 'down': 6}, 'sh:000680': {'down': 7}}}
+        result = self.boards.marker_dates(payload)
+        self.assertEqual([row['date'] for row in result['markers']], [self.days[3]])
+        self.assertEqual([source['boardId'] for source in result['markers'][0]['sources']], ['sh:000680'])
+        self.assertEqual(result['markers'][0]['sources'][0]['thresholds'], {'up': None, 'down': 7, 'amplitude': None})
+        self.assertEqual(result['effectiveThresholds']['sz:399006'], {'up': 6, 'down': 6, 'amplitude': None})
+        payload['boardThresholds']['sh:000680']['down'] = 10
+        self.assertEqual(self.boards.marker_dates(payload)['markers'], [])  # Exactly -10% is excluded.
+
+    def test_category_thresholds_are_independent_and_index_overrides_take_priority(self):
+        self.write('sh', '880501', [10000, 10600, 10600, 10600, 10600, 10600])
+        self.write('sh', '880801', [10000, 10700, 10700, 10700, 10700, 10700])
+        payload = {'boardIds': ['sh:881001', 'sh:880501', 'sh:880801'], 'thresholds': {'up': 20},
+                   'categoryThresholds': {'行业': {'up': 7}, '概念': {'up': 5}, '风格': {'up': 7}}}
+        result = self.boards.marker_dates(payload)
+        self.assertEqual([source['boardId'] for source in result['markers'][0]['sources']], ['sh:880501'])
+        self.assertEqual(result['effectiveThresholds']['sh:881001']['up'], 7)
+        self.assertEqual(result['effectiveThresholds']['sh:880801']['up'], 7)
+        payload['boardThresholds'] = {'sh:881001': {'up': 5}, 'sh:880801': {'up': 6}}
+        result = self.boards.marker_dates(payload)
+        first = {source['boardId'] for source in result['markers'][0]['sources']}
+        self.assertEqual(first, set(payload['boardIds']))
+        self.assertEqual(result['effectiveThresholds']['sh:881001']['up'], 5)
+        self.assertEqual(result['categoryThresholds']['行业']['up'], 7)
+
+    def test_new_scope_defaults_use_five_five_seven_and_exclude_exact_amplitude(self):
+        path = self.home / 'vipdoc/sh/lday/sh000001.day'
+        path.write_bytes(daily(self.days[0], 10000)
+                         + daily(self.days[1], 10000, high=10700, low=10000)
+                         + daily(self.days[2], 10000, high=10701, low=10000)
+                         + daily(self.days[3], 10000) + daily(self.days[4], 10000))
+        for extra in ({}, {'categoryThresholds': {'行业': {'up': 5, 'down': 5, 'amplitude': 7}}}):
+            result = self.boards.marker_dates({'boardIds': ['sh:000001'], **extra})
+            self.assertEqual(result['thresholds'], {'up': 5, 'down': 5, 'amplitude': 7})
+            self.assertEqual([row['date'] for row in result['markers']], [self.days[2]])
+            self.assertEqual(result['markers'][0]['sources'][0]['reasons'], ['amplitude'])
+
+    def test_one_index_can_disable_all_conditions_without_disabling_other_indices(self):
+        payload = {'boardIds': ['sh:000680', 'sz:399006'], 'thresholds': {'up': None, 'down': None, 'amplitude': None},
+                   'boardThresholds': {'sh:000680': {'up': None, 'down': None, 'amplitude': None}, 'sz:399006': {'up': 5}}}
+        result = self.boards.marker_dates(payload)
+        self.assertEqual([row['date'] for row in result['markers']], [self.days[2]])
+        self.assertEqual(result['markers'][0]['sources'][0]['boardId'], 'sz:399006')
+        payload['boardThresholds']['sz:399006'] = {'up': None, 'down': None, 'amplitude': None}
+        with self.assertRaises(DataError):
+            self.boards.marker_dates(payload)
+
+    def test_invalid_independent_thresholds_are_rejected(self):
+        invalid = [
+            {'boardThresholds': []}, {'boardThresholds': {'../../secret': {'up': 5}}},
+            {'boardThresholds': {'sh:000001': {'up': True}}}, {'boardThresholds': {'sh:000001': {'down': -1}}},
+            {'boardThresholds': {'sh:000001': {'amplitude': float('inf')}}}, {'boardThresholds': {'sh:000001': {'up': '5'}}},
+            {'categoryThresholds': []}, {'categoryThresholds': {'地域': {'up': 5}}},
+            {'categoryThresholds': {'行业': {'other': 5}}}, {'categoryThresholds': {'风格': {'amplitude': float('nan')}}},
+        ]
+        for overrides in invalid:
+            with self.subTest(overrides=overrides), self.assertRaises(DataError):
+                self.boards.marker_dates({'boardIds': ['sh:000001'], **overrides})

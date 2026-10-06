@@ -33,15 +33,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--period', default='day', choices=['5', '15', '30', '60', '120', 'day', 'week', 'month'])
     parser.add_argument('--limit', type=int, default=0)
+    parser.add_argument('--markers', action='store_true', help='calculate only marker records and SMA breadth')
     args = parser.parse_args()
     provider = MarketData()
     provider.factors = lambda *a, **k: (_ for _ in ()).throw(AssertionError('benchmark must not request factors'))
     stocks = provider.catalog()['stocks']
     output = ROOT / '.cache/benchmarks'
     output.mkdir(parents=True, exist_ok=True)
-    cache = output / f'indicators-{args.period}-{time.time_ns()}.sqlite'
+    mode = '-markers' if args.markers else ''
+    cache = output / f'indicators-{args.period}{mode}-{time.time_ns()}.sqlite'
     manager = IndicatorStats(provider, cache)
     payload = {'period': args.period, 'adjust': 'none', 'codes': [row['key'] for row in stocks[:args.limit]] if args.limit else None}
+    if args.markers:
+        payload.update(lookbacks=[20], metricIds=['record:20', 'sma'], consumer='chart-markers')
     report = {'period': args.period, 'scope': args.limit or len(stocks), 'cache': str(cache)}
     try:
         for label in ('cold', 'warm'):
@@ -50,13 +54,14 @@ def main():
             report[label + 'Seconds'] = round(time.perf_counter() - started, 3)
             report[label + 'Cached'] = job['cached']
         started = time.perf_counter()
-        result = manager.query({'version': job['version'], 'metric': 'sma'})
+        result = manager.query({'version': job['version'], 'metric': 'sma',
+                                **({'metricIds': payload['metricIds'], 'days': 0} if args.markers else {})})
         report.update(querySeconds=round(time.perf_counter() - started, 3), times=len(result['times']), at=result['at'], coverage=result['coverage'], metrics=len(result['summary']))
         for row in result['summary']:
             if 'bull' in row['counts']:
                 assert row['counts']['bull'] + row['counts']['bear'] + row['counts']['neutral'] == row['eligible']
             assert row['eligible'] + row['unavailable'] == row['scopeTotal']
-        (output / f'indicators-{args.period}-report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+        (output / f'indicators-{args.period}{mode}-report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
         print(json.dumps({key: value for key, value in report.items() if key != 'coverage'} | {'success': report['coverage']['success']}, ensure_ascii=False), flush=True)
     finally:
         manager.close()

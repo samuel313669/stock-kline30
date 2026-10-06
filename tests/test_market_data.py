@@ -63,6 +63,34 @@ class AggregationTests(unittest.TestCase):
         with self.assertRaises(DataError):
             self.read([b"unfinished"])
 
+    def test_unordered_records_and_duplicates_preserve_all_periods_and_next_record(self):
+        next_day = self.day + dt.timedelta(days=1)
+        for period in (5, 15, 30, 60, 120):
+            with self.subTest(period=period):
+                records = [minute(day, slot) for day in (self.day, next_day)
+                           for slot in (*range(575, 691, 5), *range(785, 901, 5))]
+                # Earlier and non-trading future slots still determine when
+                # coverage must be checked again, just as in the original reader.
+                records += [minute(next_day, 572), minute(next_day, 560)]
+                records = records[::2] + list(reversed(records[1::2]))
+                records.append(minute(self.day, 600, volume=500))
+                self.path.write_bytes(b''.join(records))
+                meta = {}
+                as_of = dt.datetime(2026, 1, 5, 15, tzinfo=TZ)
+                bars, incomplete = read_minute_bars(self.path, 2026, as_of, meta, minutes=period)
+                self.assertEqual(incomplete, 0)
+                self.assertEqual(len(bars), 240 // period)
+                self.assertEqual(sum(bar[-1] for bar in bars), 5200)
+                self.assertEqual(bars[0][:2], ['2026-01-05', f'{(570 + period) // 60:02}:{(570 + period) % 60:02}'])
+                self.assertEqual(bars[-1][:2], ['2026-01-05', '15:00'])
+                self.assertEqual(meta['nextRecordAt'], '2026-01-06T09:20:00+08:00')
+
+    def test_invalid_date_in_the_current_year_is_rejected_before_filtering(self):
+        packed = (2026 - 2004) * 2048 + 231
+        self.path.write_bytes(struct.pack('<HHfffffII', packed, 600, 10, 12, 9, 11, 1000, 100, 0))
+        with self.assertRaisesRegex(DataError, '无效日期'):
+            read_minute_bars(self.path, 2026, dt.datetime(2026, 1, 5, 15, tzinfo=TZ))
+
 
 class AdjustmentTests(unittest.TestCase):
     def setUp(self):

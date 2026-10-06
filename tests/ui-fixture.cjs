@@ -184,10 +184,15 @@ function markerPayload(body) {
     { date: dates[7], sources: [{ boardId: 'sh:881001', name: '煤炭', change: 8, amplitude: 10 }] }
   ];
   const thresholds = body.thresholds || { up: body.threshold, down: body.threshold, amplitude: null };
+  const conditionsFor = source => {
+    const board = markerBoards.find(board => board.id === source.boardId);
+    const category = board?.category?.startsWith('行业') ? '行业' : board?.category;
+    return body.boardThresholds?.[source.boardId] || body.categoryThresholds?.[category] || thresholds;
+  };
   const matches = source => Object.entries({ up: source.change, down: -source.change, amplitude: source.amplitude })
-    .filter(([key, value]) => thresholds[key] !== null && thresholds[key] !== undefined && value > thresholds[key]).map(([key]) => key);
+    .filter(([key, value]) => conditionsFor(source)[key] !== null && conditionsFor(source)[key] !== undefined && value > conditionsFor(source)[key]).map(([key]) => key);
   return { markers: events.map(event => ({ ...event, sources: event.sources.filter(source => body.boardIds.includes(source.boardId) && matches(source).length)
-    .map(source => ({ ...source, reasons: matches(source) })) })).filter(event => event.sources.length),
+    .map(source => ({ ...source, reasons: matches(source), thresholds: conditionsFor(source) })) })).filter(event => event.sources.length),
     boards: markerBoards.filter(board => body.boardIds.includes(board.id)).map(board => ({ ...board, dataEnd: dates.at(-1) })), issues: [] };
 }
 function referenceFixture(req) {
