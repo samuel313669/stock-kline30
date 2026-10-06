@@ -27,7 +27,7 @@ class PeriodStatisticsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
-        self.now = dt.datetime(2026, 9, 26, 16, tzinfo=TZ)
+        self.now = dt.datetime(2026, 9, 26, 18, tzinfo=TZ)
         self.days = ['2026-01-05', '2026-01-06', '2026-01-07']
         self.previous = '2025-12-31'
         self.stocks = [dict(key=f'{i:06}', code=f'{i:06}.SZ', exchange='sz', name=f'股票{i}') for i in range(1, 8)]
@@ -221,6 +221,7 @@ class PeriodStatisticsTests(unittest.TestCase):
         self.assertTrue(job['warnings'])
         self.assertEqual(self.manager.query({})['summary']['stocks'], 2)
         self.manager.factor_fetcher = self.fetch
+        self.now += dt.timedelta(days=1)
         self.assertEqual(self.build(refresh=True)['warnings'], [])
         self.assertEqual(len(self.calls), 4)
 
@@ -231,6 +232,21 @@ class PeriodStatisticsTests(unittest.TestCase):
                 self.manager.query(payload)
         self.manager.factor_fetcher = lambda day: self.fail('Query must not use network')
         self.manager.query({})
+
+    def test_periods_use_local_cache_before_18_and_reuse_shared_evening_updates(self):
+        self.build()
+        initial_calls = len(self.calls)
+        self.now += dt.timedelta(days=1)
+        self.now = self.now.replace(hour=17, minute=59)
+        self.build(refresh=True)
+        self.assertEqual(len(self.calls), initial_calls)
+        self.now = self.now.replace(hour=18, minute=0)
+        self.build()
+        self.assertEqual(len(self.calls), initial_calls + 4)
+        restarted = PeriodStats(self.provider, self.market, self.home / 'other-periods.sqlite',
+                                factor_fetcher=lambda day: (_ for _ in ()).throw(AssertionError('duplicate bulk fetch')))
+        self.build(restarted, refresh=True)
+        self.assertEqual(restarted.query({})['summary'], self.manager.query({})['summary'])
 
     def test_unfinished_daily_bar_is_excluded(self):
         self.now = dt.datetime(2026, 1, 7, 14, tzinfo=TZ)

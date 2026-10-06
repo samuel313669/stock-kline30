@@ -22,7 +22,8 @@ from board_indices import parse_daily
 from market_data import DataError, ROOT
 from market_stats import StatsNotReady, date_range, stock_scope
 from period_metrics import period_metrics, stock_summary, difference, SUMMARY_FIELDS
-from factor_sync import fetch_day_factors
+from factor_sync import cached_day_factors, day_cache_signature, fetch_day_factors
+from factor_policy import next_update, updated_today, updates_allowed
 from search_utils import normalize_search, matches_stock
 
 SORTS = {"key", "name", "periodReturn", "amplitude", "upDays", "downDays", "flatDays",
@@ -54,7 +55,8 @@ class PeriodStats(SnapshotReader):
         current = self.market._snapshot
         return (super().snapshot_current(captured) and current is not None
                 and captured["marketVersion"] == current["version"]
-                and current["year"] == self.clock().year)
+                and current["year"] == self.clock().year
+                and (not captured.get("factorRecheckAt") or self.clock() < captured["factorRecheckAt"]))
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +76,7 @@ class PeriodStats(SnapshotReader):
             CREATE TABLE IF NOT EXISTS factors (code TEXT, date TEXT, value REAL, fetched TEXT,
                 PRIMARY KEY(code,date)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS factor_days (date TEXT PRIMARY KEY, fetched TEXT);
+            CREATE TABLE IF NOT EXISTS factor_sources (date TEXT PRIMARY KEY, signature TEXT);
         """)
         identity = "1|" + str(self.provider.home.resolve()).casefold() + "|" + str(year)
         old = db.execute("SELECT value FROM meta WHERE key='identity'").fetchone()
@@ -91,7 +94,8 @@ class PeriodStats(SnapshotReader):
             stocks = list(self.market.snapshot["stocks"].values())
             with self.lock:
                 if (self.job and self.job["marketVersion"] == context["version"]
-                        and (self.job["status"] == "running" or (self.job["status"] == "complete" and not payload.get("refresh")))):
+                        and (self.job["status"] == "running" or (self.job["status"] == "complete" and not payload.get("refresh")
+                             and self.snapshot_current(self.snapshot)))):
                     return copy.deepcopy(self.job)
                 self.snapshot = None
                 self.cache.clear()
@@ -139,7 +143,7 @@ class PeriodStats(SnapshotReader):
                     if data.get("source") != "Tushare" or data.get("code") != stock["code"]:
                         continue
                     factors = data.get("factors", {})
-                    stamp = data.get("fetchedDate", "")
+                    stamp = data.get("fetchedAt") or data.get("fetchedDate", "")
                     if not isinstance(factors, dict) or not isinstance(stamp, str):
                         continue
                     values = [(stock["code"], day, value, stamp) for day, value in factors.items()
@@ -208,30 +212,36 @@ class PeriodStats(SnapshotReader):
             self._import_factors(db, stocks, as_of.year)
             dates = [r[0] for r in db.execute("SELECT DISTINCT date FROM daily WHERE date>=? ORDER BY date",
                                               (previous or f"{as_of.year}-01-01",))]
-            self._progress(job_id, phase="同步复权因子", processed=0, total=len(dates))
+            self._progress(job_id, phase="同步复权因子" if updates_allowed(as_of) else "读取本地复权因子",
+                           processed=0, total=len(dates))
             warnings, failed = [], 0
-            today = as_of.date().isoformat()
+            directory = getattr(self.provider, "cache_dir", self.path.parent / "factors")
             for i, day in enumerate(dates):
                 self._check(job_id, context["version"])
                 stamp = db.execute("SELECT fetched FROM factor_days WHERE date=?", (day,)).fetchone()
-                if not stamp or stamp[0] != today:
+                has_cached = db.execute("SELECT 1 FROM factors WHERE date=? LIMIT 1", (day,)).fetchone()
+                source = day_cache_signature(day, directory)
+                applied = db.execute("SELECT signature FROM factor_sources WHERE date=?", (day,)).fetchone()
+                changed = source is not None and (not applied or applied[0] != source)
+                if changed or not has_cached or updates_allowed(as_of) and (not stamp or not updated_today(stamp[0], as_of)):
                     try:
-                        factors = self.factor_fetcher(day)
-                        if not isinstance(factors, dict) or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in factors.values()):
-                            raise DataError("复权因子返回无效数值。")
+                        factors, meta = cached_day_factors(day, directory, as_of, self.factor_fetcher)
                         self._check(job_id, context["version"])
                         with db:
                             # A successful snapshot replaces that date, including delisted/missing codes.
                             db.execute("DELETE FROM factors WHERE date=?", (day,))
-                            db.executemany("INSERT INTO factors VALUES (?,?,?,?)", ((code, day, value, today) for code, value in factors.items()))
-                            db.execute("INSERT OR REPLACE INTO factor_days VALUES (?,?)", (day, today))
+                            db.executemany("INSERT INTO factors VALUES (?,?,?,?)", ((code, day, value, meta["factorFetchedAt"]) for code, value in factors.items()))
+                            db.execute("INSERT OR REPLACE INTO factor_days VALUES (?,?)", (day, meta["factorFetchedAt"]))
+                            db.execute("INSERT OR REPLACE INTO factor_sources VALUES (?,?)", (day, meta["signature"]))
+                        if meta.get("factorWarning") and len(warnings) < 3:
+                            warnings.append(f"{day}：{meta['factorWarning']}")
                         failed = 0
                     except DataError as exc:
                         failed += 1
                         if len(warnings) < 3:
                             warnings.append(f"{day}：{exc}")
                         if failed >= 3:
-                            warnings.append("连续同步失败，已停止网络请求；仅使用覆盖完整的缓存因子，可点击重试。")
+                            warnings.append("连续同步失败，已停止网络请求；仅使用覆盖完整的缓存因子，下次18:00后更新。")
                             break
                 self._progress(job_id, processed=i + 1)
             data_end = db.execute("SELECT MAX(date) FROM daily WHERE date>=?", (f"{as_of.year}-01-01",)).fetchone()[0]
@@ -239,7 +249,7 @@ class PeriodStats(SnapshotReader):
             data_meta = {"source": "通达信日线 / Tushare 因子", "dataEnd": data_end,
                          "updatedAt": self.clock().isoformat(timespec="seconds"),
                          "factorFetchedAt": factor_fetched,
-                         "factorCache": bool(factor_fetched and factor_fetched != today)}
+                         "factorCache": bool(factor_fetched and not updated_today(factor_fetched, as_of))}
             db.close()
             db = None
             self._check(job_id, context["version"])
@@ -249,7 +259,8 @@ class PeriodStats(SnapshotReader):
                     self.snapshot = {"version": job_id, "marketVersion": context["version"], "year": as_of.year,
                                      "dates": context["dates"], "previous": previous,
                                      "stocks": {s["key"]: s for s in stocks}, "sources": sources,
-                                     "warnings": warnings, "cutoff": cutoff.isoformat(), "dataMeta": data_meta}
+                                     "warnings": warnings, "cutoff": cutoff.isoformat(), "dataMeta": data_meta,
+                                     "factorRecheckAt": next_update(as_of)}
                     self.job.update(status="complete", phase="区间数据已准备", warnings=warnings)
         except Cancelled:
             if db is not None:

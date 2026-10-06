@@ -141,7 +141,7 @@ class OptimizationTests(unittest.TestCase):
                 if not release.wait(5): raise RuntimeError("factor gate timed out")
             return types.SimpleNamespace(to_dict=lambda _: [dict(ts_code=code, trade_date="20260105", adj_factor=1.)])
         fake = types.SimpleNamespace(pro_api=lambda *args, **kwargs: types.SimpleNamespace(adj_factor=fetch))
-        with patch.dict(sys.modules, {"tushare": fake}), patch.dict("os.environ", {"TUSHARE_TOKEN": "fake-test-token"}), patch("market_data.now", return_value=self.fixture.as_of):
+        with patch.dict(sys.modules, {"tushare": fake}), patch.dict("os.environ", {"TUSHARE_TOKEN": "fake-test-token"}), patch("market_data.now", return_value=self.fixture.as_of.replace(hour=18)):
             with ThreadPoolExecutor(3) as pool:
                 first = pool.submit(provider.factors, "000001.SZ", 2026, {"2026-01-05"})
                 self.assertTrue(entered.wait(2))
@@ -213,7 +213,7 @@ class PeriodOptimizationTests(unittest.TestCase):
             single = fx.manager.query({**span, "codes": ["000001", "000002"]})
             self.assertEqual(row["summary"], single["summary"])
         self.assertEqual(batch["dataMeta"]["dataEnd"], fx.days[-1])
-        self.assertEqual(batch["dataMeta"]["factorFetchedAt"], fx.now.date().isoformat())
+        self.assertEqual(batch["dataMeta"]["factorFetchedAt"], fx.now.isoformat(timespec='seconds'))
 
     def test_period_export_all_pages_and_stale_factor_version(self):
         fx = self.fixture

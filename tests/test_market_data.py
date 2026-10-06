@@ -142,19 +142,20 @@ class CatalogAndCacheTests(unittest.TestCase):
 
     def test_factor_cache_identity_coverage_and_failure_fallback(self):
         provider = MarketData(home=self.root, cache_dir=self.root)
-        code, year, day = "002407.SZ", now().year, f"{now().year}-01-05"
+        clock = dt.datetime(2026, 1, 6, 18, tzinfo=TZ)
+        code, year, day = "002407.SZ", clock.year, "2026-01-05"
         cache = self.root / f"{code}-{year}.json"
-        payload = {"source": "Tushare", "code": code, "fetchedDate": now().date().isoformat(), "factors": {day: 2}}
+        payload = {"source": "Tushare", "code": code, "fetchedAt": clock.isoformat(), "fetchedDate": clock.date().isoformat(), "factors": {day: 2}}
         cache.write_text(json.dumps(payload))
-        with patch.dict("os.environ", {}, clear=True):
+        with patch.dict("os.environ", {}, clear=True), patch('market_data.now', return_value=clock):
             factors, meta = provider.factors(code, year, {day})
             self.assertEqual(factors[day], 2)
             self.assertTrue(meta["factorCache"])
             payload["fetchedDate"] = "2000-01-01"
+            payload["fetchedAt"] = "2000-01-01T18:00:00+08:00"
             cache.write_text(json.dumps(payload))
             self.assertIn("factorWarning", provider.factors(code, year, {day})[1])
-            with self.assertRaises(DataError):
-                provider.factors(code, year, {day}, refresh=True)
+            self.assertIn("factorWarning", provider.factors(code, year, {day}, refresh=True)[1])
             with self.assertRaises(DataError):
                 provider.factors(code, year, {day, f"{year}-01-06"})
             payload["code"] = "600900.SH"
@@ -175,7 +176,8 @@ class CatalogAndCacheTests(unittest.TestCase):
             calls.append(kwargs)
             return types.SimpleNamespace(to_dict=lambda mode: [{"ts_code": code, "trade_date": day.replace("-", ""), "adj_factor": 2.5}])
         fake = types.SimpleNamespace(pro_api=lambda *args, **kwargs: types.SimpleNamespace(adj_factor=fetch))
-        with patch.dict("os.environ", {"TUSHARE_TOKEN": "test-secret"}), patch.dict("sys.modules", {"tushare": fake}):
+        with patch.dict("os.environ", {"TUSHARE_TOKEN": "test-secret"}), patch.dict("sys.modules", {"tushare": fake}), \
+                patch('market_data.now', return_value=dt.datetime(year, 2, 3, 18, tzinfo=TZ)):
             self.assertEqual(provider.factors(code, year, {day})[0][day], 2.5)
             provider.factors(code, year, {day})
         self.assertEqual(len(calls), 1)

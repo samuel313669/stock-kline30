@@ -7,7 +7,7 @@ def main():
     parser = argparse.ArgumentParser(description="读取通达信目录并缓存 Tushare 复权因子")
     parser.add_argument("codes", nargs="*", default=["002407", "600900"], help="要预加载的股票代码，默认 002407 600900")
     parser.add_argument("--all", action="store_true", help="逐只预加载全部股票（耗时较长，占用 Tushare 配额）")
-    parser.add_argument("--refresh", action="store_true", help="重新获取复权因子")
+    parser.add_argument("--refresh", action="store_true", help="重新读取行情；复权因子仍按18:00后每日一次的规则更新")
     args = parser.parse_args()
     provider = MarketData()
     catalog = provider.catalog()

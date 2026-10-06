@@ -2,8 +2,76 @@
 import math
 import os
 import re
+import json
+from pathlib import Path
+import threading
 
 from market_data import DataError
+from factor_policy import CACHE_ONLY_ERROR, local_time, updated_today, updates_allowed
+from runtime_support import redact
+
+_cache_lock = threading.Lock()
+_day_locks = {}
+
+
+def day_cache_signature(day, directory):
+    try:
+        stat = (Path(directory) / "days" / f"{day}.json").stat()
+        return f"{stat.st_size}:{stat.st_mtime_ns}"
+    except FileNotFoundError:
+        return None
+
+
+def cached_day_factors(day, directory, clock, fetcher):
+    """Share one persisted evening update across statistics consumers."""
+    clock = local_time(clock)
+    path = Path(directory) / "days" / f"{day}.json"
+    with _cache_lock:
+        lock = _day_locks.setdefault(os.path.normcase(os.path.abspath(path)), threading.Lock())
+    with lock:
+        cached = {}
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        if not isinstance(cached, dict) or cached.get("source") != "Tushare" or cached.get("date") != day:
+            cached = {}
+        values = cached.get("factors")
+        valid = (isinstance(values, dict) and isinstance(cached.get("fetchedAt"), str)
+                 and all(isinstance(code, str) and re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", code)
+                         and type(v) in (int, float) and math.isfinite(v) and v > 0 for code, v in values.items()))
+        meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                "signature": day_cache_signature(day, directory)}
+        if valid and (not updates_allowed(clock) or updated_today(cached.get("fetchedAt"), clock)):
+            return values, meta
+        if not updates_allowed(clock):
+            raise DataError(CACHE_ONLY_ERROR)
+        if updated_today(cached.get("attemptedAt"), clock):
+            if valid:
+                return values, {**meta, "factorWarning": cached.get("error", "今日18:00后已尝试更新，使用有效因子缓存。")}
+            raise DataError(cached.get("error") or "今日18:00后已尝试更新复权因子，请使用有效本地缓存。")
+        stamp = clock.isoformat(timespec="seconds")
+        payload = {**(cached if valid else {}), "source": "Tushare", "date": day, "attemptedAt": stamp}
+        error = None
+        try:
+            result = fetcher(day)
+            if not isinstance(result, dict) or any(not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", code)
+                    or type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for code, v in result.items()):
+                raise DataError("复权因子返回无效数值。")
+            payload.update(fetchedAt=stamp, factors=result)
+            payload.pop("error", None)
+        except Exception as exc:
+            error = payload["error"] = redact(str(exc))[:300]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        temporary.replace(path)
+        meta["signature"] = day_cache_signature(day, directory)
+        if error:
+            if valid:
+                return values, {**meta, "factorWarning": error}
+            raise DataError(error)
+        return result, {"factorFetchedAt": stamp, "factorCache": False, "signature": meta["signature"]}
 
 
 def fetch_day_factors(day, network_gate):

@@ -10,7 +10,7 @@ import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from indicator_stats import IndicatorStats, unpacked
 from market_data import DataError, MarketData, TZ
@@ -25,7 +25,7 @@ class IndicatorStatisticsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.home = Path(self.temp.name)
-        self.clock = dt.datetime(2026, 2, 3, 16, tzinfo=TZ)
+        self.clock = dt.datetime(2026, 2, 3, 18, tzinfo=TZ)
         self.provider = MarketData(home=self.home, cache_dir=self.home / 'factors')
         self.stocks = [dict(key=f'{i:06}', code=f'{i:06}.SZ', exchange='sz', name=f'股票{i}', searchKeys=[f'gupiao{i}']) for i in range(1, 4)]
         self.provider.catalog = lambda: {'stocks': self.stocks}
@@ -426,17 +426,60 @@ class IndicatorStatisticsTests(unittest.TestCase):
         self.assertEqual([bar['adjacent'] for bar in bars], [False, False, True, True])
 
     def test_local_factor_file_changes_invalidate_adjusted_snapshots(self):
-        self.provider.factors = lambda code, year, dates: ({day: 1. for day in dates}, {})
+        self.provider.factors = lambda code, year, dates, **kwargs: ({day: 1. for day in dates}, {})
         job = self.build(codes=['000001'], adjust='qfq')
         self.query(job)
         self.provider.cache_dir.mkdir(parents=True, exist_ok=True)
         path = self.provider.cache_dir / '000001.SZ-2026.json'
         path.write_text(json.dumps({'source': 'Tushare', 'code': '000001.SZ', 'fetchedDate': self.clock.date().isoformat(),
+                                    'fetchedAt': self.clock.isoformat(),
                                     'factors': {day: 2. if index else 1. for index, day in enumerate(self.days)}}))
         with self.assertRaises(StatsNotReady):
             self.query(job)
         updated = self.build(codes=['000001'], adjust='qfq')
         self.assertEqual(updated['cached'], 0)
+
+    def test_adjusted_markers_use_local_factors_until_18_then_update_once_per_date(self):
+        fetch = Mock(wraps=self.manager.factor_fetcher)
+        self.manager.factor_fetcher = fetch
+        self.build(adjust='qfq', metricIds=['record:3', 'sma'])
+        self.assertEqual(fetch.call_count, len(self.days))
+        fetch.reset_mock()
+        self.clock += dt.timedelta(days=1)
+        self.clock = self.clock.replace(hour=17, minute=59)
+        daytime = self.build(adjust='qfq', metricIds=['record:3', 'sma'], refresh=True)
+        self.assertEqual(daytime['cached'], 2)
+        fetch.assert_not_called()
+        self.clock = self.clock.replace(hour=18, minute=0)
+        with self.assertRaises(StatsNotReady):
+            self.query(daytime)
+        evening = self.build(adjust='qfq', metricIds=['record:3', 'sma'])
+        self.assertNotEqual(evening['id'], daytime['id'])
+        self.assertEqual(fetch.call_count, len(self.days))
+        self.build(adjust='qfq', metricIds=['record:3', 'sma'], refresh=True)
+        self.assertEqual(fetch.call_count, len(self.days))
+
+    def test_before_18_missing_factors_do_not_trigger_bulk_or_single_stock_network(self):
+        self.clock = self.clock.replace(hour=17, minute=59)
+        self.manager.factor_fetcher = Mock(side_effect=AssertionError('daytime bulk network'))
+        for codes in (None, ['000001']):
+            with self.subTest(codes=codes):
+                job = self.manager.start({'period': 'day', 'adjust': 'qfq', 'codes': codes,
+                    'lookbacks': [3], 'parameters': self.params})
+                status = self.wait(job, expected='failed')
+                self.assertTrue(status['error'])
+        self.manager.factor_fetcher.assert_not_called()
+
+    def test_changed_shared_factor_cache_invalidates_and_rebuilds_adjusted_results(self):
+        job = self.build(adjust='qfq')
+        path = self.provider.cache_dir / 'days' / f'{self.days[-1]}.json'
+        payload = json.loads(path.read_text())
+        payload['factors']['000001.SZ'] = 2.
+        path.write_text(json.dumps(payload))
+        with self.assertRaises(StatsNotReady):
+            self.query(job)
+        updated = self.build(adjust='qfq')
+        self.assertEqual(updated['cached'], 1)
 
     def test_cancel_is_terminal_and_retry_reuses_completed_work(self):
         entered, release = threading.Event(), threading.Event()

@@ -15,6 +15,7 @@ import time
 import numpy as np
 from runtime_support import NetworkGate
 from search_utils import pinyin_search_keys
+from factor_policy import CACHE_ONLY_ERROR, local_time, updated_today, updates_allowed
 
 ROOT = Path(__file__).resolve().parent
 TZ = dt.timezone(dt.timedelta(hours=8))
@@ -190,7 +191,7 @@ class MarketData:
                 self._groups_signature = signature
             return self._groups
 
-    def factors(self, code, year, dates, refresh=False):
+    def factors(self, code, year, dates, refresh=False, *, as_of=None):
         cache_file = self.cache_dir / f"{code}-{year}.json"
         # Serialize factor requests and writes, deduplicating concurrent reads.
         with self._factor_lock:
@@ -199,6 +200,7 @@ class MarketData:
         if waited:
             lock.acquire()
         try:
+            clock = local_time(as_of or now())
             cached = {}
             try:
                 cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -210,8 +212,15 @@ class MarketData:
             valid = (cached.get("source") == "Tushare" and cached.get("code") == code
                      and isinstance(factors, dict) and set(dates) <= factors.keys()
                      and all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in factors.values()))
-            if valid and (not refresh or waited) and cached.get("fetchedDate") == now().date().isoformat():
+            if valid and (not updates_allowed(clock) or updated_today(cached.get("fetchedAt"), clock)):
                 return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+            if not updates_allowed(clock):
+                raise DataError(CACHE_ONLY_ERROR)
+            if updated_today(cached.get("attemptedAt"), clock):
+                if valid:
+                    return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                                     "factorWarning": cached.get("factorWarning", "今日18:00后已尝试更新，使用覆盖全部行情日期的有效因子缓存。")}
+                raise DataError(cached.get("factorWarning") or "今日18:00后已更新复权因子，但缓存未覆盖全部行情日期。")
             token = os.environ.get("TUSHARE_TOKEN") or os.environ.get("TS_TOKEN")
             failure = None
             if not token:
@@ -223,7 +232,7 @@ class MarketData:
                     start_date = min([f"{year}-01-01", *dates]).replace("-", "")
                     with self.network_gate.request():
                         table = ts.pro_api(token, timeout=20).adj_factor(
-                            ts_code=code, start_date=start_date, end_date=now().strftime("%Y%m%d"),
+                            ts_code=code, start_date=start_date, end_date=clock.strftime("%Y%m%d"),
                             fields="ts_code,trade_date,adj_factor")
                     factors = {}
                     for row in table.to_dict("records"):
@@ -233,9 +242,9 @@ class MarketData:
                         factors[f"{day[:4]}-{day[4:6]}-{day[6:]}"] = value
                     if not set(dates) <= factors.keys():
                         raise DataError("Tushare 返回的复权因子未覆盖全部行情日期；可切换不复权查看。")
-                    stamp = now().isoformat(timespec="seconds")
+                    stamp = clock.isoformat(timespec="seconds")
                     payload = {"source": "Tushare", "code": code, "fetchedAt": stamp,
-                               "fetchedDate": now().date().isoformat(), "factors": factors}
+                               "fetchedDate": clock.date().isoformat(), "attemptedAt": stamp, "factors": factors}
                     self.cache_dir.mkdir(parents=True, exist_ok=True)
                     temporary = cache_file.with_suffix(".tmp")
                     temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -243,9 +252,18 @@ class MarketData:
                     return factors, {"factorFetchedAt": stamp, "factorCache": False}
                 except Exception as exc:
                     failure = "Tushare 复权因子获取失败：" + str(exc).replace(token, "[已隐藏]")[:240]
-            if valid and not refresh:
+            # Failed attempts also survive restarts, avoiding repeated requests.
+            warning = failure or "复权因子更新失败。"
+            payload = cached if cached.get("source") == "Tushare" and cached.get("code") == code else {
+                "source": "Tushare", "code": code, "factors": {}}
+            payload.update(attemptedAt=clock.isoformat(timespec="seconds"), factorWarning=warning)
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            temporary = cache_file.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(cache_file)
+            if valid:
                 return cached["factors"], {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
-                                          "factorWarning": "Tushare 暂不可用，使用已缓存且覆盖全部行情日期的复权因子。"}
+                                          "factorWarning": warning + " 使用已缓存且覆盖全部行情日期的复权因子。"}
             raise DataError(failure)
         finally:
             lock.release()

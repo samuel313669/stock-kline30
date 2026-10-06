@@ -58,6 +58,7 @@ class DailyReturnTests(unittest.TestCase):
             self.provider.daily_returns("600900")
 
     def test_factor_fetch_extends_start_date_and_failure_does_not_use_raw_prices(self):
+        self.as_of = self.as_of.replace(hour=18)
         calls = []
         def fetch(**kwargs):
             calls.append(kwargs)

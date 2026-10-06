@@ -21,7 +21,8 @@ import zlib
 import numpy as np
 
 from csv_exports import csv_bytes
-from factor_sync import fetch_day_factors
+from factor_sync import cached_day_factors, day_cache_signature, fetch_day_factors
+from factor_policy import next_update, updated_today, updates_allowed
 from market_data import CHART_PERIODS, DataError, ROOT, TZ, adjust_bars, now, read_minute_bars
 from market_stats import StatsNotReady, stock_scope
 from runtime_support import NetworkGate, redact
@@ -86,6 +87,7 @@ class IndicatorStats:
             CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, spec TEXT, source TEXT, payload BLOB);
             CREATE INDEX IF NOT EXISTS results_spec ON results(spec);
             CREATE TABLE IF NOT EXISTS factors (code TEXT, date TEXT, value REAL, fetched TEXT, PRIMARY KEY(code,date));
+            CREATE TABLE IF NOT EXISTS factor_sources (date TEXT PRIMARY KEY, signature TEXT);
         """)
         return db
 
@@ -166,12 +168,14 @@ class IndicatorStats:
         daily = period in ("day", "week", "month")
         return self.provider.home / "vipdoc" / stock["exchange"] / ("lday" if daily else "fzline") / f"{stock['exchange']}{stock['key']}.{ 'day' if daily else 'lc5'}"
 
-    def _factor_files(self, stocks, year, adjustment):
+    def _factor_files(self, stocks, year, adjustment, factor_days=()):
         directory = getattr(self.provider, "cache_dir", None)
         if directory is None or adjustment == "none":
             return {}
-        return {str(Path(directory) / f"{stock['code']}-{factor_year}.json"): self._fingerprint(Path(directory) / f"{stock['code']}-{factor_year}.json")
-                for stock in stocks.values() for factor_year in range(year - 3, year + 1)}
+        files = [Path(directory) / f"{stock['code']}-{factor_year}.json"
+                 for stock in stocks.values() for factor_year in range(year - 3, year + 1)]
+        files.extend(Path(directory) / "days" / f"{day}.json" for day in factor_days)
+        return {str(path): self._fingerprint(path) for path in files}
 
     @staticmethod
     def _at(value, clock, period):
@@ -229,7 +233,7 @@ class IndicatorStats:
             if old and old["status"] == "complete" and not payload.get("refresh"):
                 snapshot = self.snapshots.get(old["id"])
                 if (snapshot and snapshot["fingerprints"] == fingerprints and snapshot["catalogHash"] == catalog_hash and not self._due(snapshot)
-                        and snapshot["factorFiles"] == self._factor_files(snapshot["stocks"], clock.year, adjustment)):
+                        and snapshot["factorFiles"] == self._factor_files(snapshot["stocks"], clock.year, adjustment, snapshot.get("factorDays", ()))):
                     return self.status(old["id"])
             job_id = uuid.uuid4().hex
             job = {"id": job_id, "status": "queued", "phase": "等待计算", "processed": 0, "total": len(scope),
@@ -360,7 +364,7 @@ class IndicatorStats:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if data.get("source") != "Tushare" or data.get("code") != stock["code"] or not isinstance(data.get("factors"), dict):
                     continue
-                stamp = data.get("fetchedDate", "")
+                stamp = data.get("fetchedAt") or data.get("fetchedDate", "")
                 if not isinstance(stamp, str):
                     continue
                 rows = [(stock["code"], date, value, stamp) for date, value in data["factors"].items()
@@ -377,9 +381,9 @@ class IndicatorStats:
 
     def _sync_factors(self, db, job_id, entries, stocks, config, clock):
         if config["adjust"] == "none":
-            return
+            return []
         required = {}
-        today, warnings = clock.date().isoformat(), []
+        stamp, warnings = clock.isoformat(timespec="seconds"), []
         for key, entry in entries.items():
             self._check(job_id)
             if "source" not in entry:
@@ -390,15 +394,16 @@ class IndicatorStats:
                 required.setdefault(date, set()).add(stocks[key]["code"])
             if config["codes"] is not None:
                 existing = self._factors(db, stocks[key]["code"], dates)
-                fresh = {date for date, in db.execute("SELECT date FROM factors WHERE code=? AND fetched=?", (stocks[key]["code"], today))}
-                if dates <= existing.keys() and dates <= fresh:
+                fresh = {date for date, fetched in db.execute("SELECT date,fetched FROM factors WHERE code=?", (stocks[key]["code"],))
+                         if updated_today(fetched, clock)}
+                if dates <= existing.keys() and (not updates_allowed(clock) or dates <= fresh):
                     continue
                 try:
-                    factors, meta = self.provider.factors(stocks[key]["code"], clock.year, dates)
-                    stamp = str(meta.get("factorFetchedAt") or "")[:10] if meta.get("factorWarning") else today
+                    factors, meta = self.provider.factors(stocks[key]["code"], clock.year, dates, as_of=clock)
+                    fetched = str(meta.get("factorFetchedAt") or "") if meta.get("factorWarning") else stamp
                     with db:
                         db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)",
-                                       [(stocks[key]["code"], date, factors[date], stamp) for date in dates])
+                                       [(stocks[key]["code"], date, factors[date], fetched) for date in dates])
                     if meta.get("factorWarning"):
                         warnings.append(meta["factorWarning"])
                 except DataError as exc:
@@ -408,28 +413,36 @@ class IndicatorStats:
                         warnings.append("复权接口暂不可用，使用覆盖全部行情日期的有效因子缓存。")
                 self._progress(job_id, phase="同步复权因子", current=stocks[key]["name"])
         if config["codes"] is None:
-            token = os.environ.get("TUSHARE_TOKEN") or os.environ.get("TS_TOKEN")
             dates = sorted(required)
-            self._progress(job_id, phase="按交易日同步复权因子", processed=0, total=len(dates))
+            directory = getattr(self.provider, "cache_dir", self.path.parent / "factors")
+            self._progress(job_id, phase="按交易日同步复权因子" if updates_allowed(clock) else "读取本地复权因子",
+                           processed=0, total=len(dates))
             for index, date in enumerate(dates):
                 self._check(job_id)
                 rows = {code: (value, stamp) for code, value, stamp in db.execute("SELECT code,value,fetched FROM factors WHERE date=?", (date,))}
-                fresh = {code for code, (_, stamp) in rows.items() if stamp == today}
-                if not required[date] <= fresh:
+                fresh = {code for code, (_, fetched) in rows.items() if updated_today(fetched, clock)}
+                source = day_cache_signature(date, directory)
+                applied = db.execute("SELECT signature FROM factor_sources WHERE date=?", (date,)).fetchone()
+                changed = source is not None and (not applied or applied[0] != source)
+                if changed or not required[date] <= rows.keys() or updates_allowed(clock) and not required[date] <= fresh:
                     try:
-                        if not token and self.factor_fetcher is None:
-                            raise DataError("未设置TUSHARE_TOKEN且部分复权因子未缓存，请配置Token或明确切换不复权。")
-                        values = self.factor_fetcher(date) if self.factor_fetcher else fetch_day_factors(date, self.network_gate)
-                        if not isinstance(values, dict) or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in values.values()):
-                            raise DataError("复权因子返回无效数值。")
+                        fetcher = self.factor_fetcher or (lambda day: fetch_day_factors(day, self.network_gate))
+                        values, meta = cached_day_factors(date, directory, clock, fetcher)
                         self._check(job_id)
                         with db:
-                            db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)", [(code, date, value, today) for code, value in values.items()])
+                            if not meta.get("factorWarning"):
+                                db.execute("DELETE FROM factors WHERE date=?", (date,))
+                            db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)",
+                                           [(code, date, value, meta["factorFetchedAt"]) for code, value in values.items()])
+                            db.execute("INSERT OR REPLACE INTO factor_sources VALUES (?,?)", (date, meta["signature"]))
+                        if meta.get("factorWarning"):
+                            warnings.append(meta["factorWarning"])
                     except DataError as exc:
                         if not warnings:
                             warnings.append(str(exc))
                 self._progress(job_id, processed=index + 1)
         self._progress(job_id, warnings=list(dict.fromkeys(warnings))[:5])
+        return sorted(required)
 
     @staticmethod
     def _adjacency(points, period, calendar_positions):
@@ -500,7 +513,7 @@ class IndicatorStats:
                     except (DataError, OSError) as exc:
                         entries[key] = {"error": redact(str(exc)) if isinstance(exc, DataError) else "无法读取本地行情文件。"}
                     self._progress(job_id, processed=index + 1, current=stock["name"])
-                self._sync_factors(db, job_id, entries, stocks, config, clock)
+                factor_days = self._sync_factors(db, job_id, entries, stocks, config, clock)
                 points = sorted(calendar)
                 positions = {point: index for index, point in enumerate(points)}
                 aggregate = np.zeros((len(points), len(description["metrics"]), len(AXES)), dtype="<u4")
@@ -574,7 +587,9 @@ class IndicatorStats:
                             "catalogHash": catalog_hash, "recheckAt": min(rechecks) if rechecks else None, "at": config["at"],
                             "identity": self.jobs[job_id]["identity"], "spec": self.jobs[job_id]["spec"]}
                 snapshot["dailyBreadth"] = self._daily_series(daily_counts, len(stocks))
-                snapshot["factorFiles"] = self._factor_files(stocks, clock.year, config["adjust"])
+                snapshot["factorDays"] = factor_days
+                snapshot["factorRecheckAt"] = next_update(clock).strftime("%Y-%m-%d %H:%M") if config["adjust"] != "none" else None
+                snapshot["factorFiles"] = self._factor_files(stocks, clock.year, config["adjust"], factor_days)
                 with self.lock:
                     self._check(job_id)
                     self.snapshots[job_id] = snapshot
@@ -613,7 +628,9 @@ class IndicatorStats:
                 db.close()
 
     def _due(self, snapshot):
-        return snapshot["at"] is None and snapshot["recheckAt"] and self.clock().strftime("%Y-%m-%d %H:%M") >= snapshot["recheckAt"]
+        at = self.clock().strftime("%Y-%m-%d %H:%M")
+        return (snapshot.get("factorRecheckAt") and at >= snapshot["factorRecheckAt"]
+                or snapshot["at"] is None and snapshot["recheckAt"] and at >= snapshot["recheckAt"])
 
     def _snapshot(self, payload):
         if not isinstance(payload, dict):
