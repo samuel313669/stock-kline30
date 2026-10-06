@@ -458,6 +458,53 @@ test('main chart switches independently filter industry and index sources, keep 
   assert.deepEqual([...ui.errors, ...restored.errors, ...hidden.errors], []);
 });
 
+test('industry marks use signed daily returns for edge position and logarithmic height while amplitude only affects color', async t => {
+  const changes = [1, -1, 5, -5, 10, -10, 15, -15, 0, null];
+  const settings = { enabled: true, sourceMode: 'manual', boardIds: ['sh:881001', 'sz:399006'], thresholds: {
+    up: { enabled: false, value: 0 }, down: { enabled: false, value: 0 }, amplitude: { enabled: true, value: 5 }
+  } };
+  const ui = setup(t, req => req.route === '/api/board-indices/markers' ? jsonResponse({ markers: changes.map((change, i) => ({ date: dates[i], sources: [
+    { boardId: 'sh:881001', name: '煤炭', change, amplitude: 20, reasons: ['amplitude'] },
+    { boardId: 'sz:399006', name: '创业板指', change: 12, amplitude: 15, reasons: ['up'] }
+  ] })), boards: [], issues: [] }) : referenceFixture(req), settings);
+  const { $, window } = ui, line = day => $(`[data-reference-marker-date="${day}"]`);
+  await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 8);
+  const bounds = () => {
+    const grid = [...window.document.querySelectorAll('.chart-svg > line.grid-line')];
+    return { top: Number(grid[4].getAttribute('y1')), bottom: Number(grid[0].getAttribute('y1')) };
+  };
+  const verify = () => {
+    const { top, bottom } = bounds();
+    changes.slice(0, 8).forEach((change, i) => {
+      const node = line(dates[i]), height = (bottom - top) * .5 * Math.log1p(Math.min(Math.abs(change), 10)) / Math.log1p(10);
+      assert.equal(node.dataset.referenceMarkerType, 'industry');
+      assert.ok(Math.abs(Number(node.getAttribute('y1')) - (change > 0 ? bottom - height : top)) < 1e-8);
+      assert.ok(Math.abs(Number(node.getAttribute('y2')) - (change > 0 ? bottom : top + height)) < 1e-8);
+    });
+  };
+  verify(); assert.equal(line(dates[8]), null); assert.equal(line(dates[9]), null);
+  assert.match($('.reference-source-key').title, /10%.*50%/);
+  $(`[data-date="${dates[8]}"]`).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.match($('.reference-marker-tip').textContent, /煤炭.*平盘/);
+  const reads = ui.requests.length;
+  $('.marker-style').value = 'triangle'; $('.marker-style').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => line(dates[0])?.tagName.toLowerCase() === 'path');
+  const { top, bottom } = bounds();
+  assert.match(line(dates[0]).getAttribute('d'), new RegExp(`^M[^,]+,${bottom - 12}L`));
+  assert.match(line(dates[1]).getAttribute('d'), new RegExp(`^M[^,]+,${top + 12}L`));
+  assert.equal(line(dates[8]).getAttribute('fill'), '#603d89');
+  $('.marker-style').value = 'line'; $('.marker-style').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => line(dates[0])?.tagName.toLowerCase() === 'line');
+  verify(); assert.equal(line(dates[8]), null);
+  window.innerWidth = 390; window.dispatchEvent(new window.Event('resize')); verify();
+  $('[data-chart-references="industries"]').click();
+  await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 10);
+  assert.equal(line(dates[0]).dataset.referenceMarkerType, 'index');
+  assert.equal(Number(line(dates[0]).getAttribute('y1')), 24);
+  assert.equal(Number(line(dates[0]).getAttribute('y2')), Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]) - 30);
+  assert.equal(ui.requests.length, reads); assert.deepEqual(ui.errors, []);
+});
+
 test('marker responses honor separate visibility changes during an active request and cached results stay hidden', async t => {
   let resolveMarkers, markerRequest;
   const ui = setup(t, req => {
@@ -479,6 +526,8 @@ test('marker responses honor separate visibility changes during an active reques
   assert.equal(toggle('industries').getAttribute('aria-pressed'), 'false');
   assert.equal($(`[data-reference-marker-date="${dates[7]}"]`), null);
   toggle('industries').click(); await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 3);
+  const lateIndustry = $(`[data-reference-marker-date="${dates[7]}"]`), firstCandle = $('[data-candle-body-index="0"]');
+  assert.equal(lateIndustry.compareDocumentPosition(firstCandle) & window.Node.DOCUMENT_POSITION_FOLLOWING, window.Node.DOCUMENT_POSITION_FOLLOWING);
   toggle('indices').click(); toggle('industries').click();
   await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 0);
   assert.match($('.marker-status').textContent, /竖线已关闭/);

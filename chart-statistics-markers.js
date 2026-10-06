@@ -3,11 +3,16 @@
 window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, onChange, onStatus, escapeHTML: esc }) => {
   const core = window.KlineIndicatorStats, names = window.KlineIndicatorParameters.periodNames;
   const storageKey = "kline30.chart-statistics-markers.v1";
+  const palettes = { high: ["#ffd5df", "#be3455"], low: ["#b9f2e5", "#198574"],
+    bull: ["#ffe2b6", "#bb6e16"], bear: ["#c9ddff", "#3567b5"] };
+  const neutralColor = "#91a1b8";
   const defaultTrigger = (enabled = true) => ({ enabled, up: { enabled: true, value: 70 }, down: { enabled: true, value: 70 } });
   let settings = { enabled: false, scope: "all", lookback: 20, metric: "sma", trigger: defaultTrigger() };
   let version = 0, signature = "", controller = null, timer = null, poll = null, points = new Map(), loadedPeriod = null;
   let dailyPoints = new Map(), triggerPoints = new Map(), invalidTrigger = "";
   let dailyAvailable = false, completionText = "";
+  let cacheReused = false;
+  const completedResults = new Map();
   let activeJob = null, pendingStart = Promise.resolve(), pendingCancel = Promise.resolve();
   let currentStatus = { text: "", busy: false };
   function validate(value) {
@@ -35,7 +40,8 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     <fieldset class="statistics-marker-conditions"><legend>标记触发条件</legend><label><input type="checkbox" data-stat-marker-filter> 仅标记涨跌占比超过阈值的日期</label>
       ${["up", "down"].map(key => `<div><label><input type="checkbox" data-stat-marker-trigger="${key}"> ${key === "up" ? "上涨" : "下跌"}股票占比超过</label><input type="number" data-stat-marker-threshold="${key}" min="0" max="100" step="any" required aria-label="${key === "up" ? "上涨" : "下跌"}股票占比阈值"><span>%</span></div>`).join("")}
       <p class="section-note" data-stat-marker-filter-note role="status"></p></fieldset>
-    <p class="section-note">占比按统计范围内已收盘日线较前一条有效收盘的涨跌方向计算，分母为当日有效涨跌样本，平盘独列。严格超过任一启用阈值才标记；分钟图每天只标一次，周/月合并所属周期内的触发日期。关闭筛选可显示全部统计日期。主图数量随悬停或点击K线切换；样式共用“三角 / 竖线”。</p>
+    <p class="section-note">占比按统计范围内已收盘日线较前一条有效收盘的涨跌方向计算，分母为当日有效涨跌样本，平盘独列。严格超过任一启用阈值才标记；分钟图每天只标一次，周/月合并所属周期内的触发日期。关闭筛选可显示全部统计日期。主图数量随悬停或点击K线切换。</p>
+    <p class="section-note">统计标记固定为左右双竖线：左线按新高数−新低数使用粉红 / 青绿，右线按多头数−空头数使用橙色 / 蓝色。差值绝对值占各组有效样本的比例越大，颜色越深；差值为零用灰色，无有效样本不画该组竖线。</p>
     <p class="section-note" data-stat-marker-context></p><p class="section-note" data-stat-marker-status role="status" aria-live="polite"></p>`;
   const el = name => root.querySelector(`[data-stat-marker-${name}]`);
   const status = (text, busy = false) => { currentStatus = { text, busy }; el("status").textContent = text; onStatus?.(); };
@@ -55,7 +61,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
       : "当前显示全部统计日期。");
   }
   function completedStatus() {
-    if (loadedPeriod) status(completionText + (settings.trigger.enabled ? " · " + [...triggerPoints.values()].reduce((n, rows) => n + rows.length, 0) + "个触发日期" : ""));
+    if (loadedPeriod) status(completionText + (cacheReused ? " · 已复用统计缓存" : "") + (settings.trigger.enabled ? " · " + [...triggerPoints.values()].reduce((n, rows) => n + rows.length, 0) + "个触发日期" : ""));
   }
   function rebuildTriggers() {
     triggerPoints = new Map();
@@ -96,7 +102,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     activeJob = null;
     version++; controller?.abort(); clearTimeout(timer); clearTimeout(poll);
     controller = timer = poll = null;
-    points = new Map(); dailyPoints = new Map(); triggerPoints = new Map(); loadedPeriod = null; dailyAvailable = false; completionText = ""; onChange();
+    points = new Map(); dailyPoints = new Map(); triggerPoints = new Map(); loadedPeriod = null; dailyAvailable = false; completionText = ""; cacheReused = false; onChange();
   }
   function config() {
     const context = getContext();
@@ -134,20 +140,28 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     } catch (error) { failed(error, generation); }
     finally { finishStart(); }
     if (created && generation === version) {
-      try { await observe(created, generation, body.period); }
+      try { await observe(created, generation, body.period, refresh); }
       catch (error) { failed(error, generation); }
     }
   }
-  async function observe(job, generation, period) {
+  async function observe(job, generation, period, refresh) {
     if (generation !== version) return;
     activeJob = job;
     if (job.status === "failed" || job.status === "cancelled") throw new Error(job.error || "统计计算已取消");
     if (job.status !== "complete") {
       status(`${job.phase || "正在计算"} · ${job.processed || 0} / ${job.total || 0}只股票 · 复用${job.cached || 0}只缓存`, true);
       poll = setTimeout(async () => {
-        try { await observe(await request("/api/indicator-stats/jobs/" + encodeURIComponent(job.id), { signal: controller.signal }), generation, period); }
+        try { await observe(await request("/api/indicator-stats/jobs/" + encodeURIComponent(job.id), { signal: controller.signal }), generation, period, refresh); }
         catch (error) { failed(error, generation); }
       }, 1000);
+      return;
+    }
+    const cached = completedResults.get(signature);
+    if (!refresh && cached?.version === (job.version || job.id) && (!settings.trigger.enabled || cached.dailyAvailable)) {
+      ({ points, dailyPoints, dailyAvailable, completionText } = cached);
+      loadedPeriod = period; cacheReused = true;
+      completedResults.delete(signature); completedResults.set(signature, cached);
+      rebuildTriggers(); completedStatus(); triggerNote(); onChange();
       return;
     }
     status("正在读取新高新低与多空数量…", true);
@@ -175,8 +189,12 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     if (settings.trigger.enabled && !dailyAvailable) throw new Error("服务尚未提供每日涨跌占比，请重启服务后刷新统计标记");
     dailyPoints = new Map((result.dailyBreadth || []).map(row => [row.date, row]));
     loadedPeriod = period;
+    cacheReused = Boolean(job.cacheHit);
     rebuildTriggers();
     completionText = `${names[period]} · ${result.coverage.total}只股票 · ${points.size}个统计时间点${result.coverage.issues?.length ? " · " + result.coverage.issues.length + "只行情缺失或异常" : ""}。${result.periodNotice || ""}`;
+    completedResults.delete(signature);
+    completedResults.set(signature, { version: job.version || job.id, points, dailyPoints, dailyAvailable, completionText });
+    while (completedResults.size > 8) completedResults.delete(completedResults.keys().next().value);
     completedStatus(); triggerNote();
     onChange();
   }
@@ -188,19 +206,53 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     const point = snapshot(date, time, period);
     return point && (!settings.trigger.enabled || !invalidTrigger && point.triggers.length) ? point : null;
   }
+  function countText(row, key) {
+    const count = row.counts?.[key], denominator = row.denominators?.[key];
+    return Number.isFinite(denominator) && denominator > 0 && Number.isFinite(count) && count >= 0 && count <= denominator
+      ? count.toLocaleString("zh-CN") + "只" : "—（无有效样本）";
+  }
+  function markerStyles(point) {
+    return [["records", "新高−新低", "high", "low"], ["breadth", "多头−空头", "bull", "bear"]].map(([group, label, positive, negative]) => {
+      const row = point[group], eligible = row.eligible;
+      const valid = Number.isFinite(eligible) && eligible > 0 && [positive, negative].every(key =>
+        Number.isFinite(row.denominators?.[key]) && row.denominators[key] > 0
+        && Number.isFinite(row.counts?.[key]) && row.counts[key] >= 0 && row.counts[key] <= eligible);
+      if (!valid) return { group, label, difference: null, rate: null, state: null, color: neutralColor };
+      const difference = row.counts[positive] - row.counts[negative], rate = difference / eligible * 100;
+      const state = difference > 0 ? positive : difference < 0 ? negative : "neutral";
+      let color = neutralColor;
+      if (difference) {
+        const [light, dark] = palettes[state], depth = Math.min(1, Math.abs(rate) / 100);
+        color = "#" + [1, 3, 5].map(offset => {
+          const start = parseInt(light.slice(offset, offset + 2), 16), end = parseInt(dark.slice(offset, offset + 2), 16);
+          return Math.round(start + (end - start) * depth).toString(16).padStart(2, "0");
+        }).join("");
+      }
+      return { group, label, difference, rate, state, color };
+    });
+  }
+  function differenceText(style) {
+    if (style.difference === null) return style.label + "：—（无有效样本）";
+    const sign = style.difference > 0 ? "+" : "";
+    return `${style.label}：${sign}${style.difference.toLocaleString("zh-CN")}只 · 占比差 ${sign}${style.rate.toFixed(2)}个百分点`;
+  }
+  function getLegend() {
+    return Object.entries(palettes).map(([state, [light, dark]]) => ({ state, label: core.labels[state], light, dark }));
+  }
   function triggerText(point) {
     const row = point.daily;
     const rates = row ? `日涨跌截至 ${row.at} · 有效 ${row.eligible}/${row.scopeTotal} · 上涨 ${row.upRate === null ? "—" : row.upRate.toFixed(2) + "%"} · 下跌 ${row.downRate === null ? "—" : row.downRate.toFixed(2) + "%"}` : "该统计日期没有有效日涨跌样本";
     return rates + (settings.trigger.enabled ? " · " + (invalidTrigger || (point.triggers.length ? "触发：" + point.triggers.map(row => row.date + " " + row.reasons.map(key => (key === "up" ? "上涨" : "下跌") + "占比 > " + settings.trigger[key].value + "%").join("、")).join("；") : "未超过启用的涨跌占比阈值")) : "");
   }
   function lines(point) {
-    const count = (row, key) => row.denominators[key] ? Number(row.counts[key]).toLocaleString("zh-CN") + "只" : "—（无有效样本）";
+    const count = countText;
     const daily = point.daily;
     const dailyLine = daily ? [`日涨跌（截至 ${daily.at}）：上涨 ${daily.up}只 (${daily.upRate === null ? "—" : daily.upRate.toFixed(2) + "%"}) · 下跌 ${daily.down}只 (${daily.downRate === null ? "—" : daily.downRate.toFixed(2) + "%"}) · 平盘 ${daily.flat}只 · 有效 ${daily.eligible}/${daily.scopeTotal}`] : [];
     const triggerLines = settings.trigger.enabled ? point.triggers.map(row => `${row.date} 触发：` + row.reasons.map(key => `${key === "up" ? "上涨" : "下跌"}占比 ${row[key + "Rate"].toFixed(2)}% > ${settings.trigger[key].value}%`).join("；")) : [];
     return [`统计信息 · ${point.scopeLabel} · ${point.at}`,
       `${point.lookback}根新高 ${count(point.records, "high")} · 新低 ${count(point.records, "low")}`,
       `${point.breadth.name} · 多头 ${count(point.breadth, "bull")} · 空头 ${count(point.breadth, "bear")}`,
+      ...markerStyles(point).map(differenceText),
       `有效样本：新高新低 ${point.records.eligible}/${point.records.scopeTotal} · 多空 ${point.breadth.eligible}/${point.breadth.scopeTotal}（不计缺失与历史不足）`, ...dailyLine, ...triggerLines];
   }
   root.addEventListener("change", event => {
@@ -227,7 +279,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   });
   el("refresh").addEventListener("click", () => contextChanged(true));
   controls(); triggerControls(); status("统计信息标记已关闭，启用后计算。");
-  return { contextChanged, snapshot, markerPoint, lines, triggerText, getSettings: () => normalize(settings), getStatus: () => ({ ...currentStatus }), validateSettings: validate,
+  return { contextChanged, snapshot, markerPoint, markerStyles, countText, differenceText, getLegend, lines, triggerText, getSettings: () => normalize(settings), getStatus: () => ({ ...currentStatus }), validateSettings: validate,
     setEnabled(enabled) { settings.enabled = enabled; contextChanged(); onChange(); },
     restoreSettings(value) { settings = normalize(value); invalidTrigger = ""; triggerControls(); contextChanged(); rebuildTriggers(); completedStatus(); onChange(); } };
 };

@@ -406,6 +406,39 @@ test('first-candle references and daily completeness respect the selected minute
   assert.equal(indicators.dailyRecords(records.slice(0, -1), undefined, times).size, 0);
 });
 
+test('today open colors use the scheduled first candle for the whole day and never substitute a later open', () => {
+  for (const firstTime of ['09:35', '09:45', '10:00', '10:30', '11:30']) {
+    const bars = [
+      { date: '2026-01-05', time: firstTime, o: 10, previousClose: 8 },
+      { date: '2026-01-05', time: '15:00', o: 14, previousClose: 8 },
+      { date: '2026-01-06', time: '15:00', o: 20, previousClose: 18 },
+      { date: '2026-01-07', time: firstTime, o: 30, previousClose: null },
+      { date: '2026-01-07', time: '15:00', o: 40, previousClose: null }
+    ];
+    const refs = indicators.colorReferences(bars, 'todayOpen', firstTime);
+    assert.deepEqual(refs.map(ref => ref.value), [10, 10, null, 30, 30]);
+    assert.ok(refs.every(ref => ref.label === '今日开盘' && ref.kind === 'todayOpen'));
+  }
+  for (const o of [undefined, null, 0, -1, NaN, Infinity]) {
+    const bars = [{ date: '2026-01-05', time: '10:00', o }, { date: '2026-01-05', time: '15:00', o: 12 }];
+    assert.deepEqual(indicators.colorReferences(bars, 'todayOpen').map(ref => ref.value), [null, null]);
+  }
+  assert.equal(indicators.normalizeSettings({ ...indicators.defaults(), colorMode: 'todayOpen' }).colorMode, 'todayOpen');
+});
+
+test('today open on daily and aggregated charts uses the plotted date daily open without replacing missing daily data', () => {
+  const settings = { ...indicators.defaults(), colorMode: 'todayOpen' };
+  const daily = [{ ...candle(11), date: '2026-01-05', time: '15:00', o: 10 },
+    { ...candle(21), date: '2026-01-09', time: '15:00', o: 20 }];
+  assert.deepEqual(indicators.calculate(daily, settings, { period: 'day' }).references.map(ref => ref.value), [10, 20]);
+  const bars = [{ ...daily[1], o: 50 }, { ...daily[1], date: '2026-01-30', o: 60 }];
+  for (const period of ['week', 'month']) {
+    assert.deepEqual(indicators.calculate(bars, settings, { period, recordBars: daily }).references.map(ref => ref.value), [20, null]);
+    assert.deepEqual(indicators.calculate(bars, settings, { period }).references.map(ref => ref.value), [null, null]);
+    assert.deepEqual(indicators.calculate(bars, settings, { period, recordBars: [{ ...daily[1], o: 0 }] }).references.map(ref => ref.value), [null, null]);
+  }
+});
+
 test('ATR seeds a long-period chart with the close preceding the first period', () => {
   const bars = Array.from({ length: 14 }, () => ({ h: 14, l: 8, c: 12, previousClose: 11, previousPeriodClose: 20 }));
   assert.equal(indicators.atr(bars)[13], (12 + 13 * 6) / 14);
@@ -520,15 +553,15 @@ test('price records report an exact non-preset length with independent high and 
   assert.equal(indicators.recordOpacity(240), .30);
 });
 
-test('price records enforce lower bounds, cap at 240, explain limited history and remain causal', () => {
-  const bars = Array.from({ length: 260 }, (_, i) => priceBar(i, 1000 + i, 500 - i));
+test('price records enforce lower bounds, cap at 480, explain limited history and remain causal', () => {
+  const bars = Array.from({ length: 500 }, (_, i) => priceBar(i, 1000 + i, 500 - i));
   const records = indicators.priceRecords(bars, undefined, ['15:00']);
   assert.equal(records[2].high, null);
   assert.deepEqual(records[3], { high: 3, low: 3, limited: { high: true, low: true } });
-  assert.equal(records[239].high, 239);
-  assert.equal(records[239].limited.high, true);
-  assert.deepEqual(records[240], { high: 240, low: 240, limited: { high: false, low: false } });
-  assert.deepEqual(records.at(-1), records[240]);
+  assert.equal(records[479].high, 479);
+  assert.equal(records[479].limited.high, true);
+  assert.deepEqual(records[480], { high: 480, low: 480, limited: { high: false, low: false } });
+  assert.deepEqual(records.at(-1), records[480]);
   assert.deepEqual(indicators.priceRecords(bars.slice(0, 40), undefined, ['15:00']), records.slice(0, 40));
 });
 
@@ -567,23 +600,183 @@ test('record range normalization migrates old settings, preserves disabled backg
   assert.deepEqual(indicators.normalizeSettings({ ...defaults, records: legacy }).records.priceRanges, defaults.records.priceRanges);
   assert.equal(indicators.normalizeSettings({ ...defaults, records: { ...legacy, periods: [] } }).records.enabled, false);
   assert.equal(indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, periods: [] } }).records.enabled, true);
-  for (const range of [{ min: 0, max: 240 }, { min: 3, max: 241 }, { min: 4, max: 3 }, { min: 3.5, max: 20 }, { min: NaN, max: 20 }]) {
+  assert.deepEqual(defaults.records.priceRanges, { high: { min: 3, max: 480 }, low: { min: 3, max: 480 } });
+  for (const range of [{ min: 0, max: 480 }, { min: 3, max: 481 }, { min: 4, max: 3 }, { min: 3.5, max: 20 }, { min: NaN, max: 20 }]) {
     assert.throws(() => indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, priceRanges: { high: range, low: { min: 3, max: 240 } } } }), /新高、新低范围/);
   }
-  const one = indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, priceRanges: { high: { min: 1, max: 1 }, low: { min: 240, max: 240 } } } });
+  const one = indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, priceRanges: { high: { min: 1, max: 1 }, low: { min: 480, max: 480 } } } });
   assert.equal(one.records.priceRanges.high.max, 1);
+  assert.equal(one.records.priceRanges.low.min, 480);
 });
 
-test('industry vertical lines occupy half the main panel while index lines span the full plot', () => {
-  const industry = indicators.referenceEventShape('line', { x: 10, top: 24, bottom: 850, panelBottom: 668, color: '#23dc87', sourceType: 'industry' });
+test('daily volume records report exact non-preset lengths, independent ranges and strict ties', () => {
+  const history = [recordDay(0, 10, 8, 200), ...Array.from({ length: 37 }, (_, i) => recordDay(i + 1, 10, 8, 50 + i)), recordDay(38, 10, 8, 199)].flat();
+  const settings = indicators.defaults().records;
+  const signals = indicators.dailyVolumeRecords(history);
+  const lastDate = history.at(-1).date;
+  assert.deepEqual(signals.get(lastDate), { volumeHigh: 37, volumeLow: null, limited: { volumeHigh: false, volumeLow: false } });
+  assert.equal(indicators.dailyVolumeRecords([...history, ...recordDay(39, 10, 8, 199)]).has(recordDay(39)[0].date), false);
+  settings.volumeRanges.volumeHigh.max = 30;
+  settings.volumeRanges.volumeLow = { min: 5, max: 20 };
+  assert.equal(indicators.dailyVolumeRecords(history, settings).get(lastDate).volumeHigh, 30);
+  settings.volumeRanges.volumeHigh.min = 30;
+  const lows = [recordDay(0, 10, 8, 1), ...Array.from({ length: 37 }, (_, i) => recordDay(i + 1, 10, 8, 100 - i)), recordDay(38, 10, 8, 2)].flat();
+  assert.deepEqual(indicators.dailyVolumeRecords(lows, settings).get(lastDate), { volumeHigh: null, volumeLow: 20, limited: { volumeHigh: false, volumeLow: false } });
+  assert.equal(indicators.dailyVolumeRecords([...lows, ...recordDay(39, 10, 8, 2)], settings).has(recordDay(39)[0].date), false);
+  settings.volumeRanges.volumeHigh = { min: 38, max: 240 };
+  assert.equal(indicators.dailyVolumeRecords(history, settings).has(lastDate), false);
+});
+
+test('daily volume ranges enforce warmup, cap at 480, explain limited history and remain causal', () => {
+  const history = Array.from({ length: 500 }, (_, i) => recordDay(i, 10, 8, i)).flat();
+  const records = indicators.dailyVolumeRecords(history);
+  assert.equal(records.has(recordDay(2)[0].date), false);
+  assert.deepEqual(records.get(recordDay(3)[0].date), { volumeHigh: 3, volumeLow: null, limited: { volumeHigh: true, volumeLow: false } });
+  assert.equal(records.get(recordDay(479)[0].date).volumeHigh, 479);
+  assert.equal(records.get(recordDay(479)[0].date).limited.volumeHigh, true);
+  assert.equal(records.get(recordDay(480)[0].date).volumeHigh, 480);
+  assert.equal(records.get(recordDay(499)[0].date).limited.volumeHigh, false);
+  const partial = indicators.dailyVolumeRecords(history.slice(0, 40 * 8 - 1));
+  assert.equal(partial.has(recordDay(39)[0].date), false);
+  for (const [date, signal] of partial) assert.deepEqual(signal, records.get(date));
+  const single = { ...indicators.defaults().records, volumeRanges: { volumeHigh: { min: 1, max: 1 }, volumeLow: { min: 1, max: 1 } } };
+  const zeros = indicators.dailyVolumeRecords([recordDay(0, 10, 8, 100), recordDay(1, 10, 8, 0), recordDay(2, 10, 8, 0), recordDay(3, 10, 8, 1)].flat(), single);
+  assert.equal(zeros.get(recordDay(1)[0].date).volumeLow, 1);
+  assert.equal(zeros.has(recordDay(2)[0].date), false);
+  assert.equal(zeros.get(recordDay(3)[0].date).volumeHigh, 1);
+  const strict = { ...single, volumeRanges: { volumeHigh: { min: 480, max: 480 }, volumeLow: { min: 480, max: 480 } } };
+  assert.equal(indicators.dailyVolumeRecords(history.slice(0, 480 * 8), strict).size, 0);
+  assert.equal(indicators.dailyVolumeRecords(history, strict).get(recordDay(480)[0].date).volumeHigh, 480);
+});
+
+test('daily volume records restart after incomplete, duplicate and invalid days for every minute timeframe', () => {
+  const invalidDays = [recordDay(4).slice(0, -1), recordDay(4).map((bar, i) => ({ ...bar, time: i === 7 ? daySlots[0] : bar.time })),
+    recordDay(4).map((bar, i) => ({ ...bar, v: i ? bar.v : -1 })), recordDay(4).map((bar, i) => ({ ...bar, h: i ? bar.h : NaN }))];
+  for (const invalid of invalidDays) {
+    const bars = [...Array.from({ length: 4 }, (_, i) => recordDay(i, 10, 8, i + 1)).flat(), ...invalid,
+      ...Array.from({ length: 4 }, (_, i) => recordDay(i + 5, 10, 8, i + 10)).flat()];
+    const records = indicators.dailyVolumeRecords(bars);
+    assert.equal(records.get(recordDay(3)[0].date).volumeHigh, 3);
+    assert.equal(records.has(recordDay(4)[0].date), false);
+    assert.equal(records.has(recordDay(7)[0].date), false);
+    assert.equal(records.get(recordDay(8)[0].date).volumeHigh, 3);
+    assert.equal(records.get(recordDay(8)[0].date).limited.volumeHigh, true);
+  }
+  for (const count of [48, 16, 8, 4, 2]) {
+    const slots = Array.from({ length: count }, (_, i) => String(i));
+    const bars = Array.from({ length: 5 }, (_, i) => slots.map(time => ({ ...priceBar(i, 10, 8), time, v: i + 1 }))).flat();
+    assert.equal(indicators.dailyVolumeRecords(bars, undefined, slots).get(priceBar(4).date).volumeHigh, 4);
+    assert.equal(indicators.dailyVolumeRecords(bars.slice(0, -1), undefined, slots).has(priceBar(4).date), false);
+  }
+});
+
+test('daily volume results match a brute-force oracle across mixed volumes and damaged days', () => {
+  const settings = { ...indicators.defaults().records, volumeRanges: { volumeHigh: { min: 2, max: 17 }, volumeLow: { min: 1, max: 11 } } };
+  const days = Array.from({ length: 90 }, (_, i) => ({ ...priceBar(i, 10, 8), v: (i * i * 7 + i * 13) % 31 }));
+  days[24].v = -1; days[53].v = NaN;
+  const records = indicators.dailyVolumeRecords(days, settings, ['15:00']);
+  for (let i = 0; i < days.length; i++) {
+    for (const type of ['volumeHigh', 'volumeLow']) {
+      let length = 0;
+      if (Number.isFinite(days[i].v) && days[i].v >= 0) {
+        for (let j = i - 1; j >= 0; j--) {
+          if (!Number.isFinite(days[j].v) || days[j].v < 0 || (type === 'volumeHigh' ? days[j].v >= days[i].v : days[j].v <= days[i].v)) break;
+          length++;
+        }
+      }
+      const range = settings.volumeRanges[type];
+      assert.equal(records.get(days[i].date)?.[type] ?? null, length >= range.min ? Math.min(length, range.max) : null, `${type} at ${i}`);
+    }
+  }
+});
+
+test('volume ranges migrate legacy bounds and disabled types, reject invalid ranges and keep explicit values', () => {
+  const defaults = indicators.defaults(), legacy = { ...defaults.records, periods: [60, 5, 20, 5] };
+  delete legacy.volumeRanges;
+  const migrated = indicators.normalizeSettings({ ...defaults, records: legacy }).records;
+  assert.deepEqual(migrated.volumeRanges, { volumeHigh: { min: 5, max: 60 }, volumeLow: { min: 5, max: 60 } });
+  assert.deepEqual(indicators.normalizeSettings({ ...defaults, records: migrated }).records, migrated);
+  const empty = indicators.normalizeSettings({ ...defaults, records: { ...legacy, periods: [] } }).records;
+  assert.equal(empty.enabled, true); assert.deepEqual(empty.types, ['high', 'low']);
+  assert.equal(indicators.dailyVolumeRecords(Array.from({ length: 10 }, (_, i) => recordDay(i, 10, 8, i)).flat(), empty).size, 0);
+  assert.equal(indicators.normalizeSettings({ ...defaults, records: { ...legacy, enabled: false } }).records.enabled, false);
+  assert.deepEqual(defaults.records.volumeRanges, { volumeHigh: { min: 3, max: 480 }, volumeLow: { min: 3, max: 480 } });
+  for (const range of [{ min: 0, max: 480 }, { min: 3, max: 481 }, { min: 4, max: 3 }, { min: 3.5, max: 20 }, { min: NaN, max: 20 }, {}]) {
+    assert.throws(() => indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, volumeRanges: { volumeHigh: range, volumeLow: { min: 3, max: 240 } } } }), /天量、地量范围/);
+  }
+  assert.throws(() => indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, volumeRanges: null } }), /天量、地量范围/);
+  assert.deepEqual(indicators.normalizeSettings({ ...defaults, records: { ...defaults.records, periods: [] } }).records.volumeRanges, defaults.records.volumeRanges);
+});
+
+test('chart calculation uses complete daily volume and period-end dates rather than weekly or monthly totals', () => {
+  const daily = Array.from({ length: 39 }, (_, i) => ({ ...priceBar(i, 10, 8), v: i === 0 ? 200 : i === 38 ? 199 : 50 + i }));
+  for (const period of ['day', 'week', 'month']) {
+    const bars = period === 'day' ? daily : [daily[20], { ...daily.at(-1), v: 10000 }];
+    const records = indicators.calculate(bars, indicators.defaults(), { period, recordBars: daily }).records;
+    assert.equal(records.get(daily.at(-1).date).volumeHigh, 37);
+    if (period !== 'day') assert.equal(indicators.calculate(bars, indicators.defaults(), { period }).records.size, 0);
+  }
+});
+
+test('industry lines scale signed returns logarithmically from the chart edges and cap at half the price panel', () => {
+  const cases = [[.01, .0020748051355795735], [1, .1445324131589439], [3, .2890648263178878],
+    [5, .37361086815460703], [9, .48012628389456374], [10, .5], [20, .5]];
+  for (const [magnitude, ratio] of cases) for (const change of [magnitude, -magnitude]) {
+    const industry = indicators.referenceEventShape('line', { x: 10, top: 24, bottom: 850, panelBottom: 668, change, color: '#23dc87', sourceType: 'industry' });
+    const height = 644 * ratio;
+    assert.ok(Math.abs(industry.attrs.y1 - (change > 0 ? 668 - height : 24)) < 1e-10);
+    assert.ok(Math.abs(industry.attrs.y2 - (change > 0 ? 668 : 24 + height)) < 1e-10);
+    assert.equal(industry.attrs['stroke-dasharray'], 'none');
+    assert.equal(industry.attrs['stroke-width'], 2);
+    assert.ok(industry.attrs.y1 >= 24 && industry.attrs.y2 <= 668);
+  }
+  for (const change of [0, undefined, null, NaN, Infinity]) {
+    assert.equal(indicators.referenceEventShape('line', { x: 10, top: 24, bottom: 850, panelBottom: 668, change, color: '#23dc87', sourceType: 'industry' }), null);
+  }
   const index = indicators.referenceEventShape('line', { x: 20, top: 24, bottom: 850, panelBottom: 668, color: '#ff4d4f', sourceType: 'index' });
-  assert.equal(industry.attrs.y1, 24);
-  assert.equal(industry.attrs.y2, 346);
-  assert.equal(industry.attrs['stroke-dasharray'], 'none');
   assert.equal(index.attrs.y1, 24);
   assert.equal(index.attrs.y2, 850);
   assert.equal(index.attrs['stroke-dasharray'], '6,4');
-  const triangle = indicators.referenceEventShape('triangle', { x: 10, y: 31, top: 24, bottom: 850, panelBottom: 668, color: '#23dc87', up: true, sourceType: 'industry' });
-  assert.equal(triangle.tag, 'path');
-  assert.equal(triangle.attrs.fill, '#23dc87');
+  const comparison = indicators.referenceEventShape('line', { x: 10, top: 12, bottom: 568, change: 10, color: '#23dc87', sourceType: 'industry' });
+  assert.equal(comparison.attrs.y1, 290); assert.equal(comparison.attrs.y2, 568);
+});
+
+test('industry triangles rise from the bottom or fall from the top without resizing index triangles', () => {
+  const options = { x: 10, y: 31, top: 24, bottom: 850, panelBottom: 668, color: '#23dc87', up: false, sourceType: 'industry' };
+  const up = indicators.referenceEventShape('triangle', { ...options, change: 5 });
+  assert.equal(up.tag, 'path'); assert.equal(up.attrs.fill, '#23dc87');
+  assert.equal(up.attrs.d, 'M10,656L5,666L15,666Z');
+  const down = indicators.referenceEventShape('triangle', { ...options, change: -5 });
+  assert.equal(down.attrs.d, 'M10,36L5,26L15,26Z');
+  assert.deepEqual(indicators.referenceEventShape('triangle', { ...options, change: 0 }).attrs, down.attrs);
+  const index = indicators.referenceEventShape('triangle', { ...options, up: true, change: 5, sourceType: 'index' });
+  assert.equal(index.attrs.d, 'M10,26L5,36L15,36Z'); assert.equal(index.attrs.fill, 'none');
+});
+
+test('record background heights interpolate independent configured ranges between ten and fifty percent', () => {
+  const range = { min: 3, max: 240 };
+  assert.equal(indicators.recordHeightRatio(3, range), .1);
+  assert.equal(indicators.recordHeightRatio(240, range), .5);
+  assert.equal(indicators.recordHeightRatio(300, range), .5);
+  assert.equal(indicators.recordHeightRatio(1, range), .1);
+  assert.ok(Math.abs(indicators.recordHeightRatio(60, range) - (.1 + .4 * 57 / 237)) < 1e-10);
+  assert.equal(indicators.recordHeightRatio(5, { min: 5, max: 20 }), .1);
+  assert.equal(indicators.recordHeightRatio(20, { min: 5, max: 20 }), .5);
+  assert.ok(indicators.recordHeightRatio(20, { min: 5, max: 20 }) > indicators.recordHeightRatio(20, range));
+  assert.equal(indicators.recordHeightRatio(1, { min: 1, max: 1 }), .5);
+  assert.equal(indicators.recordHeightRatio(240, { min: 240, max: 240 }), .5);
+});
+
+test('price background heights start at twenty pixels across pane sizes and cap at eighty percent of the pane', () => {
+  const range = { min: 3, max: 480 };
+  for (const paneHeight of [644, 358, 284]) {
+    const height = period => paneHeight * indicators.recordHeightRatio(period, range, 20 / paneHeight, .8);
+    assert.ok(Math.abs(height(3) - 20) < 1e-10);
+    assert.ok(Math.abs(height(1) - 20) < 1e-10);
+    assert.ok(Math.abs(height(60) - (20 + (paneHeight * .8 - 20) * 57 / 477)) < 1e-10);
+    assert.equal(height(480), paneHeight * .8);
+    assert.equal(height(600), paneHeight * .8);
+    assert.equal(paneHeight * indicators.recordHeightRatio(37, { min: 37, max: 37 }, 20 / paneHeight, .8), paneHeight * .8);
+  }
+  assert.equal(indicators.recordHeightRatio(3, range, 20 / 20, .8), .8);
 });

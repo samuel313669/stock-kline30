@@ -390,7 +390,9 @@ test('reload restores applied chart parameters, both regression lines, filters, 
   change('.indicator-regression-period', '7', 'input'); change('.indicator-regression-period-2', '11', 'input');
   $('.indicator-apply').click(); await waitFor(() => $('[data-main-indicator="regression2"]'));
   change('.sub-indicator-select', 'rsi'); $('.candle-color-button[data-color-mode="previousHigh"]').click();
-  change('.record-period[data-record-period="3"]', true); change('.record-period[data-record-period="120"]', true); change('.record-period[data-record-period="240"]', true);
+  change('.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="min"]', '5');
+  change('.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="max"]', '120');
+  change('.record-range[data-record-range-type="volumeLow"][data-record-range-bound="max"]', '60');
   change('.daily-threshold-up', '2.2', 'input'); change('.daily-threshold-down', '3.3', 'input');
   change('.marker-threshold-up', '6.25', 'input');
   $('[data-category="industry"]').click(); await waitFor(() => $('#stock-group option[value="industry:test"]'));
@@ -409,7 +411,9 @@ test('reload restores applied chart parameters, both regression lines, filters, 
   assert.equal(q('[data-main-indicator="regression"]').getAttribute('stroke'), '#f5f5f5');
   assert.equal(q('[data-main-indicator="regression2"]').getAttribute('stroke'), '#ffd000');
   assert.equal(q('.sub-indicator-select').value, 'rsi'); assert.equal(q('[data-color-mode="previousHigh"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(q('.record-period[data-record-period="3"]').checked, true); assert.equal(q('.record-period[data-record-period="120"]').checked, true); assert.equal(q('.record-period[data-record-period="240"]').checked, true);
+  assert.equal(q('.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="min"]').value, '5');
+  assert.equal(q('.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="max"]').value, '120');
+  assert.equal(q('.record-range[data-record-range-type="volumeLow"][data-record-range-bound="max"]').value, '60');
   assert.equal(q('.daily-threshold-up').value, '2.2'); assert.equal(q('.daily-threshold-down').value, '3.3'); assert.equal(q('.marker-threshold-up').value, '6.25');
   assert.equal(q('[data-category="industry"]').getAttribute('aria-pressed'), 'true'); assert.equal(q('#stock-group').value, 'industry:test');
   assert.equal(q('[data-market="sz"]').getAttribute('aria-pressed'), 'true'); assert.equal(q('#stock-search').value, 'gpy'); assert.equal(q('#group-search').value, '测试');
@@ -1013,7 +1017,8 @@ test('price backgrounds retain offscreen history across hiding and zooming and p
   await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'macd');
   assert.equal($(key), band);
   const change = input => { input.checked = !input.checked; input.dispatchEvent(new window.Event('change', { bubbles: true })); };
-  change($('.record-period[data-record-period="5"]'));
+  const volumeMin = $('.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="min"]');
+  volumeMin.value = '5'; volumeMin.dispatchEvent(new window.Event('change', { bubbles: true }));
   assert.equal($(key), band, 'volume window changes must not alter price windows');
   change($('.record-type[data-record-type="high"]'));
   await waitFor(() => !$(key)); hover(); assert.doesNotMatch($('.tooltip').textContent, /价格信号/);
@@ -1043,6 +1048,8 @@ test('actual price ranges persist in schemes and reload while high, low and dail
     input.value = value; input.dispatchEvent(new window.Event('change', { bubbles: true }));
   };
   range('low', 'min', 5); range('low', 'max', 20);
+  range('volumeLow', 'min', 5); range('volumeLow', 'max', 20);
+  range('volumeHigh', 'min', 7); range('volumeHigh', 'max', 30);
   $('.range-preset[data-days="5"]').click();
   const day = recordDates.at(-1), band = type => $(`[data-record-type="${type}"][data-record-day="${day}"]`);
   const label = type => $(`[data-record-label="${type}"][data-record-label-day="${day}"]`);
@@ -1053,16 +1060,19 @@ test('actual price ranges persist in schemes and reload while high, low and dail
   assert.equal(band('high').getAttribute('fill-opacity'), String(indicators.recordOpacity(37)));
   assert.equal(band('low').getAttribute('fill-opacity'), '0.1');
   assert.equal(label('volumeLow').textContent, '20');
+  assert.equal(label('volumeLow').getAttribute('aria-label'), '20日地量');
+  assert.equal($('.record-period'), null);
+  assert.match($('.record-legend').textContent, /地量 5—20日/);
   for (const type of ['high', 'low', 'volumeLow']) {
-    assert.equal(Number(label(type).getAttribute('y')), Number(band(type).getAttribute('y')) + (type === 'low' ? Number(band(type).getAttribute('height')) - 4 : 13));
+    assert.equal(Number(label(type).getAttribute('y')), Number(band(type).getAttribute('y')) + (type === 'high' ? Number(band(type).getAttribute('height')) - 2 : Math.min(13, Number(band(type).getAttribute('height')) - 2)));
     assert.equal(label(type).parentNode.compareDocumentPosition(band(type).parentNode) & window.Node.DOCUMENT_POSITION_PRECEDING, window.Node.DOCUMENT_POSITION_PRECEDING);
   }
   $('[data-bar-index="38"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.match($('.tooltip').textContent, /37日新高.*20日新低/);
   const input = $('.record-range[data-record-range-type="high"][data-record-range-bound="min"]');
-  for (const invalid of ['', '0', '3.5', '241']) {
+  for (const invalid of ['', '0', '3.5', '481']) {
     input.value = invalid; input.dispatchEvent(new window.Event('input', { bubbles: true }));
-    assert.match($('.record-range-status').textContent, /1—240/);
+    assert.match($('.record-range-status').textContent, /1—480/);
     input.dispatchEvent(new window.Event('change', { bubbles: true }));
     assert.equal(label('high').textContent, '37');
     assert.equal(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3')).records.priceRanges.high.min, 3);
@@ -1076,9 +1086,12 @@ test('actual price ranges persist in schemes and reload while high, low and dail
   $('.indicator-reset').click(); $('.scheme-restore').click();
   await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && label('high')?.textContent === '30');
   assert.equal(label('low').textContent, '20');
+  assert.equal(label('volumeLow').textContent, '20');
   const saved = savedPreferences(ui), reopened = setup(t, fixture, undefined, saved);
   await waitFor(() => reopened.$(`[data-record-label="high"][data-record-label-day="${day}"]`)?.textContent === '30');
   assert.equal(reopened.$('.record-range[data-record-range-type="low"][data-record-range-bound="min"]').value, '5');
+  assert.equal(reopened.$('.record-range[data-record-range-type="volumeLow"][data-record-range-bound="max"]').value, '20');
+  assert.equal(reopened.$('.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="min"]').value, '7');
   range('high', 'min', 31);
   range('high', 'max', 40);
   await waitFor(() => label('high')?.textContent === '37');
@@ -1104,4 +1117,213 @@ test('price background units and counts follow all eight chart periods and do no
     assert.equal($('.chart-svg [data-record-type="low"]'), null);
   }
   assert.deepEqual(ui.errors, []);
+});
+
+test('legacy volume periods migrate to independent ranges and empty periods keep volume types disabled', async t => {
+  for (const periods of [[5, 20, 60], []]) {
+    const legacy = indicators.defaults(); delete legacy.records.volumeRanges;
+    legacy.records.periods = periods;
+    const ui = setup(t, undefined, null, { 'kline30.chart-indicators.v3': JSON.stringify(legacy) });
+    const { $, window } = ui;
+    await waitFor(() => $('.chart-svg'));
+    assert.equal($('.record-enabled').checked, true);
+    assert.equal($('.record-type[data-record-type="high"]').checked, true);
+    for (const type of ['volumeHigh', 'volumeLow']) {
+      assert.equal($(`.record-range[data-record-range-type="${type}"][data-record-range-bound="min"]`).value, periods.length ? '5' : '3');
+      assert.equal($(`.record-range[data-record-range-type="${type}"][data-record-range-bound="max"]`).value, periods.length ? '60' : '480');
+      assert.equal($(`.record-type[data-record-type="${type}"]`).checked, Boolean(periods.length));
+    }
+    $('.scheme-name').value = '旧量能周期'; $('.scheme-save').click();
+    $('.indicator-reset').click(); $('.scheme-restore').click();
+    await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复'));
+    assert.equal($('.record-type[data-record-type="volumeHigh"]').checked, Boolean(periods.length));
+    const saved = JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3'));
+    assert.equal(saved.records.volumeRanges.volumeHigh.max, periods.length ? 60 : 480);
+    assert.deepEqual(ui.errors, []);
+  }
+});
+
+test('daily volume ranges show exact days on all eight chart periods and preserve history across display changes', async t => {
+  const recordDates = Array.from({ length: 39 }, (_, i) => new Date(Date.UTC(Number(year), 0, 5 + i)).toISOString().slice(0, 10));
+  const daily = recordDates.map((date, i) => [date, '15:00', 10, 11, 9, 10, i === 0 ? 200 : i === 38 ? 199 : 50 + i]);
+  const fixture = req => {
+    if (req.route !== '/api/stocks/000001') return;
+    const period = new URL(req.url, 'http://localhost').searchParams.get('period') || '30';
+    const long = ['day', 'week', 'month'].includes(period);
+    const slots = long ? ['15:00'] : [570, 780].flatMap(start => Array.from({ length: 120 / Number(period) }, (_, i) => {
+      const end = start + (i + 1) * Number(period);
+      return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+    }));
+    const bars = long ? (period === 'day' ? daily : [daily[20], [...daily.at(-1).slice(0, 6), 10000]])
+      : daily.flatMap(row => slots.map(time => [row[0], time, ...row.slice(2, 6), row[6] / slots.length]));
+    return jsonResponse({ ...stocks[0], bars, ...(long ? { dailyBars: daily } : {}), meta: { period } });
+  };
+  const ui = setup(t, fixture, null), { $, window } = ui;
+  const day = recordDates.at(-1), band = () => $(`.chart-svg [data-record-type="volumeHigh"][data-record-day="${day}"]`);
+  const label = () => $(`[data-record-label="volumeHigh"][data-record-label-day="${day}"]`);
+  await waitFor(() => band());
+  for (const period of ['30', '5', '15', '60', '120', 'day', 'week', 'month']) {
+    $(`.chart-period-button[data-period="${period}"]`).click();
+    await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('.chart-period-button[aria-pressed="true"]').dataset.period === period);
+    $('.range-preset[data-days="1"]').click();
+    await waitFor(() => label());
+    assert.equal(label().textContent, '37');
+    assert.equal(label().getAttribute('aria-label'), '37日天量');
+    assert.equal(band().dataset.recordPanel, 'sub');
+    assert.equal(band().getAttribute('fill-opacity'), String(indicators.recordOpacity(37)));
+    assert.equal(Number(label().getAttribute('y')), Number(band().getAttribute('y')) + Math.min(13, Number(band().getAttribute('height')) - 2));
+    $(`[data-date="${day}"][data-time="15:00"]`).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.match($('.tooltip').textContent, /37日天量/);
+  }
+  const reads = ui.requests.filter(req => req.route === '/api/stocks/000001').length;
+  const range = (bound, value, event = 'change') => {
+    const input = $(`.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="${bound}"]`);
+    input.value = value; input.dispatchEvent(new window.Event(event, { bubbles: true }));
+  };
+  for (const invalid of ['', '0', '3.5', '481']) {
+    range('min', invalid, 'input'); assert.match($('.record-range-status').textContent, /天量、地量范围.*1—480/);
+    range('min', invalid); assert.equal(label().textContent, '37');
+  }
+  range('min', 3); range('max', 30);
+  await waitFor(() => label()?.textContent === '30');
+  range('min', 31); assert.match($('.record-range-status').textContent, /最小周期不得大于最大周期/);
+  assert.equal(label().textContent, '30');
+  range('max', 40); await waitFor(() => label()?.textContent === '37');
+  range('min', 38); await waitFor(() => !band());
+  range('min', 3); range('max', 240);
+  $('.sub-indicator-button[data-sub-mode="macd"]').click();
+  await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'macd');
+  assert.equal(label().textContent, '37');
+  const toggle = $('.record-type[data-record-type="volumeHigh"]');
+  toggle.checked = false; toggle.dispatchEvent(new window.Event('change', { bubbles: true })); await waitFor(() => !band());
+  toggle.checked = true; toggle.dispatchEvent(new window.Event('change', { bubbles: true })); await waitFor(() => label()?.textContent === '37');
+  assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('limited daily volume history appears in tooltips and minute visibility never changes the day record', async t => {
+  const fixture = req => {
+    if (req.route !== '/api/stocks/000001') return;
+    return jsonResponse({ ...stocks[0], bars: dates.flatMap((date, day) => times.map(time => [date, time, 10, 11, 9, 10, 100 + day])), meta: { period: '30' } });
+  };
+  const ui = setup(t, fixture, null), { $, window } = ui;
+  await waitFor(() => $('.chart-svg [data-record-type="volumeHigh"]'));
+  $('.range-preset[data-days="1"]').click();
+  const key = `[data-record-type="volumeHigh"][data-record-day="${dates.at(-1)}"]`, band = $(key);
+  assert.equal(band.dataset.recordPeriod, '9');
+  $(`[data-date="${dates.at(-1)}"][data-time="15:00"]`).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.match($('.tooltip').textContent, /9日天量（仅验证已加载的连续有效历史）/);
+  $('.slot-toggle').click();
+  assert.equal($(key), band); assert.equal(band.dataset.recordPeriod, '9');
+  assert.equal($(`[data-record-label="volumeHigh"][data-record-label-day="${dates.at(-1)}"]`).textContent, '9');
+  assert.deepEqual(ui.errors, []);
+});
+
+test('price backgrounds scale from twenty pixels to eighty percent and volume from ten to fifty percent with stable anchors', async t => {
+  const recordDates = Array.from({ length: 39 }, (_, i) => new Date(Date.UTC(Number(year), 0, 5 + i)).toISOString().slice(0, 10));
+  const ui = setup(t, req => req.route === '/api/stocks/000001' ? jsonResponse({ ...stocks[0],
+    bars: recordDates.map((date, i) => [date, '15:00', 100, i ? 100 + i : 150, i ? 50 - i : 1, 100, 1000 - i]),
+    meta: { period: 'day' } }) : undefined, null, {
+    'kline30.page-preferences.v1': JSON.stringify({ version: 1, year, stock: '000001', period: 'day', adjustment: 'none', view: 'chart' })
+  });
+  const { $, window } = ui, day = recordDates.at(-1), band = type => $(`.chart-svg [data-record-type="${type}"][data-record-day="${day}"]`);
+  await waitFor(() => band('high') && band('low') && band('volumeLow'));
+  $('.range-preset[data-days="1"]').click();
+  const grid = [...window.document.querySelectorAll('.chart-svg > line.grid-line')];
+  const priceTop = Number(grid[4].getAttribute('y1')), priceBottom = Number(grid[0].getAttribute('y1'));
+  const volTop = priceBottom + 42, volBottom = Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]) - 30;
+  const range = (type, bound, value) => {
+    const input = $(`.record-range[data-record-range-type="${type}"][data-record-range-bound="${bound}"]`);
+    input.value = value; input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  for (const type of ['high', 'low', 'volumeLow']) {
+    const paneTop = type === 'volumeLow' ? volTop : priceTop, paneBottom = type === 'volumeLow' ? volBottom : priceBottom;
+    const paneHeight = paneBottom - paneTop, n = Number(band(type).dataset.recordPeriod);
+    const minimumHeight = type === 'volumeLow' ? paneHeight * .1 : 20;
+    const maximumRatio = type === 'volumeLow' ? .5 : .8;
+    const height = () => Number(band(type).getAttribute('height'));
+    assert.ok(Math.abs(height() - (minimumHeight + (paneHeight * maximumRatio - minimumHeight) * (n - 3) / 477)) < 1e-10);
+    const opacity = band(type).getAttribute('fill-opacity');
+    range(type, 'min', n);
+    await waitFor(() => Math.abs(height() - minimumHeight) < 1e-10);
+    range(type, 'max', n);
+    await waitFor(() => Math.abs(height() / paneHeight - maximumRatio) < 1e-10);
+    assert.equal(band(type).getAttribute('fill-opacity'), opacity);
+    assert.equal(Number(band(type).getAttribute('y')) + (type === 'high' ? height() : 0), type === 'high' ? paneBottom : paneTop);
+    assert.equal(band(type).dataset.recordPeriod, String(n));
+  }
+  $('.scheme-name').value = '周期背景高度'; $('.scheme-save').click();
+  $('.indicator-reset').click(); $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && Math.abs(Number(band('high').getAttribute('height')) / (priceBottom - priceTop) - .8) < 1e-10);
+  assert.equal(Number(band('volumeLow').getAttribute('y')), volTop);
+  $('.sub-indicator-button[data-sub-mode="macd"]').click();
+  await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'macd');
+  assert.equal(Number(band('volumeLow').getAttribute('y')), volTop);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('today open colors cover every chart period, missing data, hidden first candles and restored preferences', async t => {
+  const daily = dates.slice(0, 3).map((date, i) => [date, '15:00', 10 + i * 10, 14 + i * 10, 8 + i * 10, i ? 9 + i * 10 : 11, 100]);
+  const fixture = req => {
+    if (req.route !== '/api/stocks/000001') return;
+    const period = new URL(req.url, 'http://localhost').searchParams.get('period') || '30';
+    const long = ['day', 'week', 'month'].includes(period);
+    const slots = long ? ['15:00'] : [570, 780].flatMap(start => Array.from({ length: 120 / Number(period) }, (_, i) => {
+      const end = start + (i + 1) * Number(period);
+      return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+    }));
+    const bars = long ? period === 'day' ? daily : [daily[0], [dates[2], '15:00', 50, 55, 8, 29, 1000]]
+      : daily.flatMap((row, day) => slots.filter((time, i) => day !== 1 || i !== 0)
+        .map(time => [row[0], time, row[2] + (time === slots[0] ? 0 : 2), ...row.slice(3)]));
+    return jsonResponse({ ...stocks[0], bars, ...(long ? { dailyBars: daily.slice(0, 2) } : {}), meta: { period } });
+  };
+  const ui = setup(t, fixture, null), { $, window } = ui;
+  await waitFor(() => $('[data-candle-body-index="0"]'));
+  for (const input of window.document.querySelectorAll('.record-range')) {
+    assert.equal(input.max, '480');
+    if (input.dataset.recordRangeBound === 'max') assert.equal(input.value, '480');
+  }
+  $('.candle-color-button[data-color-mode="todayOpen"]').click();
+  await waitFor(() => $('[data-candle-body-index="0"]').dataset.colorReferenceKind === 'todayOpen');
+  assert.match($('.candle-color-rule').textContent, /全部与今日开盘价比较/);
+  for (const period of ['30', '5', '15', '60', '120', 'day', 'week', 'month']) {
+    $(`.chart-period-button[data-period="${period}"]`).click();
+    await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('.chart-period-button[aria-pressed="true"]').dataset.period === period);
+    const long = ['day', 'week', 'month'].includes(period);
+    for (const hit of window.document.querySelectorAll('[data-bar-index]')) {
+      const index = hit.dataset.barIndex, body = $(`[data-candle-body-index="${index}"]`);
+      const expected = hit.dataset.date === dates[0] ? '10' : period === 'day' ? hit.dataset.date === dates[1] ? '20' : '30'
+        : long || hit.dataset.date === dates[1] ? '' : '30';
+      assert.equal(body.dataset.colorReferenceValue, expected);
+      assert.equal(body.dataset.colorReferenceKind, 'todayOpen');
+      assert.equal(body.getAttribute('fill') === '#91a1b8', !expected);
+    }
+    const reference = $(`[data-today-open-reference-day="${dates[0]}"]`), firstHit = $(`[data-date="${dates[0]}"]`);
+    assert.equal(reference.dataset.todayOpenReferenceValue, '10');
+    assert.equal(reference.getAttribute('x1'), firstHit.getAttribute('x'));
+    assert.match(reference.querySelector('title').textContent, /今日开盘 10.00/);
+    if (!long) {
+      const secondHit = [...window.document.querySelectorAll(`[data-date="${dates[0]}"]`)][1], index = secondHit.dataset.barIndex;
+      const color = $(`[data-volume-bar-index="${index}"]`).getAttribute('fill');
+      assert.ok(parseInt(color.slice(1, 3), 16) > parseInt(color.slice(3, 5), 16));
+      assert.equal($(`[data-volume-bar-index="${index}"]`).dataset.volumeDirection, 'down');
+      const missingHit = $(`[data-date="${dates[1]}"]`);
+      assert.equal($(`[data-volume-bar-index="${missingHit.dataset.barIndex}"]`).getAttribute('fill'), '#91a1b8');
+      $('.slot-toggle').click();
+      assert.equal($(`[data-candle-body-index="${index}"]`).dataset.colorReferenceValue, '10');
+      assert.equal(reference.dataset.todayOpenReferenceValue, '10');
+      $('.slot-toggle').click();
+    }
+    firstHit.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+    assert.match($('.tooltip').textContent, /配色基准：今日开盘 10.00/);
+    assert.equal($('.candle-color-select').value, 'todayOpen');
+  }
+  $('.scheme-name').value = '今日开盘配色'; $('.scheme-save').click();
+  $('.candle-color-select').value = 'previousClose'; $('.candle-color-select').dispatchEvent(new window.Event('change', { bubbles: true }));
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $('.candle-color-select').value === 'todayOpen');
+  const restored = setup(t, fixture, null, savedPreferences(ui));
+  await waitFor(() => restored.$('[data-candle-body-index="0"]')?.dataset.colorReferenceKind === 'todayOpen');
+  assert.equal(restored.$('.candle-color-select').value, 'todayOpen');
+  assert.deepEqual([...ui.errors, ...restored.errors], []);
 });

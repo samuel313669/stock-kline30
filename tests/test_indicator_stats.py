@@ -177,12 +177,54 @@ class IndicatorStatisticsTests(unittest.TestCase):
         self.addCleanup(self.manager.close)
         # Parameter validation launches its own short-lived Node process.
         self.manager._describe(self.params, 'day', [3])
-        with patch.object(self.manager, '_prepare', side_effect=AssertionError('cached candles were rebuilt')), \
+        with patch.object(self.manager, '_raw', side_effect=AssertionError('cached market snapshot was rebuilt')), \
+                patch.object(self.manager, '_prepare', side_effect=AssertionError('cached candles were rebuilt')), \
                 patch.object(self.manager, '_daily_states', side_effect=AssertionError('cached daily states were recomputed')), \
                 patch.object(self.manager, '_launch', side_effect=AssertionError('cached formulas launched Node')):
             refreshed = self.build(metricIds=['record:3', 'sma'], consumer='chart-markers')
+        self.assertEqual(refreshed['id'], first['id'])
+        self.assertTrue(refreshed['cacheHit'])
         self.assertEqual(refreshed['cached'], 2)
         self.assertEqual(self.query(refreshed, dailyBreadth=True, days=0)['dailyBreadth'], daily)
+
+    def test_marker_snapshot_cache_retains_all_chart_periods_and_survives_restart(self):
+        slots = [*range(575, 691, 5), *range(785, 901, 5)]
+        self.file(1, True).write_bytes(b''.join(minute(dt.date.fromisoformat(day), slot, (10, 11, 9, 10.5), 100)
+                                              for day in self.days for slot in slots))
+        options = {'codes': ['000001'], 'metricIds': ['record:3', 'sma'], 'consumer': 'chart-markers'}
+        original = {period: self.build(period=period, **options) for period in ('day', '5', '15', '30', '60', '120', 'week', 'month')}
+        expected = self.query(original['month'], metricIds=options['metricIds'], dailyBreadth=True, days=0)
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        for period, first in original.items():
+            self.manager._describe(self.params, period, [3])
+            with patch.object(self.manager, '_raw', side_effect=AssertionError('cached period was rebuilt')):
+                restored = self.build(period=period, **options)
+            self.assertEqual(restored['id'], first['id'])
+            self.assertTrue(restored['cacheHit'])
+            self.assertEqual(restored['cached'], 1)
+        self.assertEqual(self.query(restored, metricIds=options['metricIds'], dailyBreadth=True, days=0), expected)
+
+    def test_persisted_snapshot_invalidates_changed_prices_and_keeps_other_configurations(self):
+        options = {'metricIds': ['record:3', 'sma'], 'consumer': 'chart-markers'}
+        first = self.build(**options)
+        weekly = self.build(period='week', **options)
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        refreshed = self.build(refresh=True, **options)
+        self.assertNotEqual(refreshed['id'], first['id'])
+        self.assertEqual(refreshed['cached'], 2)
+        self.assertEqual(self.build(period='week', **options)['id'], weekly['id'])
+        self.write(1, [1000, 1100, 1200, 1300, 1400, 1600])
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        updated = self.build(**options)
+        self.assertNotEqual(updated['id'], refreshed['id'])
+        self.assertEqual(updated['cached'], 1)
+        self.assertNotEqual(self.build(period='week', **options)['id'], weekly['id'])
 
     def test_existing_results_without_daily_states_are_upgraded_without_recomputing_formulas(self):
         job = self.build(metricIds=['record:3', 'sma'])
@@ -282,6 +324,9 @@ class IndicatorStatisticsTests(unittest.TestCase):
         self.assertEqual(self.query(repeated)['coverage']['incompleteBars'], 1)
         self.assertEqual(self.manager.snapshots[repeated['id']]['recheckAt'], '2026-01-12 10:10')
         self.clock = self.clock.replace(minute=30)
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
         with patch('indicator_stats.read_minute_bars', wraps=indicator_stats.read_minute_bars) as read:
             updated = self.build(codes=['000001'], period='30', metricIds=['record:3', 'sma'])
         self.assertEqual(read.call_count, 1)
@@ -436,6 +481,9 @@ class IndicatorStatisticsTests(unittest.TestCase):
                                     'factors': {day: 2. if index else 1. for index, day in enumerate(self.days)}}))
         with self.assertRaises(StatsNotReady):
             self.query(job)
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
         updated = self.build(codes=['000001'], adjust='qfq')
         self.assertEqual(updated['cached'], 0)
 

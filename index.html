@@ -86,7 +86,7 @@
         </div>
         <aside id="chart-tools" class="workspace-tools" aria-label="图表设置与筛选">
           <button class="btn sidebar-close" data-close-sidebar="right" type="button" aria-label="关闭图表设置">关闭 ×</button>
-          <div class="tool-tabs" role="tablist" aria-label="配置类型"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" aria-selected="true" aria-controls="primary-tools">图表</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">标记</button></div>
+          <div class="tool-tabs" role="tablist" aria-label="图表工具"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" aria-selected="true" aria-controls="primary-tools">图表</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">标记</button><button class="btn" id="tool-tab-information" type="button" role="tab" data-tool-tab="information" aria-selected="false" aria-controls="chart-information" tabindex="-1">图表信息</button></div>
           <div id="primary-tools" role="tabpanel" aria-labelledby="tool-tab-primary">
           <div class="data-toolbar"><div><label for="adjustment">复权</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 自选</button></div><button id="resume-chart-shortcuts" class="text-button" type="button" aria-controls="app" title="启用快捷键并返回图表">键盘控制：已开启</button></div>
           <section id="chart-indicators" class="chart-settings" aria-label="图表指标与配色"></section>
@@ -95,6 +95,7 @@
           <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
           </div>
           <section id="chart-reference-markers" class="panel reference-markers" role="tabpanel" aria-labelledby="tool-tab-references" aria-label="参考事件与统计信息标记" hidden></section>
+          <section id="chart-information" role="tabpanel" aria-labelledby="tool-tab-information" hidden><p class="section-note chart-information-empty">行情加载后，可在这里查看统计信息和K线详情。</p></section>
         </aside>
       </div>
     </main>

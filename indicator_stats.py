@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+import time
 import uuid
 import zlib
 
@@ -88,8 +89,74 @@ class IndicatorStats:
             CREATE INDEX IF NOT EXISTS results_spec ON results(spec);
             CREATE TABLE IF NOT EXISTS factors (code TEXT, date TEXT, value REAL, fetched TEXT, PRIMARY KEY(code,date));
             CREATE TABLE IF NOT EXISTS factor_sources (date TEXT PRIMARY KEY, signature TEXT);
+            CREATE TABLE IF NOT EXISTS completed_snapshots
+                (identity TEXT PRIMARY KEY, spec TEXT, consumer TEXT, used_at INTEGER, payload BLOB);
         """)
         return db
+
+    def _reusable_snapshot(self, snapshot, fingerprints, catalog_hash, clock, adjustment):
+        return (snapshot and snapshot["year"] == clock.year and snapshot["fingerprints"] == fingerprints
+                and snapshot["catalogHash"] == catalog_hash and not self._due(snapshot)
+                and snapshot["factorFiles"] == self._factor_files(snapshot["stocks"], clock.year, adjustment,
+                                                                  snapshot.get("factorDays", ())))
+
+    def _cached_status(self, job_id):
+        self.jobs[job_id].update(cacheHit=True, cached=self.jobs[job_id]["success"])
+        return self.status(job_id)
+
+    def _load_completed(self, identity, fingerprints, catalog_hash, clock, adjustment):
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT payload FROM completed_snapshots WHERE identity=?", (identity,)).fetchone()
+            if not row:
+                return None
+            try:
+                stored = unpacked(row[0])
+                snapshot, job = stored["snapshot"], stored["job"]
+                if snapshot["identity"] != identity or not self._reusable_snapshot(snapshot, fingerprints, catalog_hash, clock, adjustment):
+                    return None
+                data = base64.b64decode(snapshot["aggregate"], validate=True)
+                shape = (len(snapshot["points"]), len(snapshot["metrics"]), len(AXES))
+                snapshot["aggregate"] = np.frombuffer(data, dtype="<u4").reshape(shape).copy()
+            except (KeyError, TypeError, ValueError, zlib.error):
+                return None
+            with db:
+                db.execute("UPDATE completed_snapshots SET used_at=? WHERE identity=?", (time.time_ns(), identity))
+            return snapshot, job
+
+    @staticmethod
+    def _save_completed(db, snapshot, job):
+        stored = {"snapshot": {**snapshot, "aggregate": base64.b64encode(snapshot["aggregate"].tobytes()).decode()},
+                  "job": {**job, "finalized": True}}
+        db.execute("INSERT OR REPLACE INTO completed_snapshots VALUES (?,?,?,?,?)",
+                   (snapshot["identity"], snapshot["spec"], job["consumer"], time.time_ns(), packed(stored)))
+
+    @staticmethod
+    def _prune_completed(db):
+        identities, specs = [], set()
+        for consumer, spec_limit, snapshot_limit in (("statistics", 4, 8), ("chart-markers", 8, 16)):
+            selected, kept = set(), 0
+            for identity, spec in db.execute("SELECT identity,spec FROM completed_snapshots WHERE consumer=? ORDER BY used_at DESC", (consumer,)):
+                if kept >= snapshot_limit:
+                    break
+                if spec not in selected and len(selected) >= spec_limit:
+                    continue
+                selected.add(spec)
+                identities.append(identity)
+                kept += 1
+            specs.update(selected)
+        db.execute(f"DELETE FROM completed_snapshots WHERE identity NOT IN ({','.join('?' for _ in identities)})", identities)
+        db.execute(f"DELETE FROM results WHERE spec NOT IN ({','.join('?' for _ in specs)})", list(specs))
+        db.execute("DELETE FROM raw_sources WHERE id NOT IN (SELECT source FROM results)")
+        db.execute("DELETE FROM raw_inputs WHERE source NOT IN (SELECT id FROM raw_sources)")
+        return specs
+
+    def _trim_snapshots(self, specs=None):
+        if specs is not None:
+            for identity in list(self.snapshots):
+                if self.snapshots[identity]["spec"] not in specs:
+                    del self.snapshots[identity]
+        while len(self.snapshots) > 8:
+            self.snapshots.popitem(last=False)
 
     def _launch(self):
         executable = self.node_path or shutil.which("node")
@@ -232,13 +299,29 @@ class IndicatorStats:
                 return self.status(old["id"])
             if old and old["status"] == "complete" and not payload.get("refresh"):
                 snapshot = self.snapshots.get(old["id"])
-                if (snapshot and snapshot["fingerprints"] == fingerprints and snapshot["catalogHash"] == catalog_hash and not self._due(snapshot)
-                        and snapshot["factorFiles"] == self._factor_files(snapshot["stocks"], clock.year, adjustment, snapshot.get("factorDays", ()))):
-                    return self.status(old["id"])
+                if self._reusable_snapshot(snapshot, fingerprints, catalog_hash, clock, adjustment):
+                    self.snapshots.move_to_end(old["id"])
+                    return self._cached_status(old["id"])
+        restored = None if payload.get("refresh") else self._load_completed(identity, fingerprints, catalog_hash, clock, adjustment)
+        with self.lock:
+            old = self.jobs.get(self.latest.get(identity))
+            if old and old["status"] in ("queued", "running"):
+                return self.status(old["id"])
+            if old and old["status"] == "complete" and not payload.get("refresh"):
+                snapshot = self.snapshots.get(old["id"])
+                if self._reusable_snapshot(snapshot, fingerprints, catalog_hash, clock, adjustment):
+                    return self._cached_status(old["id"])
+            if restored:
+                snapshot, job = restored
+                self.snapshots[job["id"]] = snapshot
+                self.jobs[job["id"]] = job
+                self.latest[identity] = job["id"]
+                self._trim_snapshots()
+                return self._cached_status(job["id"])
             job_id = uuid.uuid4().hex
             job = {"id": job_id, "status": "queued", "phase": "等待计算", "processed": 0, "total": len(scope),
                    "cached": 0, "success": 0, "excluded": 0, "warnings": [], "period": period, "adjust": adjustment,
-                   "startedAt": clock.isoformat(), "identity": identity, "spec": spec}
+                   "startedAt": clock.isoformat(), "identity": identity, "spec": spec, "consumer": consumer}
             self.jobs[job_id] = job
             self.latest[identity] = job_id
         thread = threading.Thread(target=self._build, args=(job_id, config, {key: stocks[key] for key in scope},
@@ -590,28 +673,25 @@ class IndicatorStats:
                 snapshot["factorDays"] = factor_days
                 snapshot["factorRecheckAt"] = next_update(clock).strftime("%Y-%m-%d %H:%M") if config["adjust"] != "none" else None
                 snapshot["factorFiles"] = self._factor_files(stocks, clock.year, config["adjust"], factor_days)
+                completed = {"status": "complete", "phase": "完成", "version": job_id, "current": None,
+                             "dataStart": snapshot["times"][0] if points else None, "dataEnd": snapshot["times"][-1] if points else None,
+                             "metrics": description["metrics"], "parameters": description["parameters"]}
+                with self.lock:
+                    self._check(job_id)
+                    finished_job = {**self.jobs[job_id], **completed}
+                with db:
+                    self._save_completed(db, snapshot, finished_job)
+                    specs = self._prune_completed(db)
+                    self._check(job_id)
                 with self.lock:
                     self._check(job_id)
                     self.snapshots[job_id] = snapshot
-                    # Retain up to four configurations, with the latest completion first.
-                    specs = list(dict.fromkeys(row["spec"] for row in reversed(self.snapshots.values())))[:4]
-                    for identity in list(self.snapshots):
-                        if self.snapshots[identity]["spec"] not in specs:
-                            del self.snapshots[identity]
-                    while len(self.snapshots) > 8:
-                        self.snapshots.popitem(last=False)
-                    self.jobs[job_id].update(status="complete", phase="完成", version=job_id, current=None,
-                                            dataStart=snapshot["times"][0] if points else None, dataEnd=snapshot["times"][-1] if points else None,
-                                            metrics=description["metrics"], parameters=description["parameters"])
+                    self._trim_snapshots(specs)
+                    self.jobs[job_id].update(completed)
                     terminal = [key for key, job in self.jobs.items() if job.get("finalized") and key not in self.snapshots]
                     for key in terminal[:-24]:
                         del self.jobs[key]
                     self.latest = {identity: key for identity, key in self.latest.items() if key in self.jobs}
-                with db:
-                    placeholders = ",".join("?" for _ in specs)
-                    db.execute(f"DELETE FROM results WHERE spec NOT IN ({placeholders})", specs)
-                    db.execute("DELETE FROM raw_sources WHERE id NOT IN (SELECT source FROM results)")
-                    db.execute("DELETE FROM raw_inputs WHERE source NOT IN (SELECT id FROM raw_sources)")
         except Cancelled:
             self._progress(job_id, status="cancelled", phase="已取消")
         except Exception as exc:

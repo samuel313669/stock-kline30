@@ -202,7 +202,15 @@ test('contextual settings and chart-local indicator controls preserve combinatio
   $('[data-tool-tab="references"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
   assert.equal(window.document.activeElement, $('[data-tool-tab="primary"]')); assert.equal($('#primary-tools').hidden, false);
   assert.equal($('#chart-reference-markers').hidden, true);
+  $('[data-tool-tab="primary"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement, $('[data-tool-tab="information"]'));
+  assert.equal($('#chart-information').hidden, false);
+  assert.equal($('#primary-tools').hidden, true);
+  $('[data-tool-tab="information"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement, $('[data-tool-tab="primary"]'));
+  assert.equal($('#chart-information').hidden, true);
   $('[data-view="statistics"]').click(); assert.equal($('[data-tool-tab="references"]').disabled, true);
+  assert.equal($('[data-tool-tab="information"]').disabled, true);
   $('[data-view="chart"]').click(); assert.equal($('[data-tool-tab="references"]').disabled, false);
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), settings);
   assert.equal($('.view-switch').closest('header').className, 'stock-heading');
@@ -1143,6 +1151,51 @@ test('comparison index lines reuse main-chart colors and thresholds and update o
   assert.equal(lines().length, 0); assert.equal($('[data-comparison-curve]').getAttribute('d'), path);
   assert.equal($('[data-chart-references]').getAttribute('aria-pressed'), 'false');
   assert.deepEqual(ui.errors, []);
+});
+
+test('comparison industry marks scale daily returns logarithmically and share edge positions with the main chart', async t => {
+  const changes = [5, -5, 15, 0], markerDates = [dates[2], dates[5], dates[6], dates[7]];
+  const markerSettings = { enabled: true, sourceMode: 'manual', boardIds: ['sh:881001'], thresholds: {
+    up: { enabled: true, value: 3 }, down: { enabled: true, value: 3 }, amplitude: { enabled: true, value: 5 }
+  } };
+  const fixture = req => req.route === '/api/board-indices/markers' ? jsonResponse({ markers: changes.map((change, i) => ({ date: markerDates[i], sources: [
+    { boardId: 'sh:881001', name: '煤炭', change, amplitude: 20, reasons: i === 0 || i === 3 ? ['amplitude'] : [change > 0 ? 'up' : 'down'] }
+  ] })), boards: [], issues: [] }) : tradingFixture(req) || referenceFixture(req);
+  const ui = setup(t, fixture, markerSettings, tradingStorage()), { $, window } = ui;
+  await waitFor(() => !$('.trading-all').disabled && $('.marker-status').textContent.includes('触发日'));
+  $('.range-preset[data-days="120"]').click();
+  $('.trading-all').click(); await waitFor(() => $('.trading-status').textContent.startsWith('批量回测完成'));
+  const groups = () => [...window.document.querySelectorAll('[data-comparison-reference-date]')];
+  assert.equal(groups().length, 3);
+  const verify = () => {
+    const bottom = Number($('.trading-comparison-curve').getAttribute('viewBox').split(' ')[3]) - 32, top = 12;
+    for (const group of groups()) {
+      const change = changes[markerDates.indexOf(group.dataset.comparisonReferenceDate)], height = (bottom - top) * .5 * Math.log1p(Math.min(Math.abs(change), 10)) / Math.log1p(10);
+      const node = group.querySelector('[data-event-style]'), main = $(`#app [data-reference-marker-date="${group.dataset.comparisonReferenceDate}"]`);
+      assert.ok(Math.abs(Number(node.getAttribute('y1')) - (change > 0 ? bottom - height : top)) < 1e-8);
+      assert.ok(Math.abs(Number(node.getAttribute('y2')) - (change > 0 ? bottom : top + height)) < 1e-8);
+      assert.equal(node.getAttribute('stroke'), main.getAttribute('stroke'));
+      assert.equal(group.querySelector('title').textContent, main.querySelector('title').textContent);
+    }
+  };
+  verify();
+  assert.equal($(`#app [data-reference-marker-date="${dates[7]}"]`), null);
+  const curve = $('[data-comparison-curve]').getAttribute('d'), calls = ui.requests.length;
+  $('[data-tool-tab="references"]').click();
+  $('.marker-style').value = 'triangle'; $('.marker-style').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => groups()[0]?.querySelector('[data-event-style]')?.tagName.toLowerCase() === 'path');
+  assert.equal(groups().length, 4);
+  const bottom = Number($('.trading-comparison-curve').getAttribute('viewBox').split(' ')[3]) - 32;
+  assert.match(groups()[0].querySelector('path').getAttribute('d'), new RegExp(`^M[^,]+,${bottom - 12}L`));
+  assert.match(groups()[1].querySelector('path').getAttribute('d'), /^M[^,]+,24L/);
+  $('.marker-style').value = 'line'; $('.marker-style').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => groups().length === 3 && groups()[0].querySelector('[data-event-style]')?.tagName.toLowerCase() === 'line');
+  verify();
+  assert.equal($('[data-comparison-curve]').getAttribute('d'), curve);
+  window.innerWidth = 390; window.dispatchEvent(new window.Event('resize'));
+  $('[data-comparison-references]').click(); $('[data-comparison-references]').click();
+  await waitFor(() => $('.trading-comparison-curve').getAttribute('viewBox').endsWith('420')); verify();
+  assert.equal(ui.requests.length, calls); assert.deepEqual(ui.errors, []);
 });
 
 test('weekly and monthly comparison lines aggregate daily index events into the same observed periods as the main chart', async t => {

@@ -17,15 +17,16 @@
     rangeReturn: "当日涨跌按当前收盘与昨收比较，柱线统一红色；分钟图截至当前K线，周月线取期末交易日。同柱叠加四组区间涨幅，依次使用白、黄、紫、绿，宽度相同，短周期覆盖长周期。上涨空心、下跌实心，平盘为横线。单位为%，缺少昨收或历史不足时留空。",
     dmi: "+DI、−DI、ADX与ADXR；Wilder平滑，ADXR按所设间隔比较。", roc: "收盘相对所设周期前的变动百分比及MA信号线。", mtm: "收盘减去所设周期前收盘价及MA信号线，单位为元。",
     trix: "三重EMA的单根变动百分比及EMA信号线。", mfi: "价格与成交量加权资金流，范围0—100。", cmf: "资金流量与成交量之比；零成交量窗口留空。", psy: "所设次数收盘变化中上涨的比例及MA信号线，范围0—100。" };
-  const colorNames = { previousClose: "全部与昨日收盘比较", previousLow: "全部与昨日最低价比较", previousHigh: "全部与昨日最高价比较", previousOpen: "全部与昨日开盘价比较",
+  const colorNames = { previousClose: "全部与昨日收盘比较", previousLow: "全部与昨日最低价比较", previousHigh: "全部与昨日最高价比较", previousOpen: "全部与昨日开盘价比较", todayOpen: "全部与今日开盘价比较",
     firstHigh: "首根比昨收，其余比首根最高价", firstLow: "首根比昨收，其余比首根最低价" };
   const recordTypes = { high: { label: "新高", color: "#f16c89" }, low: { label: "新低", color: "#42c7ad" },
     volumeLow: { label: "地量", color: "#8d92ef" }, volumeHigh: { label: "天量", color: "#efad46" } };
   const recordOpacities = { 3: .02, 5: .04, 10: .07, 20: .10, 30: .14, 60: .18, 120: .24, 240: .30 };
   const dayTimes = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
   const colors = ["#f5f5f5", "#ffd000", "#da48d6", "#23dc87", "#ff4d4f", "#2997ff", "#ff9f43", "#80dfdd"];
-  const priceRangeDefaults = () => ({ high: { min: 3, max: 240 }, low: { min: 3, max: 240 } });
-  const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes), priceRanges: priceRangeDefaults() });
+  const priceRangeDefaults = () => ({ high: { min: 3, max: 480 }, low: { min: 3, max: 480 } });
+  const volumeRangeDefaults = (min = 3, max = 480) => ({ volumeHigh: { min, max }, volumeLow: { min, max } });
+  const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes), priceRanges: priceRangeDefaults(), volumeRanges: volumeRangeDefaults() });
   const chipLines = { cost5: "5%成本", cost50: "50%成本", cost95: "95%成本", average: "平均成本" };
   const subUnits = { volume: "股", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%" };
   const eventTypes = { high: "新高", low: "新低", volumeHigh: "天量", volumeLow: "地量", golden: "金叉", dead: "死叉", overbought: "超买", oversold: "超卖" };
@@ -36,14 +37,25 @@
       fill: hollow ? "none" : color, stroke: color, "stroke-width": hollow ? 1.5 : 1 } };
   }
   const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
-  function referenceEventShape(style, { sourceType, panelBottom, ...options }) {
+  function referenceEventShape(style, { sourceType, panelBottom, change, ...options }) {
     const industry = sourceType === "industry";
-    if (style === "line" && industry) {
+    if (industry) {
       const paneBottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
-      options = { ...options, bottom: options.top + (paneBottom - options.top) / 2 };
+      if (style === "line") {
+        if (!Number.isFinite(change) || change === 0) return null;
+        const heightRatio = .5 * Math.log1p(Math.min(Math.abs(change), 10)) / Math.log1p(10);
+        const height = Math.max(0, paneBottom - options.top) * heightRatio;
+        options = { ...options, top: change > 0 ? paneBottom - height : options.top, bottom: change > 0 ? paneBottom : options.top + height };
+      } else if (Number.isFinite(change) && change !== 0) {
+        const offset = Number.isFinite(options.y) ? options.y - options.top : (options.size ?? 5) + 2;
+        options = { ...options, up: change > 0, y: change > 0 ? paneBottom - offset : options.top + offset };
+      }
     }
     const shape = eventShape(style, { ...options, hollow: !industry, dash: !industry });
-    if (style === "line") shape.attrs["stroke-width"] = industry ? 2 : 1.25;
+    if (style === "line") {
+      shape.attrs["stroke-width"] = industry ? 2 : 1.25;
+      if (industry) shape.attrs["stroke-opacity"] = .5;
+    }
     return shape;
   }
   function normalizeEvents(value) {
@@ -61,12 +73,21 @@
     const priceRanges = value.priceRanges === undefined ? priceRangeDefaults() : value.priceRanges;
     if (!priceRanges || ["high", "low"].some(type => !priceRanges[type]
       || !Number.isInteger(priceRanges[type].min) || !Number.isInteger(priceRanges[type].max)
-      || priceRanges[type].min < 1 || priceRanges[type].max > 240 || priceRanges[type].min > priceRanges[type].max)) {
-      throw new Error("新高、新低范围须为1—240的整数，最小周期不得大于最大周期。");
+      || priceRanges[type].min < 1 || priceRanges[type].max > 480 || priceRanges[type].min > priceRanges[type].max)) {
+      throw new Error("新高、新低范围须为1—480的整数，最小周期不得大于最大周期。");
+    }
+    const volumeRanges = value.volumeRanges === undefined ? (value.periods.length
+      ? volumeRangeDefaults(Math.min(...value.periods), Math.max(...value.periods)) : volumeRangeDefaults()) : value.volumeRanges;
+    if (!volumeRanges || ["volumeHigh", "volumeLow"].some(type => !volumeRanges[type]
+      || !Number.isInteger(volumeRanges[type].min) || !Number.isInteger(volumeRanges[type].max)
+      || volumeRanges[type].min < 1 || volumeRanges[type].max > 480 || volumeRanges[type].min > volumeRanges[type].max)) {
+      throw new Error("天量、地量范围须为1—480的整数，最小周期不得大于最大周期。");
     }
     return { enabled: value.enabled && !(value.priceRanges === undefined && !value.periods.length),
-      periods: [...new Set(value.periods)].sort((a, b) => a - b), types: [...new Set(value.types)],
-      priceRanges: Object.fromEntries(["high", "low"].map(type => [type, { min: priceRanges[type].min, max: priceRanges[type].max }])) };
+      periods: [...new Set(value.periods)].sort((a, b) => a - b),
+      types: [...new Set(value.types)].filter(type => value.volumeRanges !== undefined || value.periods.length || !type.startsWith("volume")),
+      priceRanges: Object.fromEntries(["high", "low"].map(type => [type, { min: priceRanges[type].min, max: priceRanges[type].max }])),
+      volumeRanges: Object.fromEntries(["volumeHigh", "volumeLow"].map(type => [type, { min: volumeRanges[type].min, max: volumeRanges[type].max }])) };
   }
   function normalizeSettings(value) {
     const selectedChipLines = value?.chipLines === undefined ? Object.keys(chipLines) : value.chipLines;
@@ -111,6 +132,11 @@
     }
     return recordOpacities[stops.at(-1)];
   }
+  function recordHeightRatio(period, { min, max }, minimumRatio = .1, maximumRatio = .5) {
+    if (min === max) return maximumRatio;
+    minimumRatio = Math.min(maximumRatio, minimumRatio);
+    return minimumRatio + (maximumRatio - minimumRatio) * Math.max(0, Math.min(1, (period - min) / (max - min)));
+  }
   const recordUnit = period => ({ day: "日", week: "周", month: "月" }[period] || "根");
   // Nearest equal-or-more-extreme predecessors bound the strict record length.
   function priceRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
@@ -142,25 +168,29 @@
     }
     return result;
   }
-  // A daily annotation is available only after all eight observed bars exist.
-  // An incomplete day invalidates lookbacks containing it instead of being skipped.
-  function dailyRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
-    const settings = normalizeRecords(rawSettings), result = new Map();
-    if (!settings.enabled || !settings.periods.length || !settings.types.length) return result;
+  // A daily annotation requires every expected slot, with no duplicate observations.
+  function completeRecordDays(bars, times) {
     const grouped = new Map();
     for (const bar of bars) {
       if (typeof bar.date !== "string") continue;
       if (!grouped.has(bar.date)) grouped.set(bar.date, []);
       grouped.get(bar.date).push(bar);
     }
-    const days = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([date, rows]) => {
+    return [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([date, rows]) => {
       const observed = new Set(rows.map(row => row.time));
+      const volume = rows.reduce((sum, row) => sum + row.v, 0);
       const complete = rows.length === times.length && times.every(time => observed.has(time))
-        && rows.every(row => [row.h, row.l, row.c, row.v].every(finite) && row.h >= row.l && row.v >= 0);
+        && finite(volume) && rows.every(row => [row.h, row.l, row.c, row.v].every(finite) && row.h >= row.l && row.v >= 0);
       return { date, complete, high: complete ? Math.max(...rows.map(row => row.h)) : null,
         low: complete ? Math.min(...rows.map(row => row.l)) : null,
-        volume: complete ? rows.reduce((sum, row) => sum + row.v, 0) : null };
+        volume: complete ? volume : null };
     });
+  }
+  // Preserve the fixed-window export for callers of the original daily records API.
+  function dailyRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
+    const settings = normalizeRecords(rawSettings), result = new Map();
+    if (!settings.enabled || !settings.periods.length || !settings.types.length) return result;
+    const days = completeRecordDays(bars, times);
     days.forEach((day, i) => {
       if (!day.complete) return;
       const triggers = Object.fromEntries(settings.types.map(type => [type, []]));
@@ -175,6 +205,29 @@
         for (const type of settings.types) if (hits[type]) triggers[type].push(period);
       }
       if (Object.values(triggers).some(periods => periods.length)) result.set(day.date, triggers);
+    });
+    return result;
+  }
+  function dailyVolumeRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
+    const settings = normalizeRecords(rawSettings), result = new Map();
+    const types = settings.types.filter(type => type.startsWith("volume"));
+    if (!settings.enabled || !types.length) return result;
+    const days = completeRecordDays(bars, times), stacks = { volumeHigh: [], volumeLow: [] };
+    let start = 0;
+    days.forEach((day, i) => {
+      if (!day.complete) { stacks.volumeHigh.length = stacks.volumeLow.length = 0; start = i + 1; return; }
+      const triggers = { volumeHigh: null, volumeLow: null, limited: { volumeHigh: false, volumeLow: false } };
+      for (const type of types) {
+        const stack = stacks[type], range = settings.volumeRanges[type];
+        while (stack.length && (type === "volumeHigh" ? days[stack.at(-1)].volume < day.volume : days[stack.at(-1)].volume > day.volume)) stack.pop();
+        const length = i - (stack.at(-1) ?? start - 1) - 1;
+        if (length >= range.min) {
+          triggers[type] = Math.min(length, range.max);
+          triggers.limited[type] = !stack.length && length < range.max;
+        }
+        stack.push(i);
+      }
+      if (types.some(type => triggers[type] !== null)) result.set(day.date, triggers);
     });
     return result;
   }
@@ -554,10 +607,15 @@
       return { labels, metrics };
     });
   }
-  function colorReferences(bars, mode, firstTime = "10:00") {
+  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null) {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
     const firstBars = new Map(bars.filter(bar => bar.time === firstTime).map(bar => [bar.date, bar]));
+    const openingBars = mode === "todayOpen" && dailyBars ? new Map(dailyBars.map(bar => [bar.date, bar])) : firstBars;
     return bars.map(bar => {
+      if (mode === "todayOpen") {
+        const value = openingBars.get(bar.date)?.o;
+        return { value: finite(value) && value > 0 ? value : null, label: "今日开盘", kind: mode };
+      }
       if (mode.startsWith("previous")) {
         const value = bar[mode];
         return { value: finite(value) && value > 0 ? value : null,
@@ -652,11 +710,13 @@
     }
     sub.states = subStates(sub, bars, times);
     const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
-    return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0]),
+    return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
+      period === "day" ? bars : ["week", "month"].includes(period) ? recordBars || [] : null),
       priceRecords: priceRecords(bars, settings.records, recordTimes),
-      records: dailyRecords(recordBars || bars, { ...settings.records, types: settings.records.types.filter(type => type.startsWith("volume")) }, recordBars ? ["15:00"] : recordTimes) };
+      records: !recordBars && ["week", "month"].includes(period) ? new Map()
+        : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
   }
-  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, recordOpacity, recordUnit, priceRecords, chipLines, eventTypes, eventShape, referenceEventShape, defaults, normalizeSettings, dailyRecords,
+  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, eventShape, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
     sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorReferences, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
