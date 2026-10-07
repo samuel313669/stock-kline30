@@ -80,7 +80,7 @@
     try { localStorage.setItem(storageKey, JSON.stringify(settings)); storageAvailable = true; } catch { storageAvailable = false; }
     for (const listener of listeners) listener();
   } };
-  window.createDailyReturns = ({ root, request, key, year, adjustment, historyDays = null, refresh = false, esc }) => {
+  window.createDailyReturns = ({ root, request, key, year, adjustment, historyDays = null, allHistory = false, refresh = false, esc }) => {
     let data = null, dates = [], disposed = false, generation = 0, controller = null, paused = false;
     let segments = [], segmentSignature = "", comparisonA = "", comparisonB = "";
     const pct = v => v === null ? "—" : (v > 0 ? "+" : "") + v.toFixed(2) + "%";
@@ -146,7 +146,7 @@
       const number = value => value === null ? "—" : value.toFixed(2);
       const rate = (count, total) => total ? count / total * 100 : null;
       const delta = (left, right, suffix = "") => left === null || right === null ? "—" : (right - left > 0 ? "+" : "") + number(right - left) + suffix;
-      el("comparison-note").textContent = `A：${a.start}—${a.end} · B：${b.start}—${b.end} · 按${historyDays ? "全部已载入日期的" : "全年"}竖线区间统计，包含结束日，不随图表缩放裁剪；排除无有效日收益 A ${sa.excluded} 日 / B ${sb.excluded} 日。`;
+      el("comparison-note").textContent = `A：${a.start}—${a.end} · B：${b.start}—${b.end} · 按${historyDays || allHistory ? "全部已载入日期的" : "全年"}竖线区间统计，包含结束日，不随图表缩放裁剪；排除无有效日收益 A ${sa.excluded} 日 / B ${sb.excluded} 日。`;
       const countRow = (label, field) => `<tr data-comparison-metric="${field}"><th>${label}</th><td>${sa[field]}</td><td>${sb[field]}</td><td>${sb[field] > sa[field] ? "+" : ""}${sb[field] - sa[field]}</td></tr>`;
       el("comparison-metrics").innerHTML = countRow("有效天数", "count") + countRow("上涨天数", "up") + countRow("下跌天数", "down") + countRow("平盘天数", "flat")
         + `<tr data-comparison-metric="upRate"><th>上涨占比</th><td>${sa.upRate === null ? "—" : number(sa.upRate) + "%"}</td><td>${sb.upRate === null ? "—" : number(sb.upRate) + "%"}</td><td>${delta(sa.upRate, sb.upRate, " 个百分点")}</td></tr>`
@@ -198,7 +198,7 @@
       el("retry").disabled = true;
       el("status").textContent = "正在读取个股日线与复权因子…";
       try {
-        const result = await request(`/api/stocks/${encodeURIComponent(key)}/daily-returns?year=${year}&adjust=${adjustment}${historyDays ? "&historyDays=" + historyDays : ""}${force ? "&refresh=1" : ""}`, { signal });
+        const result = await request(`/api/stocks/${encodeURIComponent(key)}/daily-returns?year=${year}&adjust=${adjustment}${allHistory ? "&allHistory=1" : historyDays ? "&historyDays=" + historyDays : ""}${force ? "&refresh=1" : ""}`, { signal });
         if (disposed || version !== generation) return;
         if (!Array.isArray(result.rows) || result.key !== key) throw new Error("每日行情格式无效，请重试。");
         data = result;

@@ -958,7 +958,8 @@
     });
 
     const dailyReturns = window.createDailyReturns({ root: card.querySelector(".daily-return-panel"), request: requestData,
-      key: stock.key, year: YEAR, adjustment: cacheKey.split(":")[1], historyDays: period === "day" ? 480 : null, refresh, esc: escapeHTML });
+      key: stock.key, year: YEAR, adjustment: cacheKey.split(":")[1], historyDays: period === "day" ? 480 : null,
+      allHistory: ["week", "month"].includes(period), refresh, esc: escapeHTML });
     const periodOptions = card.querySelector(".chart-period-options");
     function activatePeriod(next, keepButtonFocus = true) {
       const origin = document.activeElement;
@@ -2653,7 +2654,7 @@
       }
       if (!Object.hasOwn(PERIODS, value.chart?.period || "30") || !Array.isArray(value.chart?.selectedTimes) || value.chart.selectedTimes.some(time => !timesForPeriod(value.chart.period || "30").includes(time))
         || (value.chart.windowDays !== undefined && (!Number.isInteger(value.chart.windowDays) || value.chart.windowDays < 1))
-        || (value.chart.anchorStart && (!/^\d{4}-\d{2}-\d{2}$/.test(value.chart.anchorStart) || (value.chart.period !== "day" && !value.chart.anchorStart.startsWith(YEAR + "-"))
+        || (value.chart.anchorStart && (!/^\d{4}-\d{2}-\d{2}$/.test(value.chart.anchorStart) || (!["day", "week", "month"].includes(value.chart.period) && !value.chart.anchorStart.startsWith(YEAR + "-"))
           || value.chart.anchorStart > TODAY || !Number.isFinite(Date.parse(value.chart.anchorStart))
           || new Date(value.chart.anchorStart + "T00:00:00Z").toISOString().slice(0,10) !== value.chart.anchorStart))) throw new Error("方案图表设置无效。");
       if (["up", "down"].some(key => typeof value.dailyThresholds?.[key] !== "number" || !Number.isFinite(value.dailyThresholds[key]) || value.dailyThresholds[key] < 0)) throw new Error("方案每日阈值无效。");

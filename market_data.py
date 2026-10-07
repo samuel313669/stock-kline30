@@ -272,12 +272,14 @@ class MarketData:
         as_of = now()
         return self.chip_store.load(key, year or as_of.year, adjustment, anchor_date, refresh, as_of, source, lookback)
 
-    def daily_returns(self, key, year=None, adjustment="qfq", refresh=False, history_days=None):
+    def daily_returns(self, key, year=None, adjustment="qfq", refresh=False, history_days=None, *, all_history=False):
         from board_indices import parse_daily
         as_of = now()
         year = year or as_of.year
         if year != as_of.year or adjustment not in ADJUSTMENTS:
             raise DataError("请选择今年的行情及有效复权方式。")
+        if all_history and history_days is not None:
+            raise DataError("日线收益范围不能同时指定全部历史和交易日数量。")
         stock = next((s for s in self.catalog()["stocks"] if s["key"] == key), None)
         if not stock:
             raise KeyError(key)
@@ -285,7 +287,7 @@ class MarketData:
         cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
         try:
             stat = path.stat()
-            rows = self._parse_daily_history(path.read_bytes(), cutoff, history_days) if history_days is not None else parse_daily(path.read_bytes(), cutoff, since=dt.date(year, 1, 1))
+            rows = self._parse_daily_history(path.read_bytes(), cutoff, history_days) if history_days is not None else parse_daily(path.read_bytes(), cutoff, since=None if all_history else dt.date(year, 1, 1))
             after = path.stat()
             if (stat.st_size, stat.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                 raise DataError("个股日线正在更新，请重试。")
@@ -302,7 +304,7 @@ class MarketData:
             meta.update(details)
         result = []
         for i, row in enumerate(rows):
-            if (history_days is None and row["date"] < f"{year}-01-01") or (history_days is not None and i < len(rows) - history_days):
+            if (not all_history and history_days is None and row["date"] < f"{year}-01-01") or (history_days is not None and i < len(rows) - history_days):
                 continue
             prev = rows[i - 1] if i else None
             value = None
@@ -320,6 +322,8 @@ class MarketData:
         meta["validDays"] = sum(r["returnPct"] is not None for r in result)
         if history_days is not None:
             meta.update(historyDays=history_days, loadedDays=len(result), dataStart=result[0]["date"] if result else None)
+        elif all_history:
+            meta.update(allHistory=True, loadedDays=len(result), dataStart=result[0]["date"] if result else None)
         return {**stock, "rows": result, "meta": meta}
 
     @staticmethod

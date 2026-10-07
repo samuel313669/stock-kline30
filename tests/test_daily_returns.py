@@ -75,6 +75,40 @@ class DailyReturnTests(unittest.TestCase):
             with self.assertRaisesRegex(DataError, "缺少因子"):
                 self.provider.daily_returns("600900")
 
+    def test_all_history_returns_are_not_limited_and_keep_the_first_missing_baseline(self):
+        first = self.as_of.date() - dt.timedelta(days=4001)
+        self.path.write_bytes(b"".join(daily((first + dt.timedelta(days=i)).isoformat(), 1000 + i) for i in range(4002)))
+        result = self.provider.daily_returns("600900", adjustment="none", all_history=True)
+        self.assertEqual(len(result["rows"]), 4002)
+        self.assertEqual(result["meta"]["validDays"], 4001)
+        self.assertTrue(result["meta"]["allHistory"])
+        self.assertEqual(result["meta"]["dataStart"], first.isoformat())
+        self.assertIsNone(result["rows"][0]["returnPct"])
+        self.assertEqual(result["rows"][1]["baselineDate"], first.isoformat())
+        self.assertEqual(result["rows"][1]["returnRatio"], ["1", "10"])
+        with self.assertRaisesRegex(DataError, "不能同时指定"):
+            self.provider.daily_returns("600900", adjustment="none", history_days=480, all_history=True)
+
+    def test_all_history_adjustment_covers_historical_baselines_and_excludes_unfinished_days(self):
+        self.path.write_bytes(daily("2024-12-31", 2000) + daily("2025-01-09", 1000)
+                              + daily("2025-01-10", 1100) + daily("2026-01-05", 1200)
+                              + daily("2026-01-06", 1300))
+        self.as_of = self.as_of.replace(hour=14)
+        factors = {"2024-12-31": 1, "2025-01-09": 2, "2025-01-10": 2, "2026-01-05": 2}
+        with patch.object(self.provider, "factors", return_value=(factors, {})) as fetch:
+            qfq = self.provider.daily_returns("600900", all_history=True)
+            hfq = self.provider.daily_returns("600900", adjustment="hfq", all_history=True)
+        self.assertEqual(qfq["rows"], hfq["rows"])
+        self.assertEqual(fetch.call_args.args[2], set(factors))
+        historical = qfq["rows"][1]
+        self.assertEqual(historical["date"], "2025-01-09")
+        self.assertEqual(historical["baselineDate"], "2024-12-31")
+        self.assertEqual(historical["returnRatio"], ["0", "1"])
+        self.assertEqual(qfq["rows"][-1]["date"], "2026-01-05")
+        with patch.object(self.provider, "factors", side_effect=DataError("缺少历史因子")):
+            with self.assertRaisesRegex(DataError, "缺少历史因子"):
+                self.provider.daily_returns("600900", all_history=True)
+
     def test_daily_http_route_and_validation(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.provider))
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -87,8 +121,14 @@ class DailyReturnTests(unittest.TestCase):
         base = f"http://127.0.0.1:{server.server_port}"
         with urlopen(base + "/api/stocks/600900/daily-returns?adjust=none&year=2026") as response:
             self.assertEqual(json.load(response)["rows"][1]["returnPct"], 3)
+        with urlopen(base + "/api/stocks/600900/daily-returns?adjust=none&year=2026&allHistory=1") as response:
+            result = json.load(response)
+            self.assertEqual(result["rows"][0]["date"], "2025-12-31")
+            self.assertEqual(result["rows"][1]["baselineDate"], "2025-12-31")
+            self.assertTrue(result["meta"]["allHistory"])
         for path, code in [("/api/stocks/nope/daily-returns", 404),
                            ("/api/stocks/600900/daily-returns?year=2025", 422),
+                           ("/api/stocks/600900/daily-returns?year=2026&allHistory=1&historyDays=480", 422),
                            ("/api/stocks/600900/daily-returns?adjust=bad", 422)]:
             with self.assertRaises(HTTPError) as error:
                 urlopen(base + path)

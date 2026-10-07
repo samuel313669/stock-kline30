@@ -249,8 +249,11 @@ def make_handler(provider, statistics=None, periods=None, indicators=None):
                     if chips:
                         options = {"anchor_date": query.get("anchorDate", [None])[0], "source": query.get("source", ["local"])[0],
                                    "lookback": int(query.get("lookback", ["120"])[0])}
-                    elif daily and "historyDays" in query:
-                        options = {"history_days": int(query["historyDays"][0])}
+                    elif daily:
+                        if "historyDays" in query:
+                            options["history_days"] = int(query["historyDays"][0])
+                        if query.get("allHistory") == ["1"]:
+                            options["all_history"] = True
                     elif not daily and period != "30":
                         options = {"period": period}
                     self.json(200, method(key, year, mode, query.get("refresh") == ["1"], **options))
