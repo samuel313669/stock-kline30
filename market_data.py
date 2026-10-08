@@ -13,7 +13,7 @@ import threading
 import time
 
 import numpy as np
-from runtime_support import NetworkGate
+from runtime_support import NetworkGate, redact, write_json_cache
 from search_utils import pinyin_search_keys
 from factor_policy import CACHE_ONLY_ERROR, local_time, updated_today, updates_allowed
 
@@ -25,6 +25,8 @@ ADJUSTMENTS = {"qfq": "前复权", "hfq": "后复权", "none": "不复权"}
 ENDS = (600, 630, 660, 690, 810, 840, 870, 900)
 MINUTE_PERIODS = (5, 15, 30, 60, 120)
 CHART_PERIODS = {str(value) for value in MINUTE_PERIODS} | {"day", "week", "month"}
+MAX_DAILY_HISTORY = 3840
+BACKFILL_COOLDOWN = dt.timedelta(minutes=5)
 
 
 class DataError(Exception):
@@ -33,6 +35,21 @@ class DataError(Exception):
 
 def now():
     return dt.datetime.now(TZ)
+
+
+def valid_factor(day, value):
+    try:
+        return (isinstance(day, str) and dt.date.fromisoformat(day).isoformat() == day
+                and type(value) in (int, float) and math.isfinite(value) and value > 0)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def backfill_error(reason, failed_at):
+    retry_at = failed_at + BACKFILL_COOLDOWN
+    return (f"复权因子补齐失败：{redact(reason)} 自动补齐冷却5分钟，可在北京时间"
+            f"{retry_at:%Y-%m-%d %H:%M:%S}后再试；点击“刷新行情”或“重试”可立即重试，"
+            "也可切换不复权查看。")
 
 
 def find_tdx_home():
@@ -111,7 +128,8 @@ def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30):
             raise DataError("通达信分钟文件含无效价格，请重新下载该股票的分钟数据。")
         # Assign directly to a session bucket; duplicate slots retain the last
         # record, and sorting the buckets below also handles unordered files.
-        buckets.setdefault((date, intervals[minute]), {})[minute] = (o, h, low, c, volume)
+        amount = amount if math.isfinite(amount) and amount >= 0 else None
+        buckets.setdefault((date, intervals[minute]), {})[minute] = (o, h, low, c, volume, amount)
     if metadata is not None and next_record is not None:
         day, minute = next_record
         metadata["nextRecordAt"] = dt.datetime.combine(day, dt.time(minute // 60, minute % 60), TZ).isoformat()
@@ -123,7 +141,8 @@ def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30):
             continue
         rows = [points_in_bar[m] for m in expected]
         bars.append([day, f"{end // 60:02}:{end % 60:02}", rows[0][0], max(r[1] for r in rows),
-                     min(r[2] for r in rows), rows[-1][3], sum(r[4] for r in rows)])
+                     min(r[2] for r in rows), rows[-1][3], sum(r[4] for r in rows),
+                     sum(r[5] for r in rows) if all(r[5] is not None for r in rows) else None])
     return bars, incomplete
 
 
@@ -191,7 +210,7 @@ class MarketData:
                 self._groups_signature = signature
             return self._groups
 
-    def factors(self, code, year, dates, refresh=False, *, as_of=None):
+    def factors(self, code, year, dates, refresh=False, *, as_of=None, fill_missing=False):
         cache_file = self.cache_dir / f"{code}-{year}.json"
         # Serialize factor requests and writes, deduplicating concurrent reads.
         with self._factor_lock:
@@ -208,19 +227,44 @@ class MarketData:
                 pass
             if not isinstance(cached, dict):
                 cached = {}
-            factors = cached.get("factors", {})
-            valid = (cached.get("source") == "Tushare" and cached.get("code") == code
-                     and isinstance(factors, dict) and set(dates) <= factors.keys()
-                     and all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in factors.values()))
-            if valid and (not updates_allowed(clock) or updated_today(cached.get("fetchedAt"), clock)):
-                return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
-            if not updates_allowed(clock):
-                raise DataError(CACHE_ONLY_ERROR)
-            if updated_today(cached.get("attemptedAt"), clock):
-                if valid:
-                    return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
-                                     "factorWarning": cached.get("factorWarning", "今日18:00后已尝试更新，使用覆盖全部行情日期的有效因子缓存。")}
-                raise DataError(cached.get("factorWarning") or "今日18:00后已更新复权因子，但缓存未覆盖全部行情日期。")
+            if cached.get("source") != "Tushare" or cached.get("code") != code:
+                cached = {}
+            raw_factors = cached.get("factors")
+            factors = {day: value for day, value in raw_factors.items() if valid_factor(day, value)} if isinstance(raw_factors, dict) else {}
+            valid = (isinstance(raw_factors, dict) and len(factors) == len(raw_factors)
+                     and set(dates) <= factors.keys())
+            # Old files used fetchedAt for the evening update. Backfills have
+            # their own timestamps and must not consume that daily update.
+            evening_stamp = cached.get("eveningFetchedAt", cached.get("fetchedAt"))
+            if valid and (waited or not updates_allowed(clock) or updated_today(evening_stamp, clock)):
+                meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+                if updated_today(cached.get("attemptedAt"), clock) and cached.get("factorWarning"):
+                    meta["factorWarning"] = redact(cached["factorWarning"])
+                return factors, meta
+            backfill = fill_missing and not valid
+            if backfill:
+                try:
+                    failed_at = local_time(dt.datetime.fromisoformat(cached.get("backfillFailedAt")))
+                except (TypeError, ValueError):
+                    failed_at = None
+                if (failed_at is not None and dt.timedelta(0) <= clock - failed_at < BACKFILL_COOLDOWN
+                        and not (refresh and not waited)):
+                    raise DataError(backfill_error(cached.get("backfillError") or "上次补齐未成功。", failed_at))
+            else:
+                if not updates_allowed(clock):
+                    raise DataError(CACHE_ONLY_ERROR)
+                if updated_today(cached.get("attemptedAt"), clock):
+                    warning = redact(cached.get("factorWarning") or "今日18:00后已尝试更新复权因子，但缓存未覆盖全部行情日期。")
+                    if valid:
+                        return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                                         "factorWarning": warning}
+                    raise DataError(warning)
+            payload = {key: cached[key] for key in ("fetchedAt", "fetchedDate", "attemptedAt", "factorWarning",
+                "backfillFetchedAt", "backfillFailedAt", "backfillError") if key in cached}
+            for key in ("factorWarning", "backfillError"):
+                if key in payload:
+                    payload[key] = redact(payload[key])
+            payload.update(source="Tushare", code=code, factors=factors, eveningFetchedAt=evening_stamp)
             token = os.environ.get("TUSHARE_TOKEN") or os.environ.get("TS_TOKEN")
             failure = None
             if not token:
@@ -229,40 +273,48 @@ class MarketData:
                 try:
                     import tushare as ts
                     # Include the prior-year close used by the first daily return.
-                    start_date = min([f"{year}-01-01", *dates]).replace("-", "")
+                    start_date = min([f"{year}-01-01", *dates, *factors]).replace("-", "")
                     with self.network_gate.request():
                         table = ts.pro_api(token, timeout=20).adj_factor(
                             ts_code=code, start_date=start_date, end_date=clock.strftime("%Y%m%d"),
                             fields="ts_code,trade_date,adj_factor")
-                    factors = {}
+                    downloaded = {}
                     for row in table.to_dict("records"):
-                        day, value = str(row["trade_date"]), float(row["adj_factor"])
-                        if row.get("ts_code") != code or not re.fullmatch(r"\d{8}", day) or not math.isfinite(value) or value <= 0:
+                        day, value = str(row["trade_date"]), row["adj_factor"]
+                        date = f"{day[:4]}-{day[4:6]}-{day[6:]}"
+                        if (row.get("ts_code") != code or not re.fullmatch(r"\d{8}", day)
+                                or not valid_factor(date, value) or date > clock.date().isoformat()
+                                or (date in downloaded and downloaded[date] != value)):
                             raise DataError("Tushare 返回了无效的复权因子。")
-                        factors[f"{day[:4]}-{day[4:6]}-{day[6:]}"] = value
-                    if not set(dates) <= factors.keys():
+                        downloaded[date] = float(value)
+                    if not set(dates) <= downloaded.keys():
                         raise DataError("Tushare 返回的复权因子未覆盖全部行情日期；可切换不复权查看。")
-                    stamp = clock.isoformat(timespec="seconds")
-                    payload = {"source": "Tushare", "code": code, "fetchedAt": stamp,
-                               "fetchedDate": clock.date().isoformat(), "attemptedAt": stamp, "factors": factors}
-                    self.cache_dir.mkdir(parents=True, exist_ok=True)
-                    temporary = cache_file.with_suffix(".tmp")
-                    temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-                    temporary.replace(cache_file)
+                    factors = {**factors, **downloaded}
+                    stamp = local_time(as_of or now()).isoformat(timespec="seconds")
+                    payload.update(fetchedAt=stamp, fetchedDate=stamp[:10], factors=factors)
+                    payload.pop("backfillFailedAt", None)
+                    payload.pop("backfillError", None)
+                    if backfill:
+                        payload["backfillFetchedAt"] = stamp
+                    else:
+                        payload.update(attemptedAt=stamp, eveningFetchedAt=stamp)
+                        payload.pop("factorWarning", None)
+                    write_json_cache(cache_file, payload, allow_nan=False)
                     return factors, {"factorFetchedAt": stamp, "factorCache": False}
                 except Exception as exc:
-                    failure = "Tushare 复权因子获取失败：" + str(exc).replace(token, "[已隐藏]")[:240]
+                    failure = "Tushare 复权因子获取失败：" + redact(exc)[:240]
             # Failed attempts also survive restarts, avoiding repeated requests.
             warning = failure or "复权因子更新失败。"
-            payload = cached if cached.get("source") == "Tushare" and cached.get("code") == code else {
-                "source": "Tushare", "code": code, "factors": {}}
-            payload.update(attemptedAt=clock.isoformat(timespec="seconds"), factorWarning=warning)
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-            temporary = cache_file.with_suffix(".tmp")
-            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            temporary.replace(cache_file)
+            failed_at = local_time(as_of or now())
+            if backfill:
+                payload.update(backfillFailedAt=failed_at.isoformat(timespec="seconds"), backfillError=warning)
+            else:
+                payload.update(attemptedAt=failed_at.isoformat(timespec="seconds"), factorWarning=warning)
+            write_json_cache(cache_file, payload, allow_nan=False)
+            if backfill:
+                raise DataError(backfill_error(warning, failed_at))
             if valid:
-                return cached["factors"], {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                return payload["factors"], {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
                                           "factorWarning": warning + " 使用已缓存且覆盖全部行情日期的复权因子。"}
             raise DataError(failure)
         finally:
@@ -329,8 +381,8 @@ class MarketData:
     @staticmethod
     def _parse_daily_history(blob, cutoff, history_days):
         from board_indices import parse_daily
-        if type(history_days) is not int or not 1 <= history_days <= 960:
-            raise DataError("日线历史范围须为1—960个交易日。")
+        if type(history_days) is not int or not 1 <= history_days <= MAX_DAILY_HISTORY:
+            raise DataError(f"日线历史范围须为1—{MAX_DAILY_HISTORY}个交易日。")
         if len(blob) % 32:
             raise DataError("个股日线文件正在写入或不完整，请更新通达信日线后重试。")
         packed_dates = np.frombuffer(blob, dtype="<u4")[::8]
@@ -353,14 +405,14 @@ class MarketData:
         since_date = dt.date(int(since) // 10000, int(since) // 100 % 100, int(since) % 100)
         return parse_daily(tail, cutoff, since=since_date)[-history_days - 1:]
 
-    def _daily_rows(self, stock, as_of, history_days=None):
+    def _daily_rows(self, stock, as_of, history_days=None, *, all_history=False):
         from board_indices import parse_daily
         path = self.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{stock['key']}.day"
         before = path.stat()
         cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
         try:
             blob = path.read_bytes()
-            daily = self._parse_daily_history(blob, cutoff, history_days) if history_days is not None else parse_daily(blob, cutoff, since=dt.date(as_of.year, 1, 1))
+            daily = self._parse_daily_history(blob, cutoff, history_days) if history_days is not None else parse_daily(blob, cutoff, since=None if all_history else dt.date(as_of.year, 1, 1))
         except DataError as exc:
             raise DataError(str(exc).replace("指数", "个股")) from None
         after = path.stat()
@@ -395,17 +447,20 @@ class MarketData:
             previous = day
         return result
 
-    def _adjust_with_baselines(self, stock, bars, previous_closes, year, adjustment, refresh):
+    def _adjust_with_baselines(self, stock, bars, previous_closes, year, adjustment, refresh, *, fill_missing=False):
         if adjustment == "none":
             return bars, {}
         bar_dates = {bar[0] for bar in bars}
         baseline_dates = {value["date"] for value in previous_closes.values() if value["close"] is not None}
-        try:
-            factors, factor_meta = self.factors(stock["code"], year, bar_dates | baseline_dates, refresh)
-        except DataError:
-            if not baseline_dates - bar_dates:
-                raise
-            factors, factor_meta = self.factors(stock["code"], year, bar_dates, refresh=False)
+        if fill_missing:
+            factors, factor_meta = self.factors(stock["code"], year, bar_dates | baseline_dates, refresh, fill_missing=True)
+        else:
+            try:
+                factors, factor_meta = self.factors(stock["code"], year, bar_dates | baseline_dates, refresh)
+            except DataError:
+                if not baseline_dates - bar_dates:
+                    raise
+                factors, factor_meta = self.factors(stock["code"], year, bar_dates, refresh=False)
         anchor = factors[bars[-1][0]] if adjustment == "qfq" else 1
         for value in previous_closes.values():
             factor = factors.get(value["date"])
@@ -413,23 +468,26 @@ class MarketData:
                 value[field] = round(value[field] * factor / anchor, 6) if value[field] is not None and factor is not None else None
         return adjust_bars(bars, factors, adjustment), {**factor_meta, "factorAnchorDate": bars[-1][0]}
 
-    def _daily_stock(self, stock, year, adjustment, refresh, period, meta):
+    def _daily_stock(self, stock, year, adjustment, refresh, period, meta, *, fill_missing=False, history_days=480):
         try:
-            daily, path = self._daily_rows(stock, now(), history_days=480 if period == "day" else None)
+            daily, path = self._daily_rows(stock, now(), history_days=history_days if period == "day" else None,
+                                          all_history=period in ("week", "month"))
         except FileNotFoundError:
             return {**stock, "bars": [], "previousCloses": {}, "meta": {**meta, "notice": "通达信尚未下载该股票的日线，请补充下载后刷新行情。"}}
-        observed = daily[-480:] if period == "day" else [row for row in daily if row["date"].startswith(str(year) + "-")]
-        bars = [[row["date"], "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row["volume"]] for row in observed]
+        observed = daily[-history_days:] if period == "day" else daily
+        bars = [[row["date"], "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row["volume"], row["amount"]] for row in observed]
         if period == "day":
-            meta.update(historyDays=480, loadedDays=len(bars), historyNotice=f"已载入最近{len(bars)}个交易日日线" + ("；本地历史不足480日" if len(bars) < 480 else ""))
+            meta.update(historyDays=history_days, loadedDays=len(bars), historyNotice=f"已载入最近{len(bars)}个交易日日线" + (f"；本地历史不足{history_days}日" if len(bars) < history_days else ""))
+        else:
+            meta.update(loadedDays=len(bars), historyNotice=f"已载入本地全部已收盘日线，共{len(bars)}个交易日")
         meta["localUpdatedAt"] = dt.datetime.fromtimestamp(path.stat().st_mtime, TZ).isoformat(timespec="seconds")
         previous_closes = self._previous_closes(stock, bars, now(), daily)
         if bars:
-            bars, details = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh)
+            bars, details = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh, fill_missing=fill_missing)
             meta.update(details)
             meta["dataStart"], meta["dataEnd"] = bars[0][0], bars[-1][0] + " 15:00"
         else:
-            meta["notice"] = "本地日线暂无已收盘行情，请补充下载后刷新。" if period == "day" else f"本地日线暂无{year}年的已收盘行情，请补充下载后刷新。"
+            meta["notice"] = "本地日线暂无已收盘行情，请补充下载后刷新。"
         daily_bars = bars
         starts = {}
         if period in ("week", "month"):
@@ -442,11 +500,12 @@ class MarketData:
             for rows in grouped.values():
                 end = rows[-1][0]
                 starts[end] = rows[0][0]
-                bars.append([end, "15:00", rows[0][2], max(row[3] for row in rows), min(row[4] for row in rows), rows[-1][5], sum(row[6] for row in rows)])
-            meta["periodNotice"] = "周/月线汇总已收盘日线，当前周期随每日收盘更新。日背景显示周期末交易日信号，昨日配色取周期末日前一条日线。"
+                bars.append([end, "15:00", rows[0][2], max(row[3] for row in rows), min(row[4] for row in rows), rows[-1][5],
+                             sum(row[6] for row in rows), sum(row[7] for row in rows) if all(row[7] is not None for row in rows) else None])
+            meta["periodNotice"] = "周/月线汇总已收盘日线，当前周期随每日收盘更新。日背景显示周期末交易日信号，配色使用上一周期对应价格或本周期开盘价。"
         return {**stock, "bars": bars, "dailyBars": daily_bars, "periodStarts": starts, "previousCloses": previous_closes, "meta": meta}
 
-    def stock(self, key, year=None, adjustment="qfq", refresh=False, period="30"):
+    def stock(self, key, year=None, adjustment="qfq", refresh=False, period="30", *, fill_missing=False, history_days=None):
         year = year or now().year
         if year != now().year:
             raise DataError("当前仅提供今年的行情。")
@@ -455,16 +514,18 @@ class MarketData:
         period = str(period)
         if period not in CHART_PERIODS:
             raise DataError("图表周期无效；请选择5、15、30、60、120分钟或日、周、月线。")
+        if history_days is not None and (period != "day" or type(history_days) is not int or not 1 <= history_days <= MAX_DAILY_HISTORY):
+            raise DataError(f"historyDays仅用于日线，须为1—{MAX_DAILY_HISTORY}的整数。")
         stock = next((s for s in self.catalog()["stocks"] if s["key"] == key), None)
         if not stock:
             raise KeyError(key)
         path = self.home / "vipdoc" / stock["exchange"] / "fzline" / f"{stock['exchange']}{key}.lc5"
         meta = {"source": "通达信本地5分钟数据聚合", "adjustment": ADJUSTMENTS[adjustment],
                 "adjustmentSource": "Tushare" if adjustment != "none" else None,
-                "volumeUnit": "股", "year": year, "period": period, "updatedAt": now().isoformat(timespec="seconds")}
+                "volumeUnit": "股", "amountUnit": "元", "year": year, "period": period, "updatedAt": now().isoformat(timespec="seconds")}
         if period in ("day", "week", "month"):
             meta["source"] = "通达信本地日线" if period == "day" else "通达信本地日线聚合"
-            return self._daily_stock(stock, year, adjustment, refresh, period, meta)
+            return self._daily_stock(stock, year, adjustment, refresh, period, meta, fill_missing=fill_missing, history_days=history_days or 480)
         if not path.is_file():
             return {**stock, "bars": [], "meta": {**meta, "notice": "通达信尚未下载该股票的5分钟数据，请在通达信补充下载后点击刷新行情。"}}
         before = path.stat()
@@ -477,7 +538,7 @@ class MarketData:
         if bars:
             meta["dataStart"], meta["dataEnd"] = bars[0][0], bars[-1][0] + " " + bars[-1][1]
             previous_closes = self._previous_closes(stock, bars, now())
-            bars, factor_meta = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh)
+            bars, factor_meta = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh, fill_missing=fill_missing)
             meta.update(factor_meta)
         else:
             meta["notice"] = f"本地分钟文件暂无{year}年的完整{period}分钟K线，请在通达信补充下载。"

@@ -294,7 +294,7 @@ test('amplitude-only colors use the largest amplitude and yield to price trigger
 
 test('legacy marker preferences migrate without changing thresholds or selected sources', async t => {
   const ui = setup(t, referenceFixture, { enabled: true, threshold: 6, boardIds: ['sh:881001'] });
-  await waitFor(() => ui.$('.marker-status').textContent.includes('个触发日'));
+  await waitFor(() => ui.$('.marker-status').textContent.includes('个触发日') && ui.$('[data-reference-marker-date]'));
   assert.equal(ui.$('.marker-threshold-up').value, '6');
   assert.equal(ui.$('.marker-threshold-down').value, '6');
   assert.equal(ui.$('.marker-trigger-amplitude').checked, false);
@@ -412,11 +412,12 @@ test('main chart switches independently filter industry and index sources, keep 
   const lines = () => [...window.document.querySelectorAll('[data-reference-marker-date]')];
   await waitFor(() => $('.chart-svg') && $('.marker-status').textContent.includes('个触发日'));
   $(`.range-preset[data-days="${dates.length}"]`).click();
-  await waitFor(() => lines().length === 3 && $(`[data-date="${dates[2]}"]`));
+  await waitFor(() => lines().length === 4 && $(`[data-date="${dates[2]}"]`));
   $(`[data-date="${dates[2]}"]`).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   const before = $('.stock-view').getDateWindow(), cursor = $('.chart-date-cursor').dataset.cursorTime;
   const source = JSON.parse(window.localStorage.getItem('kline30.chart-reference-markers.v1'));
-  const reads = ui.requests.length, industryColor = lines()[0].getAttribute('stroke');
+  const industry = () => $(`[data-reference-marker-date="${dates[2]}"][data-reference-marker-type="industry"]`);
+  const reads = ui.requests.length, industryColor = industry().getAttribute('stroke');
   const toggle = group => $(`[data-chart-references="${group}"]`);
   const saved = () => JSON.parse(window.localStorage.getItem('kline30.chart-reference-markers.v1'));
   toggle('industries').click();
@@ -430,8 +431,8 @@ test('main chart switches independently filter industry and index sources, keep 
   toggle('indices').click(); await waitFor(() => lines().length === 0);
   assert.equal($('.marker-enabled').checked, false); assert.equal(saved().enabled, false);
   toggle('indices').click(); await waitFor(() => lines().length === 2);
-  toggle('industries').click(); await waitFor(() => lines().length === 3);
-  assert.equal(lines()[0].getAttribute('stroke'), industryColor);
+  toggle('industries').click(); await waitFor(() => lines().length === 4);
+  assert.equal(industry().getAttribute('stroke'), industryColor);
   assert.deepEqual(saved(), source); assert.equal(ui.requests.length, reads);
   toggle('indices').click(); await waitFor(() => lines().length === 2);
   assert.deepEqual(lines().map(line => line.dataset.referenceMarkerDate), [dates[2], dates[7]]);
@@ -454,7 +455,7 @@ test('main chart switches independently filter industry and index sources, keep 
   assert.equal(hidden.requests.filter(req => req.route === '/api/board-indices/markers').length, 0);
   for (const group of ['indices', 'industries']) assert.equal(hidden.$(`[data-chart-references="${group}"]`).getAttribute('aria-pressed'), 'false');
   hidden.$('.marker-enabled').checked = true; hidden.$('.marker-enabled').dispatchEvent(new hidden.window.Event('change'));
-  await waitFor(() => hidden.window.document.querySelectorAll('[data-reference-marker-date]').length === 3);
+  await waitFor(() => hidden.window.document.querySelectorAll('[data-reference-marker-date]').length === 4);
   assert.deepEqual([...ui.errors, ...restored.errors, ...hidden.errors], []);
 });
 
@@ -467,8 +468,8 @@ test('industry marks use signed daily returns for edge position and logarithmic 
     { boardId: 'sh:881001', name: '煤炭', change, amplitude: 20, reasons: ['amplitude'] },
     { boardId: 'sz:399006', name: '创业板指', change: 12, amplitude: 15, reasons: ['up'] }
   ] })), boards: [], issues: [] }) : referenceFixture(req), settings);
-  const { $, window } = ui, line = day => $(`[data-reference-marker-date="${day}"]`);
-  await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 8);
+  const { $, window } = ui, line = (day, type = 'industry') => $(`[data-reference-marker-date="${day}"][data-reference-marker-type="${type}"]`);
+  await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 18);
   const bounds = () => {
     const grid = [...window.document.querySelectorAll('.chart-svg > line.grid-line')];
     return { top: Number(grid[4].getAttribute('y1')), bottom: Number(grid[0].getAttribute('y1')) };
@@ -483,6 +484,8 @@ test('industry marks use signed daily returns for edge position and logarithmic 
     });
   };
   verify(); assert.equal(line(dates[8]), null); assert.equal(line(dates[9]), null);
+  assert.ok(line(dates[8], 'index')); assert.ok(line(dates[9], 'index'));
+  assert.match($('.marker-status').textContent, /共 10 个触发日/);
   assert.match($('.reference-source-key').title, /10%.*50%/);
   $(`[data-date="${dates[8]}"]`).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.match($('.reference-marker-tip').textContent, /煤炭.*平盘/);
@@ -497,11 +500,13 @@ test('industry marks use signed daily returns for edge position and logarithmic 
   await waitFor(() => line(dates[0])?.tagName.toLowerCase() === 'line');
   verify(); assert.equal(line(dates[8]), null);
   window.innerWidth = 390; window.dispatchEvent(new window.Event('resize')); verify();
+  const retainedIndex = line(dates[0], 'index');
   $('[data-chart-references="industries"]').click();
   await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 10);
-  assert.equal(line(dates[0]).dataset.referenceMarkerType, 'index');
-  assert.equal(Number(line(dates[0]).getAttribute('y1')), 24);
-  assert.equal(Number(line(dates[0]).getAttribute('y2')), Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]) - 30);
+  assert.equal(line(dates[0], 'index'), retainedIndex);
+  assert.equal(line(dates[0]), null);
+  assert.equal(Number(retainedIndex.getAttribute('y1')), 24);
+  assert.equal(Number(retainedIndex.getAttribute('y2')), Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]) - 30);
   assert.equal(ui.requests.length, reads); assert.deepEqual(ui.errors, []);
 });
 
@@ -521,17 +526,24 @@ test('marker responses honor separate visibility changes during an active reques
   const toggle = group => $(`[data-chart-references="${group}"]`);
   toggle('industries').click(); toggle('indices').click(); toggle('indices').click();
   assert.equal(markerRequest.signal.aborted, false);
-  resolveMarkers(jsonResponse(markerPayload(markerRequest.body)));
+  const payload = markerPayload(markerRequest.body);
+  payload.markers.find(marker => marker.date === dates[2]).sources.push(...payload.markers.find(marker => marker.date === dates[7]).sources);
+  resolveMarkers(jsonResponse(payload));
   await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 2);
   assert.equal(toggle('industries').getAttribute('aria-pressed'), 'false');
   assert.equal($(`[data-reference-marker-date="${dates[7]}"]`), null);
-  toggle('industries').click(); await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 3);
+  const retainedIndex = $(`[data-reference-marker-date="${dates[2]}"]`);
+  toggle('industries').click(); await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 4);
+  const overlapIndustry = $(`[data-reference-marker-date="${dates[2]}"][data-reference-marker-type="industry"]`);
+  assert.equal($(`[data-reference-marker-date="${dates[2]}"][data-reference-marker-type="index"]`), retainedIndex);
+  assert.equal(overlapIndustry.parentElement.dataset.referenceMarkerLayer, 'industry');
+  assert.ok(retainedIndex.compareDocumentPosition(overlapIndustry) & window.Node.DOCUMENT_POSITION_FOLLOWING);
   const lateIndustry = $(`[data-reference-marker-date="${dates[7]}"]`), firstCandle = $('[data-candle-body-index="0"]');
   assert.equal(lateIndustry.compareDocumentPosition(firstCandle) & window.Node.DOCUMENT_POSITION_FOLLOWING, window.Node.DOCUMENT_POSITION_FOLLOWING);
   toggle('indices').click(); toggle('industries').click();
   await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 0);
   assert.match($('.marker-status').textContent, /竖线已关闭/);
-  toggle('industries').click(); await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 1);
+  toggle('industries').click(); await waitFor(() => window.document.querySelectorAll('[data-reference-marker-date]').length === 2);
   assert.equal(ui.requests.filter(req => req.route === '/api/board-indices/markers').length, 1);
   assert.deepEqual(ui.errors, []);
 });
@@ -583,7 +595,7 @@ test('reference markers merge sources and follow stock zoom, visibility and indu
   assert.equal(lines()[0].getAttribute('stroke'), '#2ea36c');
   const reads = ui.requests.filter(req => req.route === '/api/board-indices/markers').length;
   $('.stock-nav[data-key="000002"]').click();
-  await waitFor(() => $('.stock-name h2')?.textContent === '股票乙' && $('.marker-status').textContent.includes('共 1 个触发日') && lines().length === 0);
+  await waitFor(() => $('.stock-name h2')?.textContent === '股票乙' && $('.marker-status').textContent.includes('共 0 个触发日') && lines().length === 0);
   assert.equal(lines().length, 0);
   assert.ok(ui.requests.filter(req => req.route === '/api/board-indices/markers').length > reads);
   assert.deepEqual(ui.requests.filter(req => req.route === '/api/board-indices/markers').at(-1).body.boardIds, ['sz:399001']);
@@ -645,7 +657,11 @@ test('daily distribution compares complete marker intervals with valid-day denom
   assert.equal(bin.querySelector('.daily-comparison-bar-b').style.width, '0%');
   assert.match(bin.querySelector('.daily-comparison-delta').textContent, /-50.00/);
   $('.range-preset[data-days="1"]').click(); await waitFor(() => $('.zoom-size').textContent === '1 / 10 天');
-  assert.deepEqual(cells('count'), ['2', '4', '+2']);
+  await waitFor(() => $('.marker-status').textContent.includes('共 0 个触发日') && $('.daily-marker-comparison').hidden);
+  $('.reset-zoom').click();
+  await waitFor(() => $('.zoom-size').textContent === '10 / 10 天' && $('[data-comparison-metric="count"]')
+    && $('.marker-status').textContent.includes('共 2 个触发日') && !$('.daily-marker-comparison').hidden
+    && !$('.daily-comparison-results').hidden && cells('count').join() === '2,4,+2');
   $('.hide-all').click(); await waitFor(() => $('.chart-svg [data-bar-index]').getAttribute('display') === 'none');
   assert.deepEqual(cells('average'), ['+1.00%', '+0.25%', '-0.75 个百分点']);
   $('.daily-comparison-swap').click();

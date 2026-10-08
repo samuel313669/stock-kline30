@@ -7,11 +7,12 @@
   const fmt = (value, suffix = "") => Number.isFinite(value) ? value.toLocaleString("zh-CN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }) + suffix : "—";
   const direction = value => value > 0 ? "up" : value < 0 ? "down" : "flat";
   function createTradingSystem({ settingsRoot, resultsRoot, getChartPanel, getChartSettings, getReferenceMarkers = () => [], getChartWindow = () => null, onChartWindowChange, onResult, onLocate, onReturnToChart, onEditRisk, onMarkerStyle = () => {}, request, apiBase = "" }) {
-    const getMarkerStyle = () => getChartSettings().markerStyle || "line";
+    const getMarkerStyle = kind => kind ? window.KlineIndicators.markerStyleFor(getChartSettings(), kind) : window.KlineIndicators.sharedMarkerStyle(getChartSettings());
     const eventMarkup = (options, attributes = "", reference = false) => {
-      const shape = (reference ? window.KlineIndicators.referenceEventShape : window.KlineIndicators.eventShape)(getMarkerStyle(), options);
+      const style = getMarkerStyle(reference ? options.sourceType === "industry" ? "industry" : "index" : "trade");
+      const shape = (reference ? window.KlineIndicators.referenceEventShape : window.KlineIndicators.eventShape)(style, options);
       if (!shape) return "";
-      return `<${shape.tag} data-event-style="${getMarkerStyle()}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`;
+      return `<${shape.tag} data-event-style="${style}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`;
     };
     let draft = engine.template(), records = [], selectedId = "", ranges = {}, context = null, contextKey = "", result = null, active = false;
     let worker = null, runId = 0, running = false, timer = null, resultPage = 0, storageAvailable = true, resultStock = null, pendingSelectionRun = false, pendingBatchRun = false, marketLoading = false;
@@ -614,7 +615,7 @@
         const curveIndex = curvePositions.get(index); if (curveIndex === undefined) continue;
         const px = x(position + 1), py = y(comparisonReturn(row, curveIndex)), buy = side === "buy";
         const title = `${row.label} · ${buy ? "买入" : "卖出"} · ${trade[side + "Date"]} ${trade[side + "Time"]} · 成交价 ${fmt(trade[side + "Price"])} · 累计收益 ${fmt(comparisonReturn(row, curveIndex), "%")}`;
-        points.push(eventMarkup({ x: px, y: py + (buy ? 10 : -10), top: 12, bottom: Number(comparisonData.querySelector(".trading-comparison-curve").getAttribute("viewBox").split(" ")[3]) - 32, color: row.color, up: buy, size: 4 }, `data-comparison-event="${side}" data-comparison-event-index="${index}"`)
+        points.push(eventMarkup({ x: px, y: py + (buy ? 10 : -10), top: 12, bottom: Number(comparisonData.querySelector(".trading-comparison-curve").getAttribute("viewBox").split(" ")[3]) - 32, color: row.color, up: buy, size: 4, slotWidth: Math.abs(x(2) - x(1)) }, `data-comparison-event="${side}" data-comparison-event-index="${index}"`)
           + `<text class="trading-comparison-trade-point" data-comparison-point="${side}" data-comparison-strategy="${esc(row.id)}" data-comparison-index="${index}" data-comparison-trade="${trade.id}" x="${px}" y="${py}" text-anchor="middle" dominant-baseline="central" fill="${row.color}" stroke="var(--panel)" stroke-width="3" paint-order="stroke" font-size="12" font-weight="bold">${buy ? "B" : "S"}<title>${esc(title)}</title></text>`);
       }
       return points.join("");
@@ -653,14 +654,16 @@
     function comparisonReferenceLines(rows, x, height) {
       if (!comparisonReferences || !context) return "";
       const dates = new Map(); rows.forEach((bar, i) => { if (!dates.has(bar.date)) dates.set(bar.date, i); });
-      return getReferenceMarkers(context, [...dates.keys()]).map(marker => {
+      const markers = getReferenceMarkers(context, [...dates.keys()]);
+      return ["index", "industry"].map(sourceType => `<g data-comparison-reference-layer="${sourceType}">` + markers.filter(marker =>
+        (marker.sourceType === "industry" ? "industry" : "index") === sourceType).map(marker => {
         const position = dates.get(marker.date); if (position === undefined) return "";
         const px = x(position + 1);
-        const shape = eventMarkup({ x: px, y: 19, top: 12, bottom: height - 32, panelBottom: height - 32, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.sourceType },
-          marker.sourceType === "industry" && getMarkerStyle() === "line" ? "" : 'stroke-opacity=".75"', true);
+        const shape = eventMarkup({ x: px, y: 19, top: 12, bottom: height - 32, panelBottom: height - 32, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.sourceType, slotWidth: Math.abs(x(2) - x(1)) },
+          marker.sourceType === "industry" && ["line", "bar"].includes(getMarkerStyle("industry")) ? "" : 'stroke-opacity=".75"', true);
         if (!shape) return "";
         return `<g data-comparison-reference-date="${esc(marker.date)}" data-comparison-reference-type="${esc(marker.sourceType)}">${shape}<line x1="${px}" x2="${px}" y1="12" y2="${height - 32}" stroke="transparent" stroke-width="10"><title>${esc(marker.title)}</title></line></g>`;
-      }).join("");
+      }).join("") + "</g>").join("");
     }
     function renderComparisonCurve() {
       const svg = comparisonData.querySelector(".trading-comparison-curve"); if (!svg || !comparisonRows.length) return;

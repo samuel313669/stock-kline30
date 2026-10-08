@@ -39,11 +39,13 @@ for (const [period, adjustment, label] of [['15', 'qfq', 'timeframe'], ['30', 'n
     $('.stock-load-toast .retry-stock').click();
     await waitFor(() => loads.length === failedCount + 1, 'retry reused the cached view instead of requesting the failed settings');
     checkRequest(loads.at(-1));
+    assert.equal(new URL(loads.at(-1).req.url, 'http://localhost').searchParams.get('refresh'), '1');
     loads.at(-1).resolve(failed());
     await waitFor(() => $('.stock-load-toast').dataset.state === 'error' && $('#app').getAttribute('aria-busy') === 'false');
     assert.equal($('.stock-view'), retained);
     $('.stock-load-toast .retry-stock').click();
     await waitFor(() => loads.length === failedCount + 2);
+    assert.equal(new URL(loads.at(-1).req.url, 'http://localhost').searchParams.get('refresh'), '1');
     checkRequest(loads.at(-1)); loads.at(-1).resolve(allTimeframesFixture(loads.at(-1).req));
     await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('.stock-view') !== retained);
     assert.equal($('.stock-load-toast').hidden, true);
@@ -61,6 +63,28 @@ for (const [period, adjustment, label] of [['15', 'qfq', 'timeframe'], ['30', 'n
     assert.deepEqual(ui.errors, []);
   });
 }
+
+test('initial factor failure can be retried immediately and refresh keeps sending the existing refresh parameter', async t => {
+  let available = false;
+  const reason = '复权因子补齐失败：接口暂时不可用。自动补齐冷却5分钟，点击“刷新行情”或“重试”可立即重试。';
+  const ui = setup(t, req => /^\/api\/stocks\/\d{6}$/.test(req.route)
+    ? available ? allTimeframesFixture(req) : new Response(JSON.stringify({ error: reason }), { status: 422 })
+    : undefined), { $ } = ui;
+  await waitFor(() => $('#app .retry-stock') && $('#app').getAttribute('aria-busy') === 'false');
+  assert.ok($('#app [role="alert"]').textContent.includes(reason));
+  const requests = () => ui.requests.filter(req => req.route === '/api/stocks/000001');
+  assert.equal(requests().length, 1);
+  assert.equal(new URL(requests()[0].url, 'http://localhost').searchParams.has('refresh'), false);
+  available = true;
+  $('#app .retry-stock').click();
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  assert.equal(new URL(requests().at(-1).url, 'http://localhost').searchParams.get('refresh'), '1');
+  assert.equal($('.retry-stock'), null);
+  $('#refresh-stock').click();
+  await waitFor(() => requests().length === 3 && $('#app').getAttribute('aria-busy') === 'false');
+  assert.equal(new URL(requests().at(-1).url, 'http://localhost').searchParams.get('refresh'), '1');
+  assert.deepEqual(ui.errors, []);
+});
 
 test('chart retains candle nodes, gaps and statistics when visibility changes', async t => {
   const ui = setup(t), { $, window } = ui;
@@ -989,7 +1013,7 @@ test('checkboxes keep chart shortcuts active and native sliders and text editing
   const slider = $('.date-slider'); slider.focus();
   for (const key of ['ArrowRight', 'ArrowUp', 'Home', 'End', 'PageDown']) assert.equal(press(slider, key), false);
   assert.equal(press(slider, 'i'), true);
-  assert.equal($('.sub-indicator-select').value, 'obv');
+  assert.equal($('.sub-indicator-select').value, 'amount');
   assert.equal(window.document.activeElement, slider);
   assert.equal(press(slider, 'Escape'), true);
   assert.equal(window.document.activeElement, $('.chart-scroll'));
@@ -1047,7 +1071,7 @@ test('index dropdown pointer changes and Enter confirmation restore chart keys w
   category.value = '沪市指数'; category.dispatchEvent(new window.Event('change', { bubbles: true }));
   assert.equal(window.document.activeElement, $('.chart-scroll'));
   assert.equal(press($('.chart-scroll'), 'i'), true);
-  assert.equal($('.sub-indicator-select').value, 'obv');
+  assert.equal($('.sub-indicator-select').value, 'amount');
   category.focus();
   assert.equal(press(category, 'ArrowDown'), false);
   category.value = '深市指数'; category.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1173,7 +1197,7 @@ test('indicator and layout hotkeys cycle both ways and respect editing, dialogs,
   press('m'); assert.equal($('.main-indicator-select').value, 'sma');
   press('m', { repeat: true }); assert.equal($('.main-indicator-select').value, 'sma');
   press('M', { shiftKey: true }); assert.equal($('.main-indicator-select').value, 'none');
-  press('i'); assert.equal($('.sub-indicator-select').value, 'obv');
+  press('i'); assert.equal($('.sub-indicator-select').value, 'amount');
   press('I', { shiftKey: true }); assert.equal($('.sub-indicator-select').value, 'volume');
   press('c'); assert.equal(settings().colorMode, 'previousLow');
   press('C', { shiftKey: true }); assert.equal(settings().colorMode, 'previousClose');
@@ -1184,7 +1208,8 @@ test('indicator and layout hotkeys cycle both ways and respect editing, dialogs,
   const saved = window.localStorage.getItem('kline30.chart-indicators.v3');
   for (const target of [$('#stock-search'), $('.main-indicator-select'), $('.indicator-periods'), $('.date-pan')]) {
     if (!target) continue;
-    for (const key of ['m', 'c', '1', 'ArrowUp', 'PageDown', 's']) assert.equal(press(key, {}, target), false);
+    for (const key of ['m', 'c', '1', 'PageDown', 's']) assert.equal(press(key, {}, target), false);
+    if (target !== $('#stock-search')) assert.equal(press('ArrowUp', {}, target), false);
   }
   for (const options of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { keyCode: 229 }]) assert.equal(press('m', options), false);
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), saved);
@@ -1218,7 +1243,7 @@ test('physical chart shortcuts work through IME Process events while composing i
   assert.equal(press('KeyM'), true);
   assert.equal($('.main-indicator-select').value, 'sma');
   assert.equal(press('KeyI'), true);
-  assert.equal($('.sub-indicator-select').value, 'obv');
+  assert.equal($('.sub-indicator-select').value, 'amount');
   assert.equal(press('ArrowRight'), true);
   assert.equal($('.tooltip').dataset.pinned, 'true');
   assert.equal(press('KeyC', $('.record-enabled')), true);

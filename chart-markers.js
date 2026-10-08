@@ -1,4 +1,4 @@
-/* Shared reference-index dates stay independent of stock and intraday visibility. */
+/* Reference-index calculations follow the chart date window and ignore intraday visibility. */
 "use strict";
 window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyle = () => "line", onMarkerStyle = () => {} }) => {
   const storageKey = "kline30.chart-reference-markers.v1";
@@ -11,6 +11,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   let boards = [], markers = [], controller = null, generation = 0, timer = null, ready = false;
   let markerResult = null, loadingMarkers = false;
   let stockContext = null, automaticSources = true;
+  let dateRange = null;
   let storageAvailable = true;
   function normalizeSettings(value) {
     if (!value || typeof value.enabled !== "boolean" || !Array.isArray(value.boardIds)
@@ -49,8 +50,9 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     if (value) { settings = normalizeSettings(value); automaticSources = value.sourceMode === "stock"; }
   } catch { /* Missing or old preferences use defaults. */ }
   root.innerHTML = `<div class="section-heading"><h3>参考指数</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示标记</label></div>
-    <label class="indicator-picker">事件标记样式<select class="marker-style" aria-label="参考指数事件标记样式"><option value="triangle">三角</option><option value="line">竖线</option></select></label><p class="section-note">与指标事件、回测买卖点共用样式。</p>
-    <p class="section-note">行业：50%半透明实线，位于K线下层，上涨贴底、下跌贴顶，高度按涨跌幅绝对值对数映射，10%及以上占主图50%；实心三角也按涨跌上下分区。指数：贯穿虚线 / 顶部空心三角。重叠时优先显示行业，提示保留全部来源。</p>
+    <label class="indicator-picker">统一设置全部样式<select class="marker-style" aria-label="统一事件标记样式">${window.KlineIndicators.markerStyleOptions(true)}</select></label>
+    <div class="marker-style-settings">${[["index", "参考指数"], ["industry", "行业"]].map(([kind, label]) => `<label class="indicator-picker">${label}样式<select class="reference-marker-style" data-marker-kind="${kind}" aria-label="${label}事件标记样式">${window.KlineIndicators.markerStyleOptions()}</select></label>`).join("")}</div>
+    <p class="section-note">七类标记可分别选择三角、竖线、圆点、菱形、方块、箭头或短柱。行业实心形状按涨跌上下分区；指数为空心形状，竖线贯穿主副图。行业竖线与指数、行业短柱按涨跌幅绝对值对数映射，上涨贴底、下跌贴顶，10%及以上占主图50%；零涨跌或缺失涨跌幅不画短柱。行业竖线及短柱50%半透明，位于K线下层。重叠时两类分别绘制，行业叠加在指数上，提示保留全部来源及各类依据。</p>
     <p class="marker-source-summary section-note" aria-live="polite"></p>
     <div class="marker-controls"><details class="marker-quick-indices"><summary>常用指数</summary><div class="marker-main-indices"></div></details>
     <details class="marker-index-picker"><summary>更多指数 <span class="marker-index-count">0</span> 个已选</summary>
@@ -63,7 +65,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
       <div class="marker-conditions">${Object.entries(labels).map(([key, label]) => `<div><label><input class="marker-trigger-${key}" type="checkbox" aria-label="统一启用${label}筛选"> ${label}超过</label><input class="marker-threshold-${key}" type="number" min="0" step="any" required aria-label="统一${label}阈值百分比"><span>%</span></div>`).join("")}</div></details>
     <button class="btn marker-reset-thresholds" type="button">恢复默认阈值（5% / 5% / 7%）</button>
     <p class="marker-status section-note" role="status"></p><details class="marker-issues" hidden><summary>查看日线缺失及异常</summary><ul></ul></details>
-    <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。同日或同一周/月周期多来源优先行业，在该类来源中优先涨跌幅达标来源，再取对应幅度最大者；悬浮K线查看依据与全部来源。区间结束日包含触发日。</p></details>`;
+    <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。同日或同一周/月周期，指数和行业各保留一个代表标记，每类优先涨跌幅达标来源，再取对应绝对幅度最大者，相同时按指数ID排序。行业在指数上叠加，悬浮K线分别查看两类依据与全部来源。触发日仍按日期计数，区间结束日包含触发日。</p></details>`;
   const el = name => root.querySelector(".marker-" + name);
   const normalize = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
   const chosen = () => new Set(settings.boardIds || []);
@@ -169,7 +171,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     const unique = new Set(selected.map(board => JSON.stringify(numericThresholds(thresholdsFor(board)))));
     const conditions = unique.size > 1 ? "按指数 / 分类独立阈值" : Object.entries(selected.length ? thresholdsFor(selected[0]) : settings.thresholds)
       .filter(([, condition]) => condition.enabled).map(([key, condition]) => `${labels[key]} > ${condition.value}%`).join(" / ");
-    el("status").textContent = `${year}年共 ${markers.length} 个触发日 · ${conditions}${ends.length ? " · 日线截至 " + ends[0] + (ends.at(-1) !== ends[0] ? "—" + ends.at(-1) : "") : ""}${markerResult.issues?.length ? " · " + markerResult.issues.length + " 项日线缺失或异常" : ""}${storageAvailable ? " · 设置已保存" : " · 设置仅在本次打开页面内保留"}`;
+    el("status").textContent = `${dateRange.start} — ${dateRange.end} · 共 ${markers.length} 个触发日 · ${conditions}${ends.length ? " · 日线截至 " + ends[0] + (ends.at(-1) !== ends[0] ? "—" + ends.at(-1) : "") : ""}${markerResult.issues?.length ? " · " + markerResult.issues.length + " 项日线缺失或异常" : ""}${storageAvailable ? " · 设置已保存" : " · 设置仅在本次打开页面内保留"}`;
   }
   async function load() {
     invalidate();
@@ -178,12 +180,13 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     try { thresholds = readThresholds(); } catch (error) { el("status").textContent = error.message; return; }
     if (!ready) return;
     if (!settings.boardIds.length) { el("status").textContent = "请选择至少一个参考指数。"; return; }
+    if (!dateRange) { el("status").textContent = "等待图表时间范围…"; return; }
     const version = generation;
     controller = new AbortController();
     loadingMarkers = true;
     el("status").textContent = "正在读取参考指数日线…";
     try {
-      const result = await request("/api/board-indices/markers", { method: "POST", body: { year: Number(year), boardIds: settings.boardIds, ...thresholds }, signal: controller.signal });
+      const result = await request("/api/board-indices/markers", { method: "POST", body: { year: Number(year), ...dateRange, boardIds: settings.boardIds, ...thresholds }, signal: controller.signal });
       if (version !== generation) return;
       if (!Array.isArray(result.markers) || result.markers.some(marker => !/^\d{4}-\d{2}-\d{2}$/.test(marker.date) || !Array.isArray(marker.sources))) throw new Error("竖线日期数据无效。");
       markerResult = result; publish(result.markers); renderMarkerStatus();
@@ -237,6 +240,14 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     if (previousMode !== automaticSources) save();
     renderChoices();
   }
+  function setDateRange(range) {
+    const next = range?.start && range?.end ? { start: range.labelStart || range.start, end: range.end } : null;
+    if (next?.start === dateRange?.start && next?.end === dateRange?.end) return;
+    dateRange = next;
+    invalidate();
+    el("status").textContent = !settings.enabled ? "竖线已关闭。" : next ? "正在更新窗口内标记…" : "等待图表时间范围…";
+    if (settings.enabled && next) timer = setTimeout(load, 250);
+  }
   root.addEventListener("change", event => {
     const id = event.target.dataset.markerBoard;
     if (!id) return;
@@ -252,8 +263,13 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     save(); renderConditions(); publish(markerResult?.markers || []); renderMarkerStatus();
     if (settings.enabled && !markerResult && !loadingMarkers) return load();
   }
-  el("style").value = getMarkerStyle();
+  const syncMarkerStyle = () => {
+    el("style").value = getMarkerStyle();
+    root.querySelectorAll(".reference-marker-style").forEach(select => { select.value = getMarkerStyle(select.dataset.markerKind); });
+  };
+  syncMarkerStyle();
   el("style").addEventListener("change", () => onMarkerStyle(el("style").value));
+  root.querySelectorAll(".reference-marker-style").forEach(select => select.addEventListener("change", () => onMarkerStyle(select.value, select.dataset.markerKind)));
   el("enabled").addEventListener("change", () => setEnabled(el("enabled").checked));
   function updateUniformCondition(key, field, value) {
     for (const conditions of [settings.thresholds, ...Object.values(settings.boardThresholds), ...Object.values(settings.categoryThresholds)]) conditions[key][field] = value;
@@ -304,8 +320,8 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   el("index-clear-all").addEventListener("click", () => changeSelection(new Set()));
   el("refresh").addEventListener("click", loadCatalog);
   renderChoices(); loadCatalog();
-  return { getSettings: () => normalizeSettings({ ...settings, boardIds: settings.boardIds || [] }), validateSettings: validate, setStockContext, setVisibility,
-    syncMarkerStyle() { el("style").value = getMarkerStyle(); },
+  return { getSettings: () => normalizeSettings({ ...settings, boardIds: settings.boardIds || [] }), validateSettings: validate, setStockContext, setDateRange, setVisibility,
+    syncMarkerStyle,
     async restoreSettings(value) {
       validate(value); settings = normalizeSettings(value); automaticSources = false; save();
       for (const [key, condition] of Object.entries(settings.thresholds)) el("threshold-" + key).value = condition.value;

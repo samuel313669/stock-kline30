@@ -4,17 +4,19 @@
   const parameters = typeof module !== "undefined" ? require("./indicator-parameters.js") : globalThis.KlineIndicatorParameters;
   const overlayNames = { sma: "普通均线 MA", ema: "指数均线 EMA", wma: "加权均线 WMA", gmma: "顾比均线 GMMA", regression: "线性回归线", boll: "布林带 BOLL",
     bbi: "多空指标 BBI", hma: "赫尔均线 HMA", dema: "双重指数均线 DEMA", tema: "三重指数均线 TEMA", donchian: "唐奇安通道 DC", chipCost: "筹码成本线", vwma: "成交量加权均线 VWMA" };
-  const subNames = { volume: "成交量 VOL", macd: "MACD", kdj: "KDJ", rsi: "RSI", cci: "CCI", wr: "威廉指标 W&R", obv: "能量潮 OBV", atr: "真实波幅 ATR", bias: "乖离率 BIAS",
-    dmi: "趋向指标 DMI", roc: "变动率 ROC", mtm: "动量 MTM", trix: "三重平滑 TRIX", mfi: "资金流量 MFI", cmf: "佳庆资金流 CMF", psy: "心理线 PSY", rangeReturn: "区间涨幅" };
+  const subNames = { volume: "成交量 VOL", amount: "成交额 AMOUNT", macd: "MACD", kdj: "KDJ", rsi: "RSI", cci: "CCI", wr: "威廉指标 W&R", obv: "能量潮 OBV", atr: "真实波幅 ATR", bias: "乖离率 BIAS",
+    dmi: "趋向指标 DMI", roc: "变动率 ROC", mtm: "动量 MTM", trix: "三重平滑 TRIX", mfi: "资金流量 MFI", cmf: "佳庆资金流 CMF", psy: "心理线 PSY", rangeReturn: "区间涨幅", changeAmplitude: "涨跌幅及振幅" };
   const overlayDescriptions = { sma: "按所设周期计算收盘均价。", ema: "按所设周期计算指数平滑均价。", wma: "近期收盘价权重更高，共用均线周期。",
     gmma: "短期与长期EMA组，观察不同周期的趋势。", regression: "两条可独立设置周期的滚动回归线，显示各窗口末端拟合价格。", boll: "所设周期均价及上下2倍标准差。",
     bbi: "四组MA的均值，显示为一条综合均线。", hma: "用加权均线组合减小滞后，共用均线周期。",
     dema: "单重与双重EMA组合，共用均线周期。", tema: "单重、双重、三重EMA组合，共用均线周期。", donchian: "所设周期此前最高、最低价及中轨，不含当前K线。",
     chipCost: "每日筹码分位与平均成本；分钟图使用前一交易日数据。", vwma: "收盘价按成交量加权，使用独立周期。" };
   const subDescriptions = { volume: "成交量及可编辑均量线，单位为股；量/均量使用最短周期，均量包含当前K线。", macd: "DIF、DEA与MACD柱；游标显示交叉、柱值转正转负及扩大缩小。", kdj: "K、D、J三条线，参考20/50/80；阈值状态以K线数值为准，J不裁切。",
+    changeAmplitude: "按当前K线周期计算：涨跌幅＝（收盘−前收）÷前收，振幅＝（最高−最低）÷前收。分钟线以前一根收盘为基准，每日首个标准时段使用昨收；日线使用昨收，周/月线使用上一周期收盘。红涨绿跌柱及黄色振幅线共用百分比纵轴；绝对涨跌幅与振幅各按最小阈值独立过滤，等于阈值也显示，0表示不过滤。Top X%按当前日期窗口及已显示时段分别选取涨幅、跌幅最大的K线，名次向上取整，边界并列全部保留，再叠加绝对涨跌幅阈值；振幅不受Top影响。未达标处留空，游标保留原始值；基准缺失时不计算。",
+    amount: "通达信原始成交额及可编辑均额线，单位为元；分钟、周、月线按周期累计，不随价格复权。缺失时留空。",
     rsi: "可同时比较1—4个RSI周期，范围0—100，参考30/50/70；状态使用最短周期。", cci: "典型价偏离程度，参考线−100/0/100。", wr: "1—4个周期的威廉值，范围−100—0，参考−80/−50/−20；状态使用最短周期。", obv: "按相邻收盘涨跌累计成交量，附可编辑SMA均线，单位为股。",
     atr: "真实波幅的Wilder平滑值，曲线单位为元；游标另列ATR/收盘百分比。", bias: "收盘价相对各组MA的偏离百分比，并显示各周期方向是否一致。",
-    rangeReturn: "当日涨跌按当前收盘与昨收比较，柱线统一红色；分钟图截至当前K线，周月线取期末交易日。同柱叠加四组区间涨幅，依次使用白、黄、紫、绿，宽度相同，短周期覆盖长周期。上涨空心、下跌实心，平盘为横线。单位为%，缺少昨收或历史不足时留空。",
+    rangeReturn: "当日涨跌按当前收盘与昨收比较，柱线统一红色；分钟图截至当前K线，周月线取期末交易日。同柱叠加四组区间涨幅，依次使用白、黄、紫、绿，宽度相同，短周期覆盖长周期。上涨空心、下跌实心，平盘为横线。单位为%，缺少昨收或历史不足时留空。参考虚横线为±10%、±20%、±30%、±40%、±50%，保留零轴；纵轴至少覆盖−50%～50%，超出时随数据扩展，可通过“参考线”开关显示或隐藏。",
     dmi: "+DI、−DI、ADX与ADXR；Wilder平滑，ADXR按所设间隔比较。", roc: "收盘相对所设周期前的变动百分比及MA信号线。", mtm: "收盘减去所设周期前收盘价及MA信号线，单位为元。",
     trix: "三重EMA的单根变动百分比及EMA信号线。", mfi: "价格与成交量加权资金流，范围0—100。", cmf: "资金流量与成交量之比；零成交量窗口留空。", psy: "所设次数收盘变化中上涨的比例及MA信号线，范围0—100。" };
   const colorNames = { previousClose: "全部与昨日收盘比较", previousLow: "全部与昨日最低价比较", previousHigh: "全部与昨日最高价比较", previousOpen: "全部与昨日开盘价比较", todayOpen: "全部与今日开盘价比较",
@@ -25,27 +27,133 @@
   const dayTimes = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
   const colors = ["#f5f5f5", "#ffd000", "#da48d6", "#23dc87", "#ff4d4f", "#2997ff", "#ff9f43", "#80dfdd"];
   const priceRangeDefaults = () => ({ high: { min: 3, max: 480 }, low: { min: 3, max: 480 } });
+  const recordRangeMax = 2400;
   const volumeRangeDefaults = (min = 3, max = 480) => ({ volumeHigh: { min, max }, volumeLow: { min, max } });
   const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes), priceRanges: priceRangeDefaults(), volumeRanges: volumeRangeDefaults() });
   const chipLines = { cost5: "5%成本", cost50: "50%成本", cost95: "95%成本", average: "平均成本" };
-  const subUnits = { volume: "股", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%" };
+  const subUnits = { volume: "股", amount: "元", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%", changeAmplitude: "%" };
   const eventTypes = { high: "新高", low: "新低", volumeHigh: "天量", volumeLow: "地量", golden: "金叉", dead: "死叉", overbought: "超买", oversold: "超卖" };
   const eventDefaults = () => ({ enabled: false, metric: "record:20", lookbacks: [5, 20, 60], types: Object.keys(eventTypes) });
-  function eventShape(style, { x, y, top, bottom, size = 5, up = true, color, hollow = false, dash = false }) {
-    if (style === "line") return { tag: "line", attrs: { x1: x, x2: x, y1: top, y2: bottom, stroke: color, "stroke-width": hollow ? 1 : 1.5, "stroke-dasharray": dash || hollow ? "6,4" : "none" } };
-    return { tag: "path", attrs: { d: up ? `M${x},${y - size}L${x - size},${y + size}L${x + size},${y + size}Z` : `M${x},${y + size}L${x - size},${y - size}L${x + size},${y - size}Z`,
-      fill: hollow ? "none" : color, stroke: color, "stroke-width": hollow ? 1.5 : 1 } };
+  const markerKinds = { index: "参考指数", industry: "行业", indicator: "指标事件", signal: "回测收盘信号", trade: "成交买卖点",
+    statisticsRecords: "统计新高新低", statisticsBreadth: "统计多头空头" };
+  const markerStyleNames = { triangle: "三角", line: "竖线", circle: "圆点", diamond: "菱形", square: "方块", arrow: "箭头", bar: "短柱" };
+  const markerStyleOptions = (mixed = false) => (mixed ? '<option value="mixed" disabled>按分类设置</option>' : "")
+    + Object.entries(markerStyleNames).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+  function markerStyleFor(settings, kind) {
+    if (kind === "statistics") {
+      const records = markerStyleFor(settings, "statisticsRecords"), breadth = markerStyleFor(settings, "statisticsBreadth");
+      return records === breadth ? records : "mixed";
+    }
+    return settings.markerStyles?.[kind] ?? (kind === "statisticsRecords" || kind === "statisticsBreadth"
+      ? settings.markerStyles?.statistics ?? "line" : settings.markerStyle ?? "line");
   }
-  const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  function sharedMarkerStyle(settings) {
+    const styles = Object.keys(markerKinds).map(kind => markerStyleFor(settings, kind));
+    return styles.every(style => style === styles[0]) ? styles[0] : "mixed";
+  }
+  function eventShape(style, { x, y, top, bottom, size = 5, up = true, color, hollow = false, dash = false, slotWidth, value }) {
+    if (typeof style !== "string" || !Object.hasOwn(markerStyleNames, style)) throw new Error("事件标记样式无效。");
+    if (style === "line") return { tag: "line", attrs: { x1: x, x2: x, y1: top, y2: bottom, stroke: color, "stroke-width": hollow ? 1 : 1.5, "stroke-dasharray": dash || hollow ? "6,4" : "none" } };
+    if (Number.isFinite(slotWidth)) size = Math.min(size, Math.max(0, slotWidth) * .4);
+    if (Number.isFinite(top) && Number.isFinite(bottom)) {
+      size = Math.min(size, Math.max(0, bottom - top) / 2);
+      y = Math.max(top + size, Math.min(bottom - size, y ?? top + size));
+    }
+    const attrs = { fill: hollow ? "none" : color, stroke: color, "stroke-width": hollow ? 1.5 : 1 };
+    if (Number.isFinite(slotWidth)) attrs["stroke-width"] = Math.min(attrs["stroke-width"], size * .5);
+    if (style === "bar") {
+      const span = value === undefined ? { top: y - size, bottom: y + size } : signedMarkerSpan(value, { top, bottom });
+      if (!span) return null;
+      const width = Math.min(4, size, Number.isFinite(slotWidth) ? Math.max(0, slotWidth) * .35 : 4);
+      return { tag: "rect", attrs: { x: x - width / 2, y: span.top, width, height: span.bottom - span.top,
+        ...attrs, "stroke-width": Math.min(hollow ? 1.5 : 1, width * .25), "vector-effect": "non-scaling-stroke" } };
+    }
+    if (style === "circle") return { tag: "circle", attrs: { cx: x, cy: y, r: size, ...attrs } };
+    if (style === "square") return { tag: "rect", attrs: { x: x - size, y: y - size, width: size * 2, height: size * 2, ...attrs } };
+    let d;
+    if (style === "diamond") d = `M${x},${y - size}L${x + size},${y}L${x},${y + size}L${x - size},${y}Z`;
+    else if (style === "arrow") {
+      const direction = up ? -1 : 1, shaft = size * .35;
+      d = `M${x},${y + direction * size}L${x - size},${y}L${x - shaft},${y}L${x - shaft},${y - direction * size}L${x + shaft},${y - direction * size}L${x + shaft},${y}L${x + size},${y}Z`;
+    } else d = up ? `M${x},${y - size}L${x - size},${y + size}L${x + size},${y + size}Z`
+      : `M${x},${y + size}L${x - size},${y - size}L${x + size},${y - size}Z`;
+    return { tag: "path", attrs: { d, ...attrs } };
+  }
+  const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  function normalizeChangeAmplitudeTop(value = { mode: "off", percent: 10 }) {
+    if (!value || typeof value !== "object" || Array.isArray(value)
+      || Object.keys(value).some(key => !["mode", "percent"].includes(key))
+      || !["off", "up", "down", "both"].includes(value.mode)
+      || !Number.isFinite(value.percent) || value.percent <= 0 || value.percent > 100) {
+      throw new Error("Top筛选须选择有效方向，百分比须为大于0且不超过100的有限数。");
+    }
+    return { mode: value.mode, percent: value.percent };
+  }
+  function summarizeChangeAmplitude(values, visibleIndices) {
+    const indices = new Set(visibleIndices);
+    const groups = { up: [], down: [], flat: [] };
+    let count = 0;
+    for (const index of indices) {
+      const value = values[index];
+      if (!Number.isFinite(value)) continue;
+      const direction = value > 0 ? "up" : value < 0 ? "down" : "flat";
+      groups[direction].push(value); count++;
+    }
+    return { total: indices.size, count, missing: indices.size - count,
+      ...Object.fromEntries(Object.entries(groups).map(([direction, samples]) => {
+        samples.sort((a, b) => Math.abs(a) - Math.abs(b));
+        const middle = Math.floor(samples.length / 2);
+        return [direction, { count: samples.length, rate: count ? samples.length / count * 100 : null,
+          minimum: samples[0] ?? null, maximum: samples.at(-1) ?? null,
+          average: samples.length ? samples.reduce((sum, value) => sum + value, 0) / samples.length : null,
+          median: samples.length ? samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2 : null }];
+      })) };
+  }
+  // Window ranking uses raw returns before absolute thresholds and never changes the cached series.
+  function filterChangeAmplitudeTop(sub, rawTop, visibleIndices) {
+    const top = normalizeChangeAmplitudeTop(rawTop);
+    const indices = new Set(visibleIndices), values = sub.rawValues.change;
+    const windowSummary = summarizeChangeAmplitude(values, indices);
+    if (top.mode === "off") return { ...sub, windowSummary, topSummary: null, topStatistics: null };
+    const groups = Object.fromEntries(["up", "down"].map(direction => {
+      const samples = [...indices].map(index => values[index]).filter(value => Number.isFinite(value)
+        && (direction === "up" ? value > 0 : value < 0)).map(Math.abs).sort((a, b) => b - a);
+      const count = samples.length ? Math.max(1, Math.ceil(samples.length * top.percent / 100)) : 0;
+      return [direction, { total: samples.length, cutoff: count ? samples[count - 1] : null, displayed: 0 }];
+    }));
+    const histogram = sub.histogram.map((value, index) => {
+      const raw = values[index], direction = raw > 0 ? "up" : raw < 0 ? "down" : null;
+      if (!indices.has(index) || !Number.isFinite(value) || !direction
+        || top.mode !== "both" && top.mode !== direction || Math.abs(raw) < groups[direction].cutoff) return null;
+      groups[direction].displayed++;
+      return value;
+    });
+    return { ...sub, histogram, windowSummary, topSummary: { ...top, ...groups }, topStatistics: summarizeChangeAmplitude(histogram, indices) };
+  }
+  function signedMarkerSpan(value, { top, bottom, zeroHeight = 0 }) {
+    if (!Number.isFinite(value) || value === 0 && zeroHeight === 0) return null;
+    const paneHeight = Math.max(0, bottom - top);
+    const heightRatio = .5 * Math.log1p(Math.min(Math.abs(value), 10)) / Math.log1p(10);
+    const height = value === 0 ? Math.min(zeroHeight, paneHeight * .5)
+      : paneHeight * heightRatio;
+    return { top: value > 0 ? bottom - height : top, bottom: value > 0 ? bottom : top + height };
+  }
   function referenceEventShape(style, { sourceType, panelBottom, change, ...options }) {
     const industry = sourceType === "industry";
+    if (style === "arrow" && Number.isFinite(change) && change !== 0) options = { ...options, up: change > 0 };
+    if (style === "bar") {
+      const bottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
+      if (!Number.isFinite(change) || change === 0) return null;
+      const shape = eventShape(style, { ...options, bottom, value: change, hollow: !industry });
+      if (industry) { shape.attrs["fill-opacity"] = .5; shape.attrs["stroke-opacity"] = .5; }
+      return shape;
+    }
     if (industry) {
       const paneBottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
       if (style === "line") {
-        if (!Number.isFinite(change) || change === 0) return null;
-        const heightRatio = .5 * Math.log1p(Math.min(Math.abs(change), 10)) / Math.log1p(10);
-        const height = Math.max(0, paneBottom - options.top) * heightRatio;
-        options = { ...options, top: change > 0 ? paneBottom - height : options.top, bottom: change > 0 ? paneBottom : options.top + height };
+        const span = signedMarkerSpan(change, { top: options.top, bottom: paneBottom });
+        if (!span) return null;
+        options = { ...options, ...span };
       } else if (Number.isFinite(change) && change !== 0) {
         const offset = Number.isFinite(options.y) ? options.y - options.top : (options.size ?? 5) + 2;
         options = { ...options, up: change > 0, y: change > 0 ? paneBottom - offset : options.top + offset };
@@ -73,15 +181,15 @@
     const priceRanges = value.priceRanges === undefined ? priceRangeDefaults() : value.priceRanges;
     if (!priceRanges || ["high", "low"].some(type => !priceRanges[type]
       || !Number.isInteger(priceRanges[type].min) || !Number.isInteger(priceRanges[type].max)
-      || priceRanges[type].min < 1 || priceRanges[type].max > 480 || priceRanges[type].min > priceRanges[type].max)) {
-      throw new Error("新高、新低范围须为1—480的整数，最小周期不得大于最大周期。");
+      || priceRanges[type].min < 1 || priceRanges[type].max > recordRangeMax || priceRanges[type].min > priceRanges[type].max)) {
+      throw new Error("新高、新低范围须为1—" + recordRangeMax + "的整数，最小周期不得大于最大周期。");
     }
     const volumeRanges = value.volumeRanges === undefined ? (value.periods.length
       ? volumeRangeDefaults(Math.min(...value.periods), Math.max(...value.periods)) : volumeRangeDefaults()) : value.volumeRanges;
     if (!volumeRanges || ["volumeHigh", "volumeLow"].some(type => !volumeRanges[type]
       || !Number.isInteger(volumeRanges[type].min) || !Number.isInteger(volumeRanges[type].max)
-      || volumeRanges[type].min < 1 || volumeRanges[type].max > 480 || volumeRanges[type].min > volumeRanges[type].max)) {
-      throw new Error("天量、地量范围须为1—480的整数，最小周期不得大于最大周期。");
+      || volumeRanges[type].min < 1 || volumeRanges[type].max > recordRangeMax || volumeRanges[type].min > volumeRanges[type].max)) {
+      throw new Error("天量、地量范围须为1—" + recordRangeMax + "的整数，最小周期不得大于最大周期。");
     }
     return { enabled: value.enabled && !(value.priceRanges === undefined && !value.periods.length),
       periods: [...new Set(value.periods)].sort((a, b) => a - b),
@@ -100,12 +208,25 @@
     }
     const subDisplay = value.subDisplay === undefined ? { references: true, states: true } : value.subDisplay;
     if (!subDisplay || typeof subDisplay.references !== "boolean" || typeof subDisplay.states !== "boolean") throw new Error("副图显示设置无效。");
+    const filter = value.changeAmplitudeFilter === undefined ? { change: 0, amplitude: 0 } : value.changeAmplitudeFilter;
+    if (!filter || typeof filter !== "object" || Array.isArray(filter)
+      || Object.keys(filter).some(key => !["change", "amplitude"].includes(key))
+      || ["change", "amplitude"].some(key => !Number.isFinite(filter[key]) || filter[key] < 0)) {
+      throw new Error("涨跌幅及振幅阈值须为非负有限数，单位为%。");
+    }
     const markerStyle = value.markerStyle ?? "line";
-    if (!["triangle", "line"].includes(markerStyle)) throw new Error("事件标记样式须选择三角或竖线。");
+    if (typeof markerStyle !== "string" || !Object.hasOwn(markerStyleNames, markerStyle)) throw new Error("事件标记样式须选择三角、竖线、圆点、菱形、方块、箭头或短柱。");
+    if (value.markerStyles !== undefined && (!value.markerStyles || typeof value.markerStyles !== "object" || Array.isArray(value.markerStyles)
+      || Object.entries(value.markerStyles).some(([kind, style]) => (kind !== "statistics" && !Object.hasOwn(markerKinds, kind)) || typeof style !== "string" || !Object.hasOwn(markerStyleNames, style)))) {
+      throw new Error("分类事件标记样式无效；每类须选择三角、竖线、圆点、菱形、方块、箭头或短柱。");
+    }
+    const markerStyles = Object.fromEntries(Object.keys(markerKinds).map(kind => [kind, markerStyleFor(value, kind)]));
     return { version: 3, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
       subIndicator: value.subIndicator, colorMode: value.colorMode,
       subDisplay: { references: subDisplay.references, states: subDisplay.states },
-      records: normalizeRecords(value.records === undefined ? recordDefaults() : value.records), markerStyle,
+      changeAmplitudeFilter: { change: filter.change, amplitude: filter.amplitude },
+      changeAmplitudeTop: normalizeChangeAmplitudeTop(value.changeAmplitudeTop),
+      records: normalizeRecords(value.records === undefined ? recordDefaults() : value.records), markerStyle, markerStyles,
       events: normalizeEvents(value.events === undefined ? eventDefaults() : value.events) };
   }
   const finite = Number.isFinite;
@@ -573,6 +694,10 @@
         const ratio = finite(bar.v) && bar.v >= 0 && finite(value) && value > 0 ? bar.v / value : null;
         metrics.push({ key: "volumeRatio", label: "量/" + first.label, value: ratio, unit: "倍" });
         if (finite(ratio)) labels.push(ratio > 1 ? "高于均量" : ratio < 1 ? "低于均量" : "等于均量");
+      } else if (sub.id === "amount") {
+        const ratio = finite(bar.amount) && bar.amount >= 0 && finite(value) && value > 0 ? bar.amount / value : null;
+        metrics.push({ key: "amountRatio", label: "额/" + first.label, value: ratio, unit: "倍" });
+        if (finite(ratio)) labels.push(ratio > 1 ? "高于均额" : ratio < 1 ? "低于均额" : "等于均额");
       } else if (sub.id === "macd") {
         cross(first, lines[1]);
         const current = sub.histogram[i], previous = sub.histogram[i - 1];
@@ -607,11 +732,32 @@
       return { labels, metrics };
     });
   }
-  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null) {
+  function colorLabelsForPeriod(period = "30") {
+    const previous = { week: "上周", month: "上月" }[period] || "昨日";
+    const current = { week: "本周", month: "本月" }[period] || "今日";
+    return { previousClose: previous + "收盘", previousLow: previous + "最低价", previousHigh: previous + "最高价",
+      previousOpen: previous + "开盘价", todayOpen: current + "开盘价", firstHigh: "首根最高价", firstLow: "首根最低价" };
+  }
+  function colorNamesForPeriod(period = "30") {
+    const labels = colorLabelsForPeriod(period);
+    return Object.fromEntries(Object.keys(colorNames).map(mode => [mode, mode.startsWith("first") && ["week", "month"].includes(period)
+      ? (period === "week" ? "周线每周" : "月线每月") + "仅一根K线，与" + labels.previousClose + "比较"
+      : colorNames[mode].replaceAll("昨日", { week: "上周", month: "上月" }[period] || "昨日")
+        .replaceAll("今日", { week: "本周", month: "本月" }[period] || "今日")]));
+  }
+  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30") {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
+    const longPeriod = ["week", "month"].includes(period), labels = colorLabelsForPeriod(period);
     const firstBars = new Map(bars.filter(bar => bar.time === firstTime).map(bar => [bar.date, bar]));
     const openingBars = mode === "todayOpen" && dailyBars ? new Map(dailyBars.map(bar => [bar.date, bar])) : firstBars;
-    return bars.map(bar => {
+    return bars.map((bar, index) => {
+      if (longPeriod) {
+        const kind = mode.startsWith("first") ? "previousClose" : mode;
+        const previous = bars[index - 1];
+        const value = kind === "todayOpen" ? bar.o : kind === "previousClose" ? (index ? previous.c : bar.previousPeriodClose)
+          : previous?.[{ previousLow: "l", previousHigh: "h", previousOpen: "o" }[kind]];
+        return { value: finite(value) && value > 0 ? value : null, label: labels[kind].replace(/价$/, ""), kind };
+      }
       if (mode === "todayOpen") {
         const value = openingBars.get(bar.date)?.o;
         return { value: finite(value) && value > 0 ? value : null, label: "今日开盘", kind: mode };
@@ -663,6 +809,9 @@
     if (sub.id === "volume") {
       const volumes = bars.map(bar => finite(bar.v) && bar.v >= 0 ? bar.v : null);
       sub.lines = unique(p.volume.periods).map((period, i) => series("volumeMa" + period, "均量" + period, sma(volumes, period), colors[i]));
+    } else if (sub.id === "amount") {
+      const amounts = bars.map(bar => finite(bar.amount) && bar.amount >= 0 ? bar.amount : null);
+      sub.lines = unique(p.amount.periods).map((period, i) => series("amountMa" + period, "均额" + period, sma(amounts, period), colors[i]));
     } else if (sub.id === "macd") {
       const values = macd(closes, p.macd.fast, p.macd.slow, p.macd.signal); sub.histogram = values.histogram; sub.references = [0];
       sub.lines = [series("dif", "DIF", values.dif, colors[0]), series("dea", "DEA", values.dea, colors[1])];
@@ -682,6 +831,21 @@
       sub.lines = [series("atr", "ATR" + p.atr.period, atr(bars, p.atr.period), colors[0])];
     } else if (sub.id === "bias") {
       sub.lines = unique(p.bias.periods).map((period, i) => series("bias" + period, "BIAS" + period, bias(closes, period), colors[i])); sub.references = [0];
+    } else if (sub.id === "changeAmplitude") {
+      const baselines = bars.map((bar, i) => {
+        if (["week", "month"].includes(period)) return bar.previousPeriodClose;
+        if (period === "day") return bar.previousClose;
+        if (bar.time === times[0]) return bar.previousClose;
+        return i && bars[i - 1].date === bar.date ? bars[i - 1].c : null;
+      });
+      const change = bars.map((bar, i) => finite(baselines[i]) && baselines[i] > 0 && finite(bar.c) && bar.c > 0
+        ? (bar.c - baselines[i]) / baselines[i] * 100 : null);
+      const amplitude = bars.map((bar, i) => finite(baselines[i]) && baselines[i] > 0
+        && finite(bar.h) && finite(bar.l) && bar.h >= bar.l && bar.l > 0 ? (bar.h - bar.l) / baselines[i] * 100 : null);
+      sub.rawValues = { change, amplitude };
+      sub.histogram = change.map(value => finite(value) && Math.abs(value) >= settings.changeAmplitudeFilter.change ? value : null);
+      sub.lines = [series("amplitude", "振幅", amplitude.map(value => finite(value) && value >= settings.changeAmplitudeFilter.amplitude ? value : null), colors[1])];
+      sub.references = [0];
     } else if (sub.id === "rangeReturn") {
       const unit = { day: "日", week: "周", month: "月" }[period] || "根";
       sub.histograms = unique(p.rangeReturn.periods).map((lookback, i) => ({
@@ -689,7 +853,7 @@
       sub.dailyHistogram = { ...series("dailyReturn", ["week", "month"].includes(period) ? "期末日涨跌" : "当日涨跌",
         bars.map(bar => finite(bar.c) && bar.c > 0 && finite(bar.previousClose) && bar.previousClose > 0
           ? (bar.c / bar.previousClose - 1) * 100 : null), "#ff4d4f") };
-      sub.references = [0];
+      sub.references = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50];
     } else if (sub.id === "dmi") {
       const values = dmi(bars, p.dmi.period);
       sub.lines = [["pdi", "+DI", colors[0]], ["mdi", "−DI", colors[1]], ["adx", "ADX", colors[2]], ["adxr", "ADXR", colors[3]]]
@@ -711,13 +875,13 @@
     sub.states = subStates(sub, bars, times);
     const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
-      period === "day" ? bars : ["week", "month"].includes(period) ? recordBars || [] : null),
+      period === "day" ? bars : null, period),
       priceRecords: priceRecords(bars, settings.records, recordTimes),
       records: !recordBars && ["week", "month"].includes(period) ? new Map()
         : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
   }
-  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, eventShape, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
-    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorReferences, calculate };
+  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
+    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, summarizeChangeAmplitude, filterChangeAmplitudeTop, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

@@ -8,7 +8,7 @@ import threading
 
 from market_data import DataError
 from factor_policy import CACHE_ONLY_ERROR, local_time, updated_today, updates_allowed
-from runtime_support import redact
+from runtime_support import redact, write_json_cache
 
 _cache_lock = threading.Lock()
 _day_locks = {}
@@ -62,10 +62,7 @@ def cached_day_factors(day, directory, clock, fetcher):
             payload.pop("error", None)
         except Exception as exc:
             error = payload["error"] = redact(str(exc))[:300]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-        temporary.replace(path)
+        write_json_cache(path, payload, allow_nan=False)
         meta["signature"] = day_cache_signature(day, directory)
         if error:
             if valid:

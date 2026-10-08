@@ -37,7 +37,7 @@ function statisticsFixture(reuseCompleted = false) {
   };
 }
 
-test('chart statistics are lazy, align counts to candle dates and remain lines under both global marker styles', async t => {
+test('chart statistics are lazy, align counts to candle dates and follow bulk marker styles except neutral ties', async t => {
   const ui = setup(t, statisticsFixture(), undefined, chartStorage()), { $, window } = ui;
   await waitFor(() => $('.stock-view'));
   assert.equal(ui.requests.filter(row => row.route.startsWith('/api/indicator-stats')).length, 0);
@@ -53,8 +53,11 @@ test('chart statistics are lazy, align counts to candle dates and remain lines u
   for (const style of ['triangle', 'line']) {
     change(ui, '.marker-style', style);
     await waitFor(() => $(`[data-reference-kind-key="index"] svg > ${style === 'triangle' ? 'path' : 'line'}`));
-    assert.equal($('[data-statistics-marker-at]').dataset.eventStyle, 'line');
-    assert.equal($('[data-statistics-marker-at]').tagName.toLowerCase(), 'line');
+    await waitFor(() => $(`[data-statistics-marker-at="${dates[3]} 15:00"]`)?.dataset.eventStyle === style);
+    const node = $(`[data-statistics-marker-at="${dates[3]} 15:00"]`);
+    assert.equal(node.dataset.eventStyle, style);
+    assert.equal(node.tagName.toLowerCase(), style === 'triangle' ? 'path' : 'line');
+    assert.equal($(`[data-statistics-marker-at="${dates[1]} 15:00"]`).dataset.eventStyle, 'line');
     assert.equal(ui.requests.length, calls);
   }
   $(`[data-date="${dates[3]}"]`).dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, clientX: 100, clientY: 100 }));
@@ -67,6 +70,87 @@ test('chart statistics are lazy, align counts to candle dates and remain lines u
   await waitFor(() => !$('[data-statistics-marker-at]'));
   await waitFor(() => !$('.statistics-marker-tip'));
   assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
+test('statistics groups migrate shared styles and retain independent visibility and styles across panels, reload and schemes', async t => {
+  const ui = setup(t, statisticsFixture(), null, { ...chartStorage(),
+    'kline30.chart-indicators.v3': JSON.stringify({ ...require('../chart-indicators.js').defaults(), markerStyles: { statistics: 'triangle' } }) });
+  const { $, window } = ui;
+  const node = group => $(`[data-statistics-marker-at="${dates[3]} 15:00"][data-statistics-group="${group}"]`);
+  const toggle = (group, checked) => {
+    const input = $(`[data-stat-marker-group="${group}"]`); input.checked = checked;
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  await waitFor(() => $('.stock-view'));
+  for (const group of ['records', 'breadth']) {
+    assert.equal($(`[data-stat-marker-style="${group}"]`).value, 'triangle');
+    assert.equal($(`[data-stat-marker-group="${group}"]`).checked, true);
+  }
+  $('[data-chart-statistics]').click();
+  await waitFor(() => node('records') && node('breadth'));
+  const records = node('records'), calls = ui.requests.length;
+  let calculations = 0;
+  const calculate = window.KlineIndicators.calculate;
+  window.KlineIndicators.calculate = (...args) => { calculations++; return calculate(...args); };
+  node('records').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  change(ui, '[data-stat-marker-style="breadth"]', 'line');
+  await waitFor(() => node('breadth')?.dataset.eventStyle === 'line');
+  assert.equal(node('records'), records);
+  assert.equal(node('records').dataset.eventStyle, 'triangle');
+  assert.equal($('.marker-class-style[data-marker-kind="statisticsRecords"]').value, 'triangle');
+  assert.equal($('.marker-class-style[data-marker-kind="statisticsBreadth"]').value, 'line');
+  assert.equal($('.event-marker-style').value, 'mixed');
+  assert.match($('[data-statistics-style-note]').textContent, /新高新低：三角.*多头空头：竖线/);
+  assert.match($('.statistics-marker-tip').textContent, /新高 4只.*多头 3只/);
+  const breadth = node('breadth'), x = breadth.getAttribute('x1');
+  toggle('records', false);
+  await waitFor(() => !node('records'));
+  assert.equal(window.document.querySelectorAll('[data-statistics-group="records"]').length, 0);
+  assert.equal(node('breadth'), breadth); assert.equal(node('breadth').getAttribute('x1'), x);
+  toggle('breadth', false);
+  await waitFor(() => !$('[data-statistics-marker-at]'));
+  assert.equal($('[data-statistics-marker-hit]'), null);
+  toggle('breadth', true);
+  await waitFor(() => node('breadth'));
+  assert.equal(ui.requests.length, calls, 'visibility and styles reuse the loaded statistics');
+  assert.equal(calculations, 0, 'display changes must not recalculate indicators');
+  const prefs = savedPreferences(ui);
+  assert.deepEqual(JSON.parse(prefs['kline30.chart-statistics-markers.v1']).groups, { records: false, breadth: true });
+  const reopened = setup(t, statisticsFixture(), null, prefs);
+  await waitFor(() => reopened.$('[data-statistics-group="breadth"]'));
+  assert.equal(reopened.$('[data-statistics-group="records"]'), null);
+  assert.equal(reopened.$('[data-stat-marker-group="records"]').checked, false);
+  assert.equal(reopened.$('[data-stat-marker-style="records"]').value, 'triangle');
+  assert.equal(reopened.$('[data-stat-marker-style="breadth"]').value, 'line');
+  $('.scheme-name').value = '两组统计分别配置'; $('.scheme-save').click();
+  toggle('records', true); change(ui, '.event-marker-style', 'line');
+  await waitFor(() => node('records')?.dataset.eventStyle === 'line');
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && node('breadth') && !node('records'));
+  assert.equal($('[data-stat-marker-style="records"]').value, 'triangle');
+  toggle('records', true);
+  await waitFor(() => node('records')?.dataset.eventStyle === 'triangle');
+  assert.equal(node('breadth').dataset.eventStyle, 'line');
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
+test('statistics group configuration rejects invalid saved visibility and keeps old settings valid', async t => {
+  const ui = setup(t, statisticsFixture(), null, chartStorage());
+  await waitFor(() => ui.$('.stock-view'));
+  const markers = ui.window.createChartStatisticsMarkers({ root: ui.window.document.createElement('section'),
+    request: async () => ({}), getScope: () => ({ category: 'all', codes: [], label: '全市场' }),
+    getContext: () => ({ period: 'day', adjustment: 'none', settings: ui.window.KlineIndicators.defaults() }),
+    onChange() {}, escapeHTML: text => text });
+  const base = { enabled: false, scope: 'all', lookback: 20, metric: 'sma' };
+  assert.doesNotThrow(() => markers.validateSettings(base));
+  assert.deepEqual({ ...markers.getSettings().groups }, { records: true, breadth: true });
+  for (const groups of [null, [], 'records', {}, { records: false, breadth: 'false' }, { records: true, breadth: true, unknown: true }]) {
+    assert.throws(() => markers.validateSettings({ ...base, groups }), /分组显示设置/);
+  }
+  markers.restoreSettings({ ...base, groups: { records: false, breadth: true } });
+  const settings = markers.getSettings(); settings.groups.breadth = false;
+  assert.deepEqual({ ...markers.getSettings().groups }, { records: false, breadth: true });
+  assert.deepEqual(ui.errors, []);
 });
 
 test('statistics reuse completed data after toggles and period changes while refresh reads a new version', async t => {
@@ -143,6 +227,92 @@ test('paired statistics lines use independent sample ratios, four colors, neutra
   assert.equal($('[data-statistics-count="high"]').textContent, '—（无有效样本）');
   assert.equal($('[data-statistics-count="bear"]').textContent, '—（无有效样本）');
   assert.doesNotMatch($('.statistics-marker-tip').textContent, /NaN|null只/);
+  const calls = ui.requests.length;
+  const colors = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 9].map(day => [day, ['records', 'breadth'].map(group => line(day, group)?.getAttribute('stroke'))]));
+  change(ui, '[data-stat-marker-style="records"]', 'triangle');
+  change(ui, '[data-stat-marker-style="breadth"]', 'triangle');
+  await waitFor(() => line(1, 'records')?.dataset.eventStyle === 'triangle');
+  const grid = [...window.document.querySelectorAll('.chart-svg > line.grid-line')];
+  const top = Number(grid[4].getAttribute('y1')), bottom = Number(grid[0].getAttribute('y1'));
+  for (const day of [1, 2, 4, 5, 7, 9]) for (const [i, group] of ['records', 'breadth'].entries()) {
+    const node = line(day, group); if (!node) continue;
+    assert.equal(node.tagName.toLowerCase(), 'path');
+    assert.equal(node.getAttribute('fill'), colors[day][i]);
+    const coords = node.getAttribute('d').match(/-?\d+(?:\.\d+)?/g).map(Number), ys = [coords[1], coords[3], coords[5]];
+    assert.ok(ys.every(y => y >= top && y <= bottom));
+    const negative = node.dataset.statisticsState === 'low' || node.dataset.statisticsState === 'bear';
+    assert.ok(negative ? Math.max(...ys) < top + 12 : Math.min(...ys) > bottom - 12);
+    assert.equal(node.closest('.statistics-candle-marker').querySelector(`[data-statistics-head-group="${group}"]`), null);
+  }
+  for (const group of ['records', 'breadth']) {
+    assert.equal(line(3, group).dataset.eventStyle, 'line');
+    assert.equal(Number(line(3, group).getAttribute('y2')) - Number(line(3, group).getAttribute('y1')), 2);
+    assert.equal(line(3, group).getAttribute('stroke'), '#91a1b8');
+  }
+  assert.equal(line(6, 'records'), null); assert.equal(line(7, 'breadth'), null);
+  assert.equal(line(8, 'records'), null); assert.equal(line(8, 'breadth'), null);
+  line(2, 'breadth').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.equal($('.chart-date-cursor').dataset.cursorDate, dates[2]);
+  assert.equal($('.chart-date-cursor').dataset.cursorTime, '15:00');
+  assert.match($('.statistics-marker-tip').textContent, /新高 2只.*新低 6只.*多头 4只.*空头 8只/);
+  assert.equal(ui.requests.length, calls);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('statistics lines scale signed group differences logarithmically within the main panel and retain tiny neutral heads', async t => {
+  const fixture = statisticsFixture(), cases = [
+    [100000, 13, 0, 100000, 0, 13], [100, 1, 0, 100, 0, 1], [100, 5, 0, 100, 0, 5],
+    [100, 10, 0, 100, 0, 10], [100, 25, 0, 100, 0, 25], [20, 4, 4, 40, 8, 8],
+    [100, 1, 0, 200, 2, 0], [100, 2, 0, 400, 2, 0], [0, 0, 0, 100, 1, 0], [100, null, 0, 100, 0, null]
+  ];
+  const ui = setup(t, req => {
+    const response = fixture(req);
+    if (req.route !== '/api/indicator-stats/query') return response;
+    return response.json().then(result => jsonResponse({ ...result, series: result.series.map(row => {
+      const [recordsN, high, low, breadthN, bull, bear] = cases[dates.indexOf(row.at.slice(0, 10))];
+      const eligible = row.id.startsWith('record:') ? recordsN : breadthN;
+      return { ...row, eligible, counts: { high, low, bull, bear },
+        denominators: Object.fromEntries(['high', 'low', 'bull', 'bear'].map(key => [key, eligible])) };
+    }) }));
+  }, undefined, chartStorage()), { $, window } = ui;
+  await waitFor(() => $('.stock-view')); $('[data-chart-statistics]').click();
+  await waitFor(() => $('[data-statistics-marker-at]'));
+  const verify = () => {
+    const grid = [...window.document.querySelectorAll('.chart-svg > line.grid-line')];
+    const top = Number(grid[4].getAttribute('y1')), bottom = Number(grid[0].getAttribute('y1')), paneHeight = bottom - top;
+    cases.forEach(([recordsN, high, low, breadthN, bull, bear], day) => {
+      if (!$(`[data-date="${dates[day]}"][data-bar-index]`)) return;
+      for (const [group, eligible, positive, negative] of [['records', recordsN, high, low], ['breadth', breadthN, bull, bear]]) {
+        const at = dates[day] + ' 15:00', node = $(`[data-statistics-marker-at="${at}"][data-statistics-group="${group}"]`);
+        const head = $(`[data-statistics-marker-head="${at}"][data-statistics-head-group="${group}"]`);
+        if (!eligible || positive === null || negative === null) { assert.equal(node, null); assert.equal(head, null); continue; }
+        const rate = (positive - negative) / eligible * 100;
+        const height = rate === 0 ? 2 : paneHeight * .5 * Math.log1p(Math.min(Math.abs(rate), 10)) / Math.log1p(10);
+        const y1 = Number(node.getAttribute('y1')), y2 = Number(node.getAttribute('y2'));
+        assert.ok(Math.abs(y1 - (rate > 0 ? bottom - height : top)) < 1e-8);
+        assert.ok(Math.abs(y2 - (rate > 0 ? bottom : top + height)) < 1e-8);
+        assert.ok(y1 >= top && y2 <= bottom && y2 - y1 <= paneHeight * .5);
+        const headTop = Number(head.getAttribute('y1')), headBottom = Number(head.getAttribute('y2'));
+        assert.ok(Math.abs(headBottom - headTop - Math.min(12, height)) < 1e-8);
+        assert.ok(headTop >= y1 && headBottom <= y2);
+        assert.equal(rate > 0 ? headBottom : headTop, rate > 0 ? y2 : y1);
+        if (rate === 0) assert.equal(node.getAttribute('stroke'), '#91a1b8');
+      }
+    });
+  };
+  verify();
+  const queries = ui.requests.filter(row => row.route === '/api/indicator-stats/query').length;
+  for (const width of [390, 1440]) {
+    window.innerWidth = width; window.dispatchEvent(new window.Event('resize'));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    verify();
+  }
+  for (const days of ['5', '10']) {
+    $(`.range-preset[data-days="${days}"]`).click();
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    verify();
+  }
+  assert.equal(ui.requests.filter(row => row.route === '/api/indicator-stats/query').length, queries);
   assert.deepEqual(ui.errors, []);
 });
 
@@ -175,7 +345,146 @@ test('daily statistics thresholds strictly filter up/down proportions, update lo
   assert.deepEqual(ui.errors, []);
 });
 
-test('filtered minute charts mark each triggered date once with two fixed lines', async t => {
+function industryStatisticsFixture() {
+  const statistics = statisticsFixture(true);
+  return req => req.route === '/api/groups' ? jsonResponse({ groups: {
+    industry: [{ id: 'industry:bank', name: '银行', codes: ['000001'], section: '行业' },
+      { id: 'industry:electronics', name: '电子', codes: ['000002'], section: '行业' }],
+    concept: [], board: [], style: [] }, watchlist: [], meta: {} }) : statistics(req);
+}
+function markerThreshold(ui, key, value) {
+  const input = ui.$(`[data-stat-marker-threshold="${key}"]`);
+  input.value = String(value); input.dispatchEvent(new ui.window.Event('input', { bubbles: true }));
+}
+
+test('market and industry marker thresholds switch independently and edits reuse loaded statistics', async t => {
+  const storage = chartStorage(); delete storage['kline30.chart-statistics-markers.v1'];
+  const ui = setup(t, industryStatisticsFixture(), undefined, storage), { $, window } = ui;
+  const ats = () => [...window.document.querySelectorAll('[data-statistics-at]')].map(node => node.dataset.statisticsAt);
+  const reads = () => ui.requests.filter(req => req.route.startsWith('/api/indicator-stats')).length;
+  await waitFor(() => $('.stock-view') && !$('#stock-group').disabled);
+  $('[data-chart-statistics]').click(); await waitFor(() => ats().length === 5);
+  const marketReads = reads();
+  markerThreshold(ui, 'up', 80); $('[data-stat-marker-trigger="down"]').click();
+  await waitFor(() => ats().length === 1);
+  assert.equal(reads(), marketReads);
+  $('[data-category="industry"]').click(); change(ui, '#stock-group', 'industry:bank');
+  change(ui, '[data-stat-marker-scope]', 'list');
+  await waitFor(() => $('[data-stat-marker-trigger-scope]').textContent === '行业标记触发条件' && ats().length === 5);
+  assert.deepEqual(ui.requests.filter(req => req.route === '/api/indicator-stats/jobs').at(-1).body.codes, ['000001']);
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '70');
+  assert.equal($('[data-stat-marker-trigger="down"]').checked, true);
+  const industryReads = reads();
+  markerThreshold(ui, 'up', 60); markerThreshold(ui, 'down', 90);
+  await waitFor(() => ats().length === 6);
+  assert.equal(reads(), industryReads);
+  assert.deepEqual(ats().sort(), [2, 3, 5, 6, 8, 9].map(i => dates[i] + ' 15:00'));
+  assert.match($(`[data-statistics-marker-at="${dates[2]} 15:00"] title`).textContent, /行业 \/ 银行.*上涨占比 70.00% > 60%/s);
+  change(ui, '#stock-group', 'industry:electronics');
+  await waitFor(() => ui.requests.filter(req => req.route === '/api/indicator-stats/jobs').at(-1).body.codes[0] === '000002' && ats().length === 6);
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '60');
+  assert.equal($('[data-stat-marker-threshold="down"]').value, '90');
+  change(ui, '[data-stat-marker-scope]', 'all');
+  await waitFor(() => ats().length === 1 && $('[data-stat-marker-trigger-scope]').textContent === '全市场标记触发条件');
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '80');
+  assert.equal($('[data-stat-marker-trigger="down"]').checked, false);
+  change(ui, '[data-stat-marker-scope]', 'list'); await waitFor(() => ats().length === 6);
+  $('[data-stat-marker-filter]').click(); await waitFor(() => ats().length === 9);
+  change(ui, '[data-stat-marker-scope]', 'all'); await waitFor(() => ats().length === 1);
+  assert.equal($('[data-stat-marker-filter]').checked, true);
+  const saved = JSON.parse(window.localStorage.getItem('kline30.chart-statistics-markers.v1'));
+  assert.equal(saved.triggersByScope.all.up.value, 80);
+  assert.equal(saved.triggersByScope.industry.up.value, 60);
+  assert.equal(saved.triggersByScope.industry.enabled, false);
+  assert.equal(saved.triggersByScope.list.up.value, 70);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('industry threshold changes reapply immediately when the category changes with identical stock codes', async t => {
+  const storage = chartStorage(); delete storage['kline30.chart-statistics-markers.v1'];
+  const ui = setup(t, industryStatisticsFixture(), undefined, storage), { $, window } = ui;
+  const ats = () => window.document.querySelectorAll('[data-statistics-at]').length;
+  await waitFor(() => $('.stock-view') && !$('#stock-group').disabled);
+  $('[data-chart-statistics]').click(); await waitFor(() => ats() === 5);
+  change(ui, '[data-stat-marker-scope]', 'list');
+  await waitFor(() => ats() === 5 && $('[data-stat-marker-status]').textContent.includes('5个触发日期')
+    && ui.requests.filter(req => req.route === '/api/indicator-stats/jobs').at(-1).body.codes?.length === 2);
+  markerThreshold(ui, 'up', 100); $('[data-stat-marker-trigger="down"]').click();
+  await waitFor(() => !ats());
+  const reads = ui.requests.filter(req => req.route.startsWith('/api/indicator-stats')).length;
+  $('[data-category="industry"]').click(); await waitFor(() => ats() === 5);
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '70');
+  assert.match($(`[data-statistics-marker-at="${dates[3]} 15:00"] title`).textContent, /统计信息 · 行业 ·/);
+  assert.equal(ui.requests.filter(req => req.route.startsWith('/api/indicator-stats')).length, reads);
+  markerThreshold(ui, 'up', ''); assert.match($('[data-stat-marker-filter-note]').textContent, /0到100/);
+  $('[data-category="all"]').click(); await waitFor(() => !ats());
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '100');
+  assert.doesNotMatch($('[data-stat-marker-filter-note]').textContent, /0到100/);
+  $('[data-category="industry"]').click(); await waitFor(() => ats() === 5);
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '70');
+  assert.equal(ui.requests.filter(req => req.route.startsWith('/api/indicator-stats')).length, reads);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('market and industry thresholds survive reloads and research scheme restoration', async t => {
+  const fixture = industryStatisticsFixture(), storage = chartStorage(); delete storage['kline30.chart-statistics-markers.v1'];
+  const ui = setup(t, fixture, undefined, storage), { $ } = ui;
+  await waitFor(() => $('.stock-view') && !$('#stock-group').disabled);
+  markerThreshold(ui, 'up', 85); markerThreshold(ui, 'down', 95);
+  $('[data-category="industry"]').click(); change(ui, '#stock-group', 'industry:bank');
+  change(ui, '[data-stat-marker-scope]', 'list');
+  markerThreshold(ui, 'up', 55); markerThreshold(ui, 'down', 65);
+  $('[data-stat-marker-trigger="up"]').click();
+  $('.scheme-name').value = '市场与行业阈值'; $('.scheme-save').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('已保存'));
+  markerThreshold(ui, 'down', 99);
+  change(ui, '[data-stat-marker-scope]', 'all'); markerThreshold(ui, 'up', 99);
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $('[data-stat-marker-scope]').value === 'list');
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '55');
+  assert.equal($('[data-stat-marker-threshold="down"]').value, '65');
+  assert.equal($('[data-stat-marker-trigger="up"]').checked, false);
+  const reopened = setup(t, fixture, undefined, savedPreferences(ui));
+  await waitFor(() => reopened.$('.stock-view') && reopened.$('[data-stat-marker-trigger-scope]').textContent.startsWith('行业'));
+  assert.equal(reopened.$('[data-stat-marker-threshold="up"]').value, '55');
+  assert.equal(reopened.$('[data-stat-marker-threshold="down"]').value, '65');
+  assert.equal(reopened.$('[data-stat-marker-trigger="up"]').checked, false);
+  for (const instance of [ui, reopened]) {
+    change(instance, '[data-stat-marker-scope]', 'all');
+    assert.equal(instance.$('[data-stat-marker-threshold="up"]').value, '85');
+    assert.equal(instance.$('[data-stat-marker-threshold="down"]').value, '95');
+    assert.equal(instance.$('[data-stat-marker-trigger="up"]').checked, true);
+  }
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
+test('legacy shared thresholds initialize independent profiles and inactive invalid thresholds are rejected', async t => {
+  const storage = chartStorage();
+  storage['kline30.chart-statistics-markers.v1'] = JSON.stringify({ enabled: false, scope: 'all', lookback: 20, metric: 'sma',
+    trigger: { enabled: true, up: { enabled: true, value: 82 }, down: { enabled: false, value: 88 } } });
+  const ui = setup(t, industryStatisticsFixture(), undefined, storage), { $, window } = ui;
+  await waitFor(() => $('.stock-view') && !$('#stock-group').disabled);
+  $('[data-category="industry"]').click(); change(ui, '[data-stat-marker-scope]', 'list');
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '82');
+  assert.equal($('[data-stat-marker-threshold="down"]').value, '88');
+  assert.equal($('[data-stat-marker-trigger="down"]').checked, false);
+  markerThreshold(ui, 'up', 60); change(ui, '[data-stat-marker-scope]', 'all');
+  assert.equal($('[data-stat-marker-threshold="up"]').value, '82');
+  const markers = window.createChartStatisticsMarkers({ root: window.document.createElement('section'),
+    request: () => Promise.resolve({}), getScope: () => ({ category: 'all', codes: [], label: '全部' }),
+    getContext: () => ({ period: 'day', adjustment: 'none', settings: window.KlineIndicators.defaults() }),
+    onChange: () => {}, escapeHTML: String });
+  for (const value of [-1, 101, NaN, Infinity, '70', null]) {
+    const settings = markers.getSettings(); settings.triggersByScope.industry.down.value = value;
+    assert.throws(() => markers.validateSettings(settings), /0到100/);
+  }
+  const detached = markers.getSettings(); detached.triggersByScope.all.up.value = 0; detached.trigger.up.value = 1;
+  assert.equal(markers.getSettings().triggersByScope.all.up.value, 82);
+  assert.equal(markers.getSettings().trigger.up.value, 82);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('filtered minute charts mark each triggered date once with two selectable shapes', async t => {
   const storage = chartStorage(); delete storage['kline30.chart-statistics-markers.v1'];
   const ui = setup(t, statisticsFixture(), undefined, storage), { $, window } = ui;
   await waitFor(() => $('.stock-view')); $('.chart-period-button[data-period="30"]').click();
@@ -189,7 +498,8 @@ test('filtered minute charts mark each triggered date once with two fixed lines'
   assert.equal(window.document.querySelectorAll('[data-statistics-marker-at]').length, 10);
   change(ui, '.marker-style', 'triangle');
   await waitFor(() => $('[data-reference-kind-key="index"] svg > path'));
-  assert.ok([...window.document.querySelectorAll('[data-statistics-marker-at]')].every(node => node.dataset.eventStyle === 'line'));
+  await waitFor(() => [...window.document.querySelectorAll('[data-statistics-marker-at]')].every(node => node.dataset.eventStyle === 'triangle'));
+  assert.ok([...window.document.querySelectorAll('[data-statistics-marker-at]')].every(node => node.dataset.eventStyle === 'triangle'));
   const hit = $('[data-statistics-marker-hit]'); hit.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.equal($('.tooltip').dataset.pinned, 'true');
   assert.match($('.statistics-marker-tip').textContent, /上涨占比 75.00%/);
@@ -452,7 +762,7 @@ test('empty stock views replace prior chart information and cached charts restor
   assert.deepEqual([...ui.errors, ...reopened.errors], []);
 });
 
-test('daily 120-day windows show paired color heads and keep fixed lines without recomputing', async t => {
+test('daily 120-day windows switch paired lines and triangles without recomputing', async t => {
   const fixture = statisticsFixture(), history = Array.from({ length: 160 }, (_, i) => new Date(Date.UTC(Number(year), 0, 1 + i)).toISOString().slice(0, 10));
   const ui = setup(t, req => {
     if (/^\/api\/stocks\/\d{6}$/.test(req.route)) return jsonResponse({ ...stocks[0],
@@ -476,19 +786,26 @@ test('daily 120-day windows show paired color heads and keep fixed lines without
   assert.deepEqual(pair.map(node => node.dataset.statisticsGroup), ['records', 'breadth']);
   assert.ok(Number(pair[0].getAttribute('x1')) < Number(pair[1].getAttribute('x1')));
   assert.ok(Number(pair[1].getAttribute('x1')) - Number(pair[0].getAttribute('x1')) > Number(head.getAttribute('stroke-width')));
-  assert.equal(pair[0].getAttribute('y2'), pair[1].getAttribute('y2'));
+  assert.ok(Number(pair[0].getAttribute('y1')) > Number(pair[1].getAttribute('y2')), 'opposite differences anchor at opposite chart edges');
   const colors = pair.map(node => node.getAttribute('stroke'));
   ui.$('.range-preset[data-days="60"]').click();
   await waitFor(() => ui.window.document.querySelectorAll('.statistics-candle-marker').length === 60);
   assert.deepEqual([...ui.window.document.querySelectorAll('[data-statistics-group]')].slice(0, 2).map(node => node.getAttribute('stroke')), colors);
   ui.$('.range-preset[data-days="120"]').click();
   await waitFor(() => ui.window.document.querySelectorAll('.statistics-candle-marker').length === 120);
+  await waitFor(() => ui.$('.marker-status').textContent.includes(`${history[40]} — ${history.at(-1)} · 共 `));
   const calls = ui.requests.length;
   change(ui, '.marker-style', 'triangle');
   await waitFor(() => ui.$('[data-reference-kind-key="index"] svg > path'));
-  assert.equal(ui.$('[data-statistics-marker-at]').dataset.eventStyle, 'line');
-  assert.equal(ui.window.document.querySelectorAll('[data-statistics-marker-head]').length, 240);
+  await waitFor(() => ui.$('[data-statistics-marker-at]')?.dataset.eventStyle === 'triangle');
+  assert.equal(ui.$('[data-statistics-marker-at]').dataset.eventStyle, 'triangle');
+  assert.equal(ui.window.document.querySelectorAll('[data-statistics-marker-head]').length, 0);
   assert.equal(ui.window.document.querySelectorAll('[data-statistics-marker-at]').length, 240);
+  change(ui, '.marker-class-style[data-marker-kind="statisticsRecords"]', 'line');
+  change(ui, '.marker-class-style[data-marker-kind="statisticsBreadth"]', 'line');
+  await waitFor(() => ui.window.document.querySelectorAll('[data-statistics-marker-head]').length === 240);
+  assert.equal(ui.$('.event-marker-style').value, 'mixed');
+  assert.equal(ui.$('[data-stat-marker-style]').value, 'line');
   assert.equal(ui.requests.length, calls);
   assert.equal(ui.$('[data-chart-statistics-summary]').hidden, false);
   assert.deepEqual(ui.errors, []);
@@ -631,51 +948,261 @@ function overlapFixture(req) {
   return referenceFixture(req) || tradingFixture(req);
 }
 
-test('industry shapes and colors dominate stronger index overlaps on main and comparison charts, with index fallback when hidden', async t => {
+test('seven marker classes change independently across panels, comparison, saved preferences and schemes without calculation', async t => {
+  const engine = require('../trading-engine.js'), strategy = engine.template();
+  strategy.entry = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 0 } }] };
+  strategy.exit = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 1000 } }] }; strategy.risk.maxBars = 1;
+  const stats = statisticsFixture(), fixture = req => req.route.startsWith('/api/indicator-stats') ? stats(req) : overlapFixture(req);
+  const ui = setup(t, fixture, referenceSettings, { ...chartStorage(), ...tradingStorage(strategy) }), { $, window } = ui;
+  await waitFor(() => $('[data-reference-marker-date]') && !$('.trading-run').disabled);
+  $('.indicator-event-enabled').checked = true;
+  $('.indicator-event-enabled').dispatchEvent(new window.Event('change', { bubbles: true }));
+  change(ui, '.indicator-event-metric', 'record:5');
+  $('[data-chart-statistics]').click();
+  $('.trading-run').click(); await waitFor(() => $('.trading-status').textContent.startsWith('回测完成'));
+  $('.trading-add-comparison').click();
+  await waitFor(() => $('[data-indicator-event]') && $('[data-comparison-event]') && $('[data-statistics-marker-at]'));
+  const selectors = {
+    index: `[data-reference-marker-date="${dates[3]}"][data-reference-marker-type="index"]`,
+    industry: `[data-reference-marker-date="${dates[3]}"][data-reference-marker-type="industry"]`,
+    indicator: '[data-indicator-event]', signal: '[data-trading-signal]', trade: '[data-trading-fill]',
+    statisticsRecords: `[data-statistics-marker-at="${dates[3]} 15:00"][data-statistics-group="records"]`,
+    statisticsBreadth: `[data-statistics-marker-at="${dates[3]} 15:00"][data-statistics-group="breadth"]`
+  };
+  const controls = {
+    index: '.reference-marker-style[data-marker-kind="index"]', industry: '.marker-class-style[data-marker-kind="industry"]',
+    indicator: '[data-indicator-marker-style]', signal: '.trading-marker-class-style[data-marker-kind="signal"]',
+    trade: '.trading-marker-class-style[data-marker-kind="trade"]', statisticsRecords: '[data-stat-marker-style="records"]',
+    statisticsBreadth: '[data-stat-marker-style="breadth"]'
+  };
+  const expected = Object.fromEntries(Object.keys(selectors).map(kind => [kind, 'line']));
+  const calls = ui.requests.length, curve = $('[data-comparison-curve]').getAttribute('d');
+  let calculations = 0;
+  const calculate = window.KlineIndicators.calculate;
+  window.KlineIndicators.calculate = (...args) => { calculations++; return calculate(...args); };
+  const verify = () => {
+    for (const [kind, selector] of Object.entries(selectors)) {
+      assert.equal($(selector).dataset.eventStyle, expected[kind], kind);
+      assert.equal($(selector).tagName.toLowerCase(), expected[kind] === 'line' ? 'line' : 'path', kind);
+      assert.equal($(`.marker-class-style[data-marker-kind="${kind}"]`).value, expected[kind], kind);
+      assert.equal($(controls[kind]).value, expected[kind], kind);
+      if (kind !== 'signal') assert.ok($(selector).querySelector('title')?.textContent, kind + ' should retain details after shape changes');
+    }
+    for (const kind of ['index', 'industry']) assert.equal($(`[data-comparison-reference-date="${dates[3]}"][data-comparison-reference-type="${kind}"] [data-event-style]`).dataset.eventStyle, expected[kind]);
+    assert.equal($('[data-comparison-event]').dataset.eventStyle, expected.trade);
+    assert.equal(ui.requests.length, calls);
+    assert.equal(calculations, 0, 'changing class styles must reuse indicator calculations');
+    assert.equal($('[data-comparison-curve]').getAttribute('d'), curve);
+  };
+  verify();
+  for (const kind of Object.keys(selectors)) {
+    const others = Object.fromEntries(Object.entries(selectors).filter(([key]) => key !== kind).map(([key, selector]) => [key, $(selector)]));
+    expected[kind] = 'triangle'; change(ui, controls[kind], 'triangle');
+    await waitFor(() => $(selectors[kind])?.dataset.eventStyle === 'triangle');
+    verify();
+    for (const [key, node] of Object.entries(others)) assert.equal($(selectors[key]), node, key + ' should retain its marker');
+    assert.equal($('.event-marker-style').value, Object.values(expected).every(value => value === 'triangle') ? 'triangle' : 'mixed');
+  }
+  expected.trade = 'line'; change(ui, controls.trade, 'line');
+  await waitFor(() => $(selectors.trade)?.dataset.eventStyle === 'line'); verify();
+  assert.equal($('.marker-style').value, 'mixed'); assert.equal($('.trading-marker-style').value, 'mixed');
+  $('.scheme-name').value = '七类标记'; $('.scheme-save').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('已保存'));
+  change(ui, '.event-marker-style', 'line');
+  await waitFor(() => $(selectors.statisticsRecords)?.dataset.eventStyle === 'line');
+  assert.ok([...window.document.querySelectorAll('.marker-class-style')].every(select => select.value === 'line'));
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $(selectors.statisticsRecords)?.dataset.eventStyle === 'triangle');
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3')).markerStyles, expected);
+  const reopened = setup(t, fixture, null, savedPreferences(ui));
+  await waitFor(() => reopened.$('[data-indicator-event]') && reopened.$('[data-statistics-marker-at]') && reopened.$(selectors.industry));
+  for (const [kind, style] of Object.entries(expected)) assert.equal(reopened.$(`.marker-class-style[data-marker-kind="${kind}"]`).value, style);
+  assert.equal(reopened.$(selectors.industry).dataset.eventStyle, 'triangle');
+  assert.equal(reopened.$(selectors.statisticsRecords).dataset.eventStyle, 'triangle');
+  assert.equal(reopened.$(selectors.statisticsBreadth).dataset.eventStyle, 'triangle');
+  assert.equal(reopened.$('.event-marker-style').value, 'mixed');
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
+test('added styles render all seven classes and comparison charts without requests or calculation and survive schemes and reload', async t => {
+  const engine = require('../trading-engine.js'), strategy = engine.template();
+  strategy.entry = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 0 } }] };
+  strategy.exit = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 1000 } }] }; strategy.risk.maxBars = 1;
+  const stats = statisticsFixture(), fixture = req => req.route.startsWith('/api/indicator-stats') ? stats(req) : overlapFixture(req);
+  const ui = setup(t, fixture, referenceSettings, { ...chartStorage(), ...tradingStorage(strategy) }), { $, window } = ui;
+  await waitFor(() => $('[data-reference-marker-date]') && !$('.trading-run').disabled);
+  $('.indicator-event-enabled').checked = true;
+  $('.indicator-event-enabled').dispatchEvent(new window.Event('change', { bubbles: true }));
+  change(ui, '.indicator-event-metric', 'record:5');
+  $('[data-chart-statistics]').click(); $('.trading-run').click();
+  await waitFor(() => $('.trading-status').textContent.startsWith('回测完成'));
+  $('.trading-add-comparison').click();
+  await waitFor(() => $('[data-indicator-event]') && $('[data-comparison-event]') && $('[data-statistics-marker-at]'));
+  const selectors = {
+    index: `[data-reference-marker-date="${dates[3]}"][data-reference-marker-type="index"]`,
+    industry: `[data-reference-marker-date="${dates[3]}"][data-reference-marker-type="industry"]`,
+    indicator: '[data-indicator-event]', signal: '[data-trading-signal]', trade: '[data-trading-fill]',
+    statisticsRecords: `[data-statistics-marker-at="${dates[3]} 15:00"][data-statistics-group="records"]`,
+    statisticsBreadth: `[data-statistics-marker-at="${dates[3]} 15:00"][data-statistics-group="breadth"]`
+  };
+  const catalog = ['triangle', 'line', 'circle', 'diamond', 'square', 'arrow', 'bar'];
+  const controls = window.document.querySelectorAll('.marker-class-style, .reference-marker-style, [data-stat-marker-style], [data-indicator-marker-style], .trading-marker-class-style, .event-marker-style, .marker-style, .trading-marker-style');
+  for (const control of controls) assert.deepEqual([...control.options].map(option => option.value).filter(value => value !== 'mixed'), catalog);
+  const calls = ui.requests.length, curve = $('[data-comparison-curve]').getAttribute('d'), windowCount = window.document.querySelectorAll('[data-candle-body-index]').length;
+  let calculations = 0;
+  const calculate = window.KlineIndicators.calculate;
+  window.KlineIndicators.calculate = (...args) => { calculations++; return calculate(...args); };
+  const tags = { circle: 'circle', diamond: 'path', square: 'rect', arrow: 'path', bar: 'rect' };
+  for (const [style, tag] of Object.entries(tags)) {
+    change(ui, '.event-marker-style', style);
+    await waitFor(() => $(selectors.statisticsRecords)?.dataset.eventStyle === style);
+    for (const [kind, selector] of Object.entries(selectors)) {
+      const node = $(selector);
+      assert.equal(node.dataset.eventStyle, style, kind);
+      assert.equal(node.tagName.toLowerCase(), tag, kind);
+      assert.equal(node.getAttribute('fill') === 'none', ['index', 'signal'].includes(kind), kind);
+      assert.equal($(`.marker-class-style[data-marker-kind="${kind}"]`).value, style);
+    }
+    for (const kind of ['index', 'industry']) {
+      const node = $(`[data-comparison-reference-date="${dates[3]}"][data-comparison-reference-type="${kind}"] [data-event-style]`);
+      assert.equal(node.dataset.eventStyle, style); assert.equal(node.tagName.toLowerCase(), tag);
+    }
+    assert.equal($('[data-comparison-event]').dataset.eventStyle, style);
+    assert.equal($('[data-comparison-event]').tagName.toLowerCase(), tag);
+    assert.equal($(`[data-statistics-marker-at="${dates[1]} 15:00"]`).dataset.eventStyle, 'line', 'zero differences remain neutral lines');
+    assert.equal($('.marker-style').value, style); assert.equal($('.trading-marker-style').value, style);
+    assert.match($('[data-statistics-style-note]').textContent, new RegExp('新高新低：' + window.KlineIndicators.markerStyleNames[style]));
+    assert.equal(ui.requests.length, calls);
+    assert.equal(calculations, 0);
+    assert.equal($('[data-comparison-curve]').getAttribute('d'), curve);
+    assert.equal(window.document.querySelectorAll('[data-candle-body-index]').length, windowCount);
+  }
+  const indexHeight = Number($(selectors.index).getAttribute('height'));
+  assert.ok(indexHeight > 0);
+  assert.ok(Math.abs(Number($(selectors.industry).getAttribute('height')) / indexHeight - Math.log(2) / Math.log(11)) < 1e-10);
+  assert.ok(Math.abs(Number($(selectors.statisticsRecords).getAttribute('height')) - indexHeight) < 1e-10);
+  assert.equal($(selectors.industry).getAttribute('fill-opacity'), '0.5');
+  const comparisonHeight = Number($('.trading-comparison-curve').getAttribute('viewBox').split(' ')[3]);
+  assert.equal(Number($(`[data-comparison-reference-date="${dates[3]}"][data-comparison-reference-type="index"] rect`).getAttribute('height')), (comparisonHeight - 44) * .5);
+  const breadth = $(selectors.statisticsBreadth);
+  change(ui, '[data-stat-marker-style="records"]', 'diamond');
+  await waitFor(() => $(selectors.statisticsRecords)?.dataset.eventStyle === 'diamond');
+  assert.equal($(selectors.statisticsBreadth), breadth);
+  assert.equal($('.event-marker-style').value, 'mixed');
+  $(selectors.statisticsRecords).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.match($('.statistics-marker-tip').textContent, /新高 4只.*多头 3只/);
+  $('.scheme-name').value = '扩展标记样式'; $('.scheme-save').click();
+  change(ui, '.marker-style', 'circle');
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $(selectors.statisticsRecords)?.dataset.eventStyle === 'diamond');
+  const prefs = savedPreferences(ui), reopened = setup(t, fixture, null, prefs);
+  await waitFor(() => reopened.$('[data-statistics-group="records"]') && reopened.$(selectors.index));
+  assert.equal(reopened.$(selectors.statisticsRecords).dataset.eventStyle, 'diamond');
+  assert.equal(reopened.$(selectors.statisticsBreadth).dataset.eventStyle, 'bar');
+  assert.equal(reopened.$(selectors.index).dataset.eventStyle, 'bar');
+  assert.equal(reopened.$('.marker-class-style[data-marker-kind="signal"]').value, 'bar');
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
+test('industry shapes overlay independent index marks on main and comparison charts without replacing them', async t => {
   const ui = setup(t, overlapFixture, referenceSettings, tradingStorage()), { $, window } = ui;
   await waitFor(() => $(`[data-reference-marker-date="${dates[3]}"]`) && !$('.trading-run').disabled);
   $('.trading-run').click(); await waitFor(() => $('.trading-status').textContent.startsWith('回测完成'));
   $('.trading-add-comparison').click(); await waitFor(() => $('[data-comparison-reference-date]'));
-  const main = date => $(`[data-reference-marker-date="${date}"]`);
-  const comparison = date => $(`[data-comparison-reference-date="${date}"] [data-event-style]`);
+  const main = (date, type = 'index') => $(`[data-reference-marker-date="${date}"][data-reference-marker-type="${type}"]`);
+  const comparison = (date, type = 'index') => $(`[data-comparison-reference-date="${date}"][data-comparison-reference-type="${type}"] [data-event-style]`);
+  const verifyLayers = () => {
+    assert.deepEqual([...window.document.querySelectorAll('[data-reference-marker-layer]')].map(node => node.dataset.referenceMarkerLayer), ['index', 'industry']);
+    assert.deepEqual([...window.document.querySelectorAll('[data-comparison-reference-layer]')].map(node => node.dataset.comparisonReferenceLayer), ['index', 'industry']);
+    for (const type of ['index', 'industry']) assert.equal(main(dates[3], type).parentElement.dataset.referenceMarkerLayer, type);
+    assert.ok(main(dates[3]).compareDocumentPosition(main(dates[3], 'industry')) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(main(dates[3], 'industry').compareDocumentPosition($('[data-candle-body-index="0"]')) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+  };
   for (const style of ['line', 'triangle']) {
     change(ui, '.marker-style', style);
     await waitFor(() => main(dates[3])?.dataset.eventStyle === style);
-    assert.equal(main(dates[0]).dataset.referenceMarkerType, 'index'); assert.equal(main(dates[3]).dataset.referenceMarkerType, 'industry');
+    verifyLayers();
+    assert.equal(window.document.querySelectorAll(`[data-reference-marker-date="${dates[3]}"]`).length, 2);
+    assert.equal(window.document.querySelectorAll(`[data-comparison-reference-date="${dates[3]}"]`).length, 2);
+    assert.equal(main(dates[0]).dataset.referenceMarkerType, 'index'); assert.equal(main(dates[3], 'industry').dataset.referenceMarkerType, 'industry');
     if (style === 'line') {
       const plotHeight = Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]);
       const plotBottom = plotHeight - 30;
       const volumeHeight = Math.min(140, Math.max(100, Math.round(plotHeight * .19)));
       const priceHeight = plotHeight - 24 - 30 - 42 - volumeHeight;
       const onePercentHeightRatio = .1445324131589439;
-      assert.equal(main(dates[0]).getAttribute('stroke-dasharray'), '6,4'); assert.equal(main(dates[3]).getAttribute('stroke-dasharray'), 'none');
+      assert.equal(main(dates[3]).getAttribute('stroke-dasharray'), '6,4'); assert.equal(main(dates[3], 'industry').getAttribute('stroke-dasharray'), 'none');
       assert.equal(Number(main(dates[0]).getAttribute('y1')), 24); assert.equal(Number(main(dates[0]).getAttribute('y2')), plotBottom);
-      assert.equal(Number(main(dates[1]).getAttribute('y1')), 24);
-      assert.equal(Number(main(dates[1]).getAttribute('y2')), 24 + priceHeight * onePercentHeightRatio);
-      assert.equal(Number(main(dates[3]).getAttribute('y2')), 24 + priceHeight * onePercentHeightRatio);
-      assert.ok(Number(main(dates[1]).getAttribute('y2')) < 24 + priceHeight);
+      assert.equal(Number(main(dates[3]).getAttribute('y1')), 24); assert.equal(Number(main(dates[3]).getAttribute('y2')), plotBottom);
+      assert.equal(main(dates[3]).getAttribute('x1'), main(dates[3], 'industry').getAttribute('x1'));
+      assert.equal(Number(main(dates[1], 'industry').getAttribute('y1')), 24);
+      assert.equal(Number(main(dates[1], 'industry').getAttribute('y2')), 24 + priceHeight * onePercentHeightRatio);
+      assert.equal(Number(main(dates[3], 'industry').getAttribute('y2')), 24 + priceHeight * onePercentHeightRatio);
+      assert.equal(Number(main(dates[3], 'industry').getAttribute('stroke-opacity')), .5);
       const comparisonBox = $('.trading-comparison-curve').getAttribute('viewBox').split(' ').map(Number);
       const comparisonBottom = comparisonBox[3] - 32;
       assert.equal(Number(comparison(dates[0]).getAttribute('y2')), comparisonBottom);
-      assert.equal(Number(comparison(dates[3]).getAttribute('y1')), 12);
-      assert.equal(Number(comparison(dates[3]).getAttribute('y2')), 12 + (comparisonBottom - 12) * onePercentHeightRatio);
+      assert.equal(Number(comparison(dates[3]).getAttribute('y2')), comparisonBottom);
+      assert.equal(Number(comparison(dates[3], 'industry').getAttribute('y1')), 12);
+      assert.equal(Number(comparison(dates[3], 'industry').getAttribute('y2')), 12 + (comparisonBottom - 12) * onePercentHeightRatio);
     } else {
-      assert.equal(main(dates[0]).getAttribute('fill'), 'none'); assert.equal(main(dates[3]).getAttribute('fill'), main(dates[3]).getAttribute('stroke'));
+      assert.equal(main(dates[3]).getAttribute('fill'), 'none'); assert.equal(main(dates[3], 'industry').getAttribute('fill'), main(dates[3], 'industry').getAttribute('stroke'));
     }
-    assert.equal(main(dates[3]).getAttribute('stroke'), main(dates[1]).getAttribute('stroke'));
-    assert.match(main(dates[3]).querySelector('title').textContent, /上证指数.*煤炭.*行业标记（重叠时优先）.*线色依据：煤炭/);
-    assert.equal(comparison(dates[3]).getAttribute('stroke'), main(dates[3]).getAttribute('stroke'));
-    assert.equal(comparison(dates[3]).getAttribute(style === 'line' ? 'stroke-dasharray' : 'fill'), main(dates[3]).getAttribute(style === 'line' ? 'stroke-dasharray' : 'fill'));
+    assert.equal(main(dates[3]).getAttribute('stroke'), main(dates[0]).getAttribute('stroke'));
+    assert.equal(main(dates[3], 'industry').getAttribute('stroke'), main(dates[1], 'industry').getAttribute('stroke'));
+    for (const type of ['index', 'industry']) {
+      assert.match(main(dates[3], type).querySelector('title').textContent, /上证指数.*煤炭/);
+      assert.match(main(dates[3], type).querySelector('title').textContent, type === 'index' ? /指数标记.*线色依据：上证指数/ : /行业标记.*线色依据：煤炭/);
+      assert.equal(comparison(dates[3], type).getAttribute('stroke'), main(dates[3], type).getAttribute('stroke'));
+      assert.equal(comparison(dates[3], type).getAttribute(style === 'line' ? 'stroke-dasharray' : 'fill'), main(dates[3], type).getAttribute(style === 'line' ? 'stroke-dasharray' : 'fill'));
+    }
   }
-  const reads = ui.requests.length;
-  $('[data-chart-references="industries"]').click(); await waitFor(() => main(dates[3])?.dataset.referenceMarkerType === 'index');
+  assert.match($('.marker-status').textContent, /共 3 个触发日/);
+  $(`[data-date="${dates[3]}"]`).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.match($('.reference-marker-tip').textContent, /指数标记.*线色依据：上证指数.*行业标记.*线色依据：煤炭/);
+  const reads = ui.requests.length, retainedIndex = main(dates[3]);
+  $('[data-chart-references="industries"]').click(); await waitFor(() => !main(dates[3], 'industry'));
+  assert.equal(main(dates[3]), retainedIndex);
   assert.equal(main(dates[3]).getAttribute('stroke'), main(dates[0]).getAttribute('stroke'));
   assert.equal(main(dates[3]).getAttribute('fill'), 'none'); assert.equal(ui.requests.length, reads);
   assert.equal($(`[data-comparison-reference-date="${dates[3]}"]`).dataset.comparisonReferenceType, 'index');
+  $('[data-chart-references="industries"]').click(); await waitFor(() => main(dates[3], 'industry'));
+  assert.equal(main(dates[3]), retainedIndex); verifyLayers();
+  $('[data-chart-references="indices"]').click(); await waitFor(() => !main(dates[3]));
+  assert.ok(main(dates[3], 'industry')); assert.equal(comparison(dates[3]), null); assert.ok(comparison(dates[3], 'industry'));
+  $('[data-chart-references="indices"]').click(); await waitFor(() => main(dates[3])); verifyLayers();
+  assert.equal(ui.requests.length, reads);
   assert.deepEqual(ui.errors, []);
 });
 
-test('industry priority also applies when daily sources merge into weekly or monthly candles', async t => {
+test('each reference class chooses one representative by trigger magnitude and board ID independently', async t => {
+  const settings = { ...referenceSettings, boardIds: ['sh:000001', 'sh:000680', 'sh:881001', 'sh:881002'] };
+  const sources = [
+    { boardId: 'sh:000001', name: '上证指数', change: 1, amplitude: 40, reasons: ['amplitude'] },
+    { boardId: 'sh:000680', name: '科创综指', change: 6, amplitude: 7, reasons: ['up'] },
+    { boardId: 'sh:881001', name: '煤炭', change: -2, amplitude: 40, reasons: ['amplitude'] },
+    { boardId: 'sh:881002', name: '有色', change: -6, amplitude: 7, reasons: ['down'] }
+  ];
+  const ui = setup(t, req => {
+    if (req.route === '/api/board-indices') return jsonResponse({ indices: [...markerBoards,
+      { id: 'sh:881002', code: '881002.SH', name: '有色', category: '行业', hasDailyData: true }], meta: {} });
+    if (req.route === '/api/board-indices/markers') return jsonResponse({ markers: [
+      { date: dates[2], sources },
+      { date: dates[3], sources: [...sources].reverse().map(source => ({ ...source, change: source.boardId.startsWith('sh:881') ? -7 : 7, reasons: ['up'] })) }
+    ], boards: [], issues: [] });
+    return referenceFixture(req) || allTimeframesFixture(req);
+  }, settings, chartStorage());
+  await waitFor(() => ui.window.document.querySelectorAll('[data-reference-marker-date]').length === 4);
+  const marker = (day, type) => ui.$(`[data-reference-marker-date="${dates[day]}"][data-reference-marker-type="${type}"]`);
+  assert.match(marker(2, 'index').textContent, /指数标记.*线色依据：科创综指 \+6.00%/);
+  assert.match(marker(2, 'industry').textContent, /行业标记.*线色依据：有色 -6.00%/);
+  assert.match(marker(3, 'index').textContent, /指数标记.*线色依据：上证指数 \+7.00%/);
+  assert.match(marker(3, 'industry').textContent, /行业标记.*线色依据：煤炭 -7.00%/);
+  assert.match(ui.$('.marker-status').textContent, /共 2 个触发日/);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('weekly and monthly candles preserve separate industry and index markers from daily sources', async t => {
   for (const period of ['week', 'month']) {
     const end = `${year}-01-${period === 'week' ? '09' : '30'}`, storage = chartStorage();
     storage['kline30.page-preferences.v1'] = JSON.stringify({ version: 1, year, stock: '000001', period, adjustment: 'none', view: 'chart' });
@@ -684,8 +1211,12 @@ test('industry priority also applies when daily sources merge into weekly or mon
       return overlapFixture(req);
     }, referenceSettings, storage);
     await waitFor(() => ui.$(`[data-reference-marker-date="${end}"]`));
-    const marker = ui.$(`[data-reference-marker-date="${end}"]`);
+    assert.equal(ui.window.document.querySelectorAll(`[data-reference-marker-date="${end}"]`).length, 2);
+    const marker = ui.$(`[data-reference-marker-date="${end}"][data-reference-marker-type="industry"]`);
     assert.equal(marker.dataset.referenceMarkerType, 'industry'); assert.equal(marker.getAttribute('stroke-dasharray'), 'none');
+    const index = ui.$(`[data-reference-marker-date="${end}"][data-reference-marker-type="index"]`);
+    assert.equal(index.getAttribute('stroke-dasharray'), '6,4');
+    assert.match(index.querySelector('title').textContent, /线色依据：上证指数/);
     assert.match(marker.querySelector('title').textContent, /线色依据：煤炭/); assert.deepEqual(ui.errors, []);
   }
 });

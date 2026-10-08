@@ -33,10 +33,17 @@
     toolbar.innerHTML = `<div class="trading-chart-filter-row"><h3>图上策略</h3>${typeControls("筛选图上策略类型")}<button class="btn trading-chart-all" type="button" aria-haspopup="dialog">全部策略</button></div><div class="trading-chart-selector"><div class="trading-chart-strategies indicator-strip" role="tablist" aria-label="查看已运行策略"></div></div><p class="trading-type-note section-note" role="status" aria-live="polite" hidden></p><div class="trading-chart-overview"><div class="trading-chart-metrics"></div><div class="trading-chart-display" role="group" aria-label="策略K线显示"><button class="btn" type="button" data-trading-display="points">B/S买卖点</button><button class="btn" type="button" data-trading-display="returns">收益标注</button></div></div><p class="trading-chart-range section-note" role="status" aria-live="polite"></p>`;
     const strip = toolbar.querySelector(".trading-chart-strategies"), metrics = toolbar.querySelector(".trading-chart-metrics"), rangeNote = toolbar.querySelector(".trading-chart-range");
     const markerControl = document.createElement("label"); markerControl.className = "trading-marker-control";
-    markerControl.innerHTML = '<span>事件样式</span><select class="trading-marker-style" aria-label="回测事件标记样式"><option value="triangle">三角</option><option value="line">竖线</option></select>';
+    markerControl.innerHTML = `<span>全部样式</span><select class="trading-marker-style" aria-label="统一回测事件标记样式">${window.KlineIndicators.markerStyleOptions(true)}</select>`;
     toolbar.querySelector(".trading-chart-display").append(markerControl);
-    const syncMarkerStyle = () => { markerControl.querySelector("select").value = getMarkerStyle(); };
+    const classControls = document.createElement("span"); classControls.className = "trading-marker-classes";
+    classControls.innerHTML = [["signal", "收盘信号"], ["trade", "成交买卖点"]].map(([kind, label]) => `<label class="trading-marker-control"><span>${label}</span><select class="trading-marker-class-style" data-marker-kind="${kind}" aria-label="回测${label}样式">${window.KlineIndicators.markerStyleOptions()}</select></label>`).join("");
+    toolbar.querySelector(".trading-chart-display").append(classControls);
+    const syncMarkerStyle = () => {
+      markerControl.querySelector("select").value = getMarkerStyle();
+      classControls.querySelectorAll("select").forEach(select => { select.value = getMarkerStyle(select.dataset.markerKind); });
+    };
     syncMarkerStyle(); markerControl.querySelector("select").addEventListener("change", event => onMarkerStyle(event.target.value));
+    classControls.querySelectorAll("select").forEach(select => select.addEventListener("change", () => onMarkerStyle(select.value, select.dataset.markerKind)));
     const viewed = document.createElement("div"); viewed.className = "trading-viewed-strategy";
     viewed.innerHTML = '<span>正在查看：<strong class="trading-viewed-name">尚未回测</strong></span><button class="btn trading-viewed-parameters" type="button" disabled>查看参数</button>';
     settingsRoot.querySelector(".trading-editor").prepend(viewed);

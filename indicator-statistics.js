@@ -56,7 +56,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
       <p class="section-note stats-padding indicator-trend-readout" data-indicator-readout aria-live="polite"></p>
     </section>
     <section class="panel" data-indicator-stock-panel><div class="section-heading"><div><h3 data-indicator-stock-title>点击上方数量查看股票</h3><p class="section-note">搜索只筛选股票明细；点击股票打开对应周期图表</p></div><button class="btn" data-indicator-export="indicator-stocks" disabled>导出全部匹配股票</button></div>
-      <div class="stats-filters"><label>明细内搜索<input type="search" data-indicator-search placeholder="名称 / 代码 / 拼音 / 首字母"></label><label>事件标记样式<select data-indicator-marker-style><option value="triangle">三角</option><option value="line">竖线</option></select></label></div>
+      <div class="stats-filters"><label>明细内搜索<input type="search" data-indicator-search placeholder="名称 / 代码 / 拼音 / 首字母"></label><label>指标事件样式<select data-indicator-marker-style>${window.KlineIndicators.markerStyleOptions()}</select></label></div>
       <div class="table-scroll" tabindex="0" aria-label="命中股票明细，可横向滚动"><table><thead><tr><th>股票</th><th>判断数值 / 原因</th><th>行情截至</th></tr></thead><tbody data-indicator-stocks><tr><td colspan="3" class="stats-empty">选择某个指标的数量查看明细。</td></tr></tbody></table></div>
       <div class="stats-pagination"><button class="btn" data-indicator-prev disabled>上一页</button><span data-indicator-page></span><button class="btn" data-indicator-next disabled>下一页</button></div>
     </section>
@@ -71,7 +71,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
   function syncControls() {
     el("scope").value = state.scope; el("period").value = state.period; el("adjust").value = getAdjustment();
     el("cutoff").value = state.cutoff; el("cutoff-time").value = state.cutoffTime;
-    el("marker-style").value = getSettings().markerStyle; el("search").value = state.search;
+    el("marker-style").value = window.KlineIndicators.markerStyleFor(getSettings(), "indicator"); el("search").value = state.search;
     for (const input of root.querySelectorAll("[data-indicator-lookback]")) input.checked = state.lookbacks.includes(Number(input.dataset.indicatorLookback));
     el("scope-note").textContent = state.scope === "all" ? `全市场 · ${number(getStockCount())}只目录股票，包含尚未打开图表的股票。` : `${getScope().label} · ${number(getScope().codes.length)}只`;
     el("days").value = state.start || state.end ? "custom" : String(state.days);
@@ -278,7 +278,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
   return {
     activate(value = true) { active = value; if (!active) { editor.suspend(); return; } syncControls(); if (!started) compute(); },
     scopeChanged() { const signature = getScope().codes.join(","); syncControls(); if (signature !== scopeSignature) { scopeSignature = signature; if (state.scope === "list") schedule(); } },
-    settingsChanged() { el("marker-style").value = getSettings().markerStyle; const settings = getSettings(), signature = JSON.stringify([settings.dailyParameters, settings.periodOverrides, getAdjustment()]); if (signature !== settingsSignature) { settingsSignature = signature; schedule(); } },
+    settingsChanged() { el("marker-style").value = window.KlineIndicators.markerStyleFor(getSettings(), "indicator"); const settings = getSettings(), signature = JSON.stringify([settings.dailyParameters, settings.periodOverrides, getAdjustment()]); if (signature !== settingsSignature) { settingsSignature = signature; schedule(); } },
     shortcut(key) { if (key === "r") { compute(true); return true; } if (key === "/") { el("search").focus(); return true; } return false; },
     captureState() { return JSON.parse(JSON.stringify(state)); },
     validateState(value) { if (!validState(value)) throw new Error("方案指标统计设置无效。"); },

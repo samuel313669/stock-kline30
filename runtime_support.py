@@ -1,10 +1,12 @@
 """Snapshot reads, shared network pacing and credential-safe local diagnostics."""
 from contextlib import contextmanager, ExitStack
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import threading
+import tempfile
 import time
 
 request_context = threading.local()
@@ -17,6 +19,31 @@ def redact(value):
         if token:
             message = message.replace(token, "[已隐藏]")
     return message
+
+
+def write_json_cache(path, payload, *, allow_nan=True):
+    """Replace a cache atomically, with a separate temporary file per writer."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                prefix=path.name + ".", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(payload, stream, ensure_ascii=False, allow_nan=allow_nan)
+        for attempt in range(6):
+            try:
+                temporary.replace(path)
+                break
+            except PermissionError as exc:
+                # Windows can briefly deny replacement while another writer
+                # completes a rename or a reader still has the old file open.
+                if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                    raise
+                time.sleep(.01 * 2 ** attempt)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 class SecretFilter(logging.Filter):

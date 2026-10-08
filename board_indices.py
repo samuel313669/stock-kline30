@@ -32,14 +32,15 @@ def parse_daily(blob, cutoff, since=None):
     """Validate the requested history plus its immediate preceding daily record.
 
     Decades-old index records can have inconsistent OHLC. They do not affect
-    this year's signals; an invalid record within the needed window still fails.
+    the requested signals; an invalid record within the needed window still fails.
     """
     if len(blob) % 32:
         raise DataError("指数日线文件正在写入或不完整，请更新通达信日线后重试。")
-    def checked(day, o, high, low, close, volume):
+    def checked(day, o, high, low, close, volume, amount):
         if min(o, high, low, close) <= 0 or low > min(o, close) or high < max(o, close):
             raise DataError("指数日线含无效价格，请重新下载该指数日线。")
-        return {"date": day.isoformat(), "open": o, "high": high, "low": low, "close": close, "volume": volume}
+        return {"date": day.isoformat(), "open": o, "high": high, "low": low, "close": close, "volume": volume,
+                "amount": amount if math.isfinite(amount) and amount >= 0 else None}
 
     rows, previous = {}, None
     for packed, o, high, low, close, amount, volume, reserved in struct.iter_unpack("<IIIIIfII", blob):
@@ -51,10 +52,10 @@ def parse_daily(blob, cutoff, since=None):
             continue
         if since is not None and day < since:
             if previous is None or day >= previous[0]:
-                previous = (day, o, high, low, close, volume)
+                previous = (day, o, high, low, close, volume, amount)
             continue
         # Keep prices in their integer storage units; ratios need no scaling.
-        rows[day.isoformat()] = checked(day, o, high, low, close, volume)
+        rows[day.isoformat()] = checked(day, o, high, low, close, volume, amount)
     if previous is not None:
         rows[previous[0].isoformat()] = checked(*previous)
     return [rows[day] for day in sorted(rows)]
@@ -221,7 +222,7 @@ class BoardIndices:
                 "meta": {"source": "通达信沪深北指数与板块指数日线", "year": self.clock().year,
                          "warnings": warnings}}
 
-    def daily(self, board_id, history_days=None, cutoff_date=None):
+    def daily(self, board_id, history_days=None, cutoff_date=None, *, start_date=None):
         if history_days is not None and (type(history_days) is not int or not 1 <= history_days <= 960):
             raise DataError("日线历史范围须为1—960个交易日。")
         board = next((row for row in self.catalog()["indices"] if row["id"] == board_id), None)
@@ -237,11 +238,12 @@ class BoardIndices:
             cutoff = min(cutoff, cutoff_date)
         with self.lock:
             stat = path.stat()
-            signature = (board_id, stat.st_size, stat.st_mtime_ns, as_of.year, cutoff.isoformat(), history_days)
+            signature = (board_id, stat.st_size, stat.st_mtime_ns, as_of.year, cutoff.isoformat(), history_days,
+                         start_date.isoformat() if start_date is not None else None)
             if signature not in self.cache:
                 blob = path.read_bytes()
                 if history_days is None:
-                    rows = parse_daily(blob, cutoff, since=dt.date(as_of.year, 1, 1))
+                    rows = parse_daily(blob, cutoff, since=start_date or dt.date(as_of.year, 1, 1))
                 else:
                     from market_data import MarketData
                     rows = MarketData._parse_daily_history(blob, cutoff, history_days)[-history_days:]
@@ -262,6 +264,19 @@ class BoardIndices:
         year = payload.get("year", as_of.year)
         if type(year) is not int or year != as_of.year:
             raise DataError("竖线只支持北京时间今年的指数日线。")
+        start_date = dt.date(year, 1, 1)
+        cutoff_date = as_of.date() - dt.timedelta(days=as_of.hour < 15)
+        if "start" in payload or "end" in payload:
+            try:
+                if any(not isinstance(payload.get(key), str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", payload[key])
+                       for key in ("start", "end")):
+                    raise ValueError
+                start_date, end_date = (dt.date.fromisoformat(payload[key]) for key in ("start", "end"))
+                if start_date > end_date:
+                    raise ValueError
+            except ValueError:
+                raise DataError("标记范围须提供有效的起止日期（YYYY-MM-DD），且开始日期不能晚于结束日期。") from None
+            cutoff_date = min(cutoff_date, end_date)
         identities = payload.get("boardIds", [])
         if not isinstance(identities, list) or len(identities) > 1000 or any(not isinstance(key, str) for key in identities):
             raise DataError("请选择不超过1000个有效参考指数。")
@@ -293,14 +308,13 @@ class BoardIndices:
             raise DataError("至少为一个所选指数启用上涨、下跌或振幅条件。")
         def serialize(conditions):
             return {key: float(value) if value is not None else None for key, value in conditions.items()}
-        start = f"{year}-01-01"
-        cutoff = (as_of.date() - dt.timedelta(days=as_of.hour < 15)).isoformat()
+        start, cutoff = start_date.isoformat(), cutoff_date.isoformat()
         series, boards, issues, calendar = {}, [], [], set()
         # A broad-market calendar detects missing index days without a statistics build.
         calendar_ids = [key for key in ("sh:000001", "sz:399006") if key in catalog]
         for key in dict.fromkeys([*calendar_ids, *identities]):
             try:
-                board, rows = self.daily(key)
+                board, rows = self.daily(key, cutoff_date=cutoff_date, start_date=start_date)
                 calendar.update(row["date"] for row in rows)
                 if key in identities:
                     series[key] = rows
@@ -312,7 +326,7 @@ class BoardIndices:
         for board in boards:
             rows = series[board["id"]]
             if not rows or not any(start <= row["date"] <= cutoff for row in rows):
-                issues.append({"boardId": board["id"], "boardName": board["name"], "reason": "今年没有已收盘的指数日线。"})
+                issues.append({"boardId": board["id"], "boardName": board["name"], "reason": "所选范围没有已收盘的指数日线。"})
                 continue
             _, signals, missing = daily_signals(rows, sorted(calendar), start, cutoff)
             issues.extend({**issue, "boardId": board["id"], "boardName": board["name"]} for issue in missing)

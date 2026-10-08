@@ -20,6 +20,7 @@ from period_metrics import difference, INDEX_FIELDS
 from segment_search import SegmentSearch
 from strategy_context import load_strategy_context
 from indicator_stats import IndicatorStats
+from stock_comparison import StockComparison
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -32,6 +33,7 @@ class LocalHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 STATIC = {"/exports.js": ("exports.js", "text/javascript"),
+          "/stock-comparison.js": ("stock-comparison.js", "text/javascript"),
           "/indicator-stats-core.js": ("indicator-stats-core.js", "text/javascript"),
           "/indicator-statistics.js": ("indicator-statistics.js", "text/javascript"),
           "/chart-statistics-markers.js": ("chart-statistics-markers.js", "text/javascript"),
@@ -62,6 +64,7 @@ def make_handler(provider, statistics=None, periods=None, indicators=None):
     periods = periods or PeriodStats(provider, statistics)
     search = SegmentSearch(boards, statistics)
     indicators = indicators or IndicatorStats(provider, clock=statistics.clock)
+    stock_comparison = StockComparison(provider, clock=statistics.clock)
     logger = configure_logging(ROOT / ".cache")
     def compare_payload(payload):
         with statistics.read_snapshot():
@@ -162,6 +165,10 @@ def make_handler(provider, statistics=None, periods=None, indicators=None):
                     self.json(200, indicators.cancel(path.removeprefix("/api/indicator-stats/jobs/").removesuffix("/cancel")))
                 elif path == "/api/market-stats/query":
                     self.json(200, statistics.query(payload))
+                elif path == "/api/stock-comparison/query":
+                    self.json(200, stock_comparison.query(payload))
+                elif path == "/api/stock-comparison/recent":
+                    self.json(200, stock_comparison.recent(payload))
                 elif path == "/api/board-indices/markers":
                     self.json(200, boards.marker_dates(payload))
                 elif path == "/api/market-stats/compare":
@@ -254,8 +261,10 @@ def make_handler(provider, statistics=None, periods=None, indicators=None):
                             options["history_days"] = int(query["historyDays"][0])
                         if query.get("allHistory") == ["1"]:
                             options["all_history"] = True
-                    elif not daily and period != "30":
-                        options = {"period": period}
+                    elif not daily:
+                        options = {"period": period, "fill_missing": True}
+                        if "historyDays" in query:
+                            options["history_days"] = int(query["historyDays"][0])
                     self.json(200, method(key, year, mode, query.get("refresh") == ["1"], **options))
                 else:
                     self.json(404, {"error": "页面不存在。"})

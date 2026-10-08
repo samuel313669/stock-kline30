@@ -10,11 +10,11 @@ from board_indices import BoardIndices, parse_daily, split_dates, thresholds_fro
 from market_data import DataError, TZ
 
 
-def daily(day, close=10000, high=None, low=None, opening=None):
+def daily(day, close=10000, high=None, low=None, opening=None, amount=1000.):
     opening = close if opening is None else opening
     return struct.pack("<IIIIIfII", int(day.replace("-", "")), opening,
                        high if high is not None else max(opening, close) + 100,
-                       low if low is not None else min(opening, close) - 100, close, 1000., 100, 0)
+                       low if low is not None else min(opening, close) - 100, close, amount, 100, 0)
 
 
 class SegmentationTests(unittest.TestCase):

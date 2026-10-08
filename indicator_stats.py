@@ -415,6 +415,8 @@ class IndicatorStats:
         else:
             metadata = {}
             bars, incomplete = read_minute_bars(path, clock.year, at, metadata, minutes=int(period))
+            # Statistics and their persisted raw cache use OHLCV only.
+            bars = [bar[:7] for bar in bars]
             meta["incompleteBars"] = incomplete
             if metadata.get("nextRecordAt"):
                 next_record = dt.datetime.fromisoformat(metadata["nextRecordAt"]).strftime("%Y-%m-%d %H:%M")

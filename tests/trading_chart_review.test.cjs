@@ -14,6 +14,7 @@ function setup(t, preferences, choices = []) {
   const { window } = dom, selected = [], ran = [], scrolled = [], errors = [];
   window.addEventListener('error', event => errors.push(event.error));
   window.KlineTradingEngine = engine; window.KlineIndicatorParameters = parameters;
+  window.KlineIndicators = require('../chart-indicators.js');
   window.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this); };
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };

@@ -16,6 +16,7 @@
     macd: { label: "MACD", fields: { fast: field("快周期", 12), slow: field("慢周期", 26, { minimum: 2 }), signal: field("信号周期", 9) } },
     kdj: { label: "KDJ", fields: { period: field("RSV周期", 9), k: field("K平滑周期", 3), d: field("D平滑周期", 3) } },
     volume: { label: "成交量均线", fields: { periods: field("均量周期", [5, 10, 20], { maxItems: 4 }) } },
+    amount: { label: "成交额均线", fields: { periods: field("均额周期", [5, 10, 20], { maxItems: 4 }) } },
     rsi: { label: "RSI", fields: { periods: field("周期", [6, 12, 24], { maxItems: 4 }) } },
     cci: { label: "CCI", fields: { period: field("周期", 20) } },
     wr: { label: "W&R", fields: { periods: field("周期", [6, 10], { maxItems: 4 }) } },

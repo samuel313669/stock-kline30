@@ -91,6 +91,67 @@ test('range return subchart overlays equal-width signed columns with short perio
   assert.deepEqual(ui.errors, []);
 });
 
+test('range return reference lines span every ten percent, expand for large returns and persist their toggle', async t => {
+  const referenceValues = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50];
+  const preferences = {
+    'kline30.page-preferences.v1': JSON.stringify({ version: 1, year, stock: '000001', adjustment: 'none', period: 'day' }),
+    'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(), subIndicator: 'rangeReturn', records: { ...indicators.defaults().records, enabled: false } })
+  };
+  const fixture = req => req.route === '/api/stocks/000001' ? jsonResponse({ ...stocks[0],
+    bars: [10.5, 16.5, 2.5].map((close, i) => [dates[i], '15:00', close, close + .1, close - .1, close, 100]),
+    previousCloses: Object.fromEntries(dates.slice(0, 3).map((date, i) => [date, { date: dates[i - 1] || `${year}-01-02`, close: 10 }])),
+    meta: { period: 'day' } }) : undefined;
+  const ui = setup(t, fixture, null, preferences), { $, window } = ui;
+  await waitFor(() => $('[data-sub-histogram-series="dailyReturn"]'));
+  const references = () => [...window.document.querySelectorAll('[data-sub-reference]')];
+  const referenceY = value => Number($(`[data-sub-reference="${value}"]`).getAttribute('y1'));
+  const verifyReferences = () => {
+    assert.deepEqual(references().map(node => Number(node.dataset.subReference)), referenceValues);
+    const zero = referenceY(0), step = zero - referenceY(10);
+    assert.ok(step > 0);
+    for (const value of referenceValues) {
+      const line = $(`[data-sub-reference="${value}"]`);
+      assert.equal(line.getAttribute('stroke-dasharray'), '3,4');
+      assert.equal(line.getAttribute('y1'), line.getAttribute('y2'));
+      assert.ok(Number(line.getAttribute('x2')) > Number(line.getAttribute('x1')));
+      assert.ok(Math.abs((zero - referenceY(value)) / step * 10 - value) < 1e-8);
+      assert.equal($(`[data-sub-reference-label="${value}"]`).textContent, value.toFixed(2));
+    }
+  };
+  verifyReferences();
+  const positive = $('[data-sub-histogram-series="dailyReturn"][data-sub-histogram-index="1"]');
+  const negative = $('[data-sub-histogram-series="dailyReturn"][data-sub-histogram-index="2"]');
+  assert.ok(Math.abs(Number(positive.dataset.subReturnValue) - 65) < 1e-8);
+  assert.equal(Number(negative.dataset.subReturnValue), -75);
+  assert.ok(Number(positive.getAttribute('y')) < referenceY(50));
+  assert.ok(Number(negative.getAttribute('y')) + Number(negative.getAttribute('height')) > referenceY(-50));
+  const panelTop = Number($('[data-sub-indicator]').getAttribute('y')) + 9;
+  const panelBottom = Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]) - 30;
+  assert.ok(Number(positive.getAttribute('y')) > panelTop);
+  assert.ok(Number(negative.getAttribute('y')) + Number(negative.getAttribute('height')) < panelBottom);
+  $('.range-preset[data-days="1"]').click();
+  await waitFor(() => $('.zoom-size').textContent.startsWith('1 / 3'));
+  $('.first-window').click();
+  await waitFor(() => $('[data-sub-histogram-series="dailyReturn"]')?.dataset.subHistogramIndex === '0');
+  verifyReferences();
+  assert.ok(Math.abs(referenceY(0) - (referenceY(-50) + referenceY(50)) / 2) < 1e-8);
+  assert.ok(Number($('[data-sub-histogram-series="dailyReturn"]').getAttribute('y')) > referenceY(10));
+  $('.sub-reference-toggle').click();
+  await waitFor(() => references().length === 0);
+  assert.equal(window.document.querySelectorAll('[data-sub-reference-label]').length, 0);
+  const reopened = setup(t, fixture, null, savedPreferences(ui));
+  await waitFor(() => reopened.$('[data-sub-indicator]'));
+  assert.equal(reopened.window.document.querySelectorAll('[data-sub-reference]').length, 0);
+  assert.equal(reopened.$('.sub-reference-toggle').getAttribute('aria-pressed'), 'false');
+  $('.sub-reference-toggle').click();
+  await waitFor(() => references().length === 11);
+  verifyReferences();
+  $('.sub-indicator-button[data-sub-mode="rsi"]').click();
+  await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'rsi');
+  assert.deepEqual(references().map(node => Number(node.dataset.subReference)), [30, 50, 70]);
+  assert.deepEqual([...ui.errors, ...reopened.errors], []);
+});
+
 test('daily return columns show before lookbacks warm up, scale correctly and leave absent yesterday closes empty', async t => {
   const preferences = {
     'kline30.page-preferences.v1': JSON.stringify({ version: 1, stock: '000001', adjustment: 'none', period: 'day' }),
@@ -617,7 +678,7 @@ test('candles split at yesterday while volume colors follow prior close and holl
   assert.deepEqual(ui.errors, []);
 });
 
-test('pinyin search supports normalized full names, initials and existing scopes without fetching', async t => {
+test('pinyin search supports normalized full names and initials across all scopes without fetching', async t => {
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg [data-bar-index]') && !$('#import-watchlist').disabled);
   const stockReads = () => ui.requests.filter(req => /^\/api\/stocks(?:\/\d{6})?$/.test(req.route)).length;
@@ -628,9 +689,11 @@ test('pinyin search supports normalized full names, initials and existing scopes
     assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001']);
   }
   $('[data-market="sh"]').click();
-  assert.equal(window.document.querySelectorAll('.stock-nav').length, 0);
+  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001']);
   $('[data-market="all"]').click();
   $('[data-category="favorites"]').click();
+  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001']);
+  $('#stock-search').value = ''; $('#stock-search').dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(window.document.querySelectorAll('.stock-nav').length, 0);
   $('[data-category="all"]').click();
   assert.equal(stockReads(), initialReads);
@@ -905,7 +968,7 @@ test('indicator buttons handle keyboard focus without moving the stock or cursor
   $('.main-indicator-button[data-main-mode="wma"]').click();
   const volume = $('.sub-indicator-button[data-sub-mode="volume"]');
   volume.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
-  assert.equal(window.document.activeElement.dataset.subMode, 'macd');
+  assert.equal(window.document.activeElement.dataset.subMode, 'amount');
   assert.equal($('.stock-name h2').textContent, '股票甲');
   assert.equal($('.indicator-periods').value, '3,6');
   assert.equal($('.indicator-regression-period'), null);
@@ -933,7 +996,7 @@ test('categorized selectors apply every added indicator, synchronize shortcuts a
   };
   assert.equal(window.document.querySelectorAll('.main-indicator-select optgroup').length, 4);
   assert.equal(window.document.querySelectorAll('.sub-indicator-select optgroup').length, 3);
-  assert.equal(window.document.querySelectorAll('.sub-indicator-select option').length, 17);
+  assert.equal(window.document.querySelectorAll('.sub-indicator-select option').length, Object.keys(indicators.subNames).length);
   $('[data-bar-index="79"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 }));
   for (const [kind, count] of [['bbi', 1], ['hma', 4], ['dema', 4], ['tema', 4], ['donchian', 3]]) {
     choose('main', kind);
@@ -1070,9 +1133,9 @@ test('actual price ranges persist in schemes and reload while high, low and dail
   $('[data-bar-index="38"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.match($('.tooltip').textContent, /37日新高.*20日新低/);
   const input = $('.record-range[data-record-range-type="high"][data-record-range-bound="min"]');
-  for (const invalid of ['', '0', '3.5', '481']) {
+  for (const invalid of ['', '0', '3.5', '2401']) {
     input.value = invalid; input.dispatchEvent(new window.Event('input', { bubbles: true }));
-    assert.match($('.record-range-status').textContent, /1—480/);
+    assert.match($('.record-range-status').textContent, /1—2400/);
     input.dispatchEvent(new window.Event('change', { bubbles: true }));
     assert.equal(label('high').textContent, '37');
     assert.equal(JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3')).records.priceRanges.high.min, 3);
@@ -1180,8 +1243,8 @@ test('daily volume ranges show exact days on all eight chart periods and preserv
     const input = $(`.record-range[data-record-range-type="volumeHigh"][data-record-range-bound="${bound}"]`);
     input.value = value; input.dispatchEvent(new window.Event(event, { bubbles: true }));
   };
-  for (const invalid of ['', '0', '3.5', '481']) {
-    range('min', invalid, 'input'); assert.match($('.record-range-status').textContent, /天量、地量范围.*1—480/);
+  for (const invalid of ['', '0', '3.5', '2401']) {
+    range('min', invalid, 'input'); assert.match($('.record-range-status').textContent, /天量、地量范围.*1—2400/);
     range('min', invalid); assert.equal(label().textContent, '37');
   }
   range('min', 3); range('max', 30);
@@ -1280,7 +1343,7 @@ test('today open colors cover every chart period, missing data, hidden first can
   const ui = setup(t, fixture, null), { $, window } = ui;
   await waitFor(() => $('[data-candle-body-index="0"]'));
   for (const input of window.document.querySelectorAll('.record-range')) {
-    assert.equal(input.max, '480');
+    assert.equal(input.max, '2400');
     if (input.dataset.recordRangeBound === 'max') assert.equal(input.value, '480');
   }
   $('.candle-color-button[data-color-mode="todayOpen"]').click();
@@ -1293,7 +1356,7 @@ test('today open colors cover every chart period, missing data, hidden first can
     for (const hit of window.document.querySelectorAll('[data-bar-index]')) {
       const index = hit.dataset.barIndex, body = $(`[data-candle-body-index="${index}"]`);
       const expected = hit.dataset.date === dates[0] ? '10' : period === 'day' ? hit.dataset.date === dates[1] ? '20' : '30'
-        : long || hit.dataset.date === dates[1] ? '' : '30';
+        : long ? '50' : hit.dataset.date === dates[1] ? '' : '30';
       assert.equal(body.dataset.colorReferenceValue, expected);
       assert.equal(body.dataset.colorReferenceKind, 'todayOpen');
       assert.equal(body.getAttribute('fill') === '#91a1b8', !expected);
@@ -1301,7 +1364,8 @@ test('today open colors cover every chart period, missing data, hidden first can
     const reference = $(`[data-today-open-reference-day="${dates[0]}"]`), firstHit = $(`[data-date="${dates[0]}"]`);
     assert.equal(reference.dataset.todayOpenReferenceValue, '10');
     assert.equal(reference.getAttribute('x1'), firstHit.getAttribute('x'));
-    assert.match(reference.querySelector('title').textContent, /今日开盘 10.00/);
+    const openLabel = ({ week: '本周开盘', month: '本月开盘' })[period] || '今日开盘';
+    assert.equal(reference.querySelector('title').textContent, openLabel + ' 10.00');
     if (!long) {
       const secondHit = [...window.document.querySelectorAll(`[data-date="${dates[0]}"]`)][1], index = secondHit.dataset.barIndex;
       const color = $(`[data-volume-bar-index="${index}"]`).getAttribute('fill');
@@ -1315,7 +1379,7 @@ test('today open colors cover every chart period, missing data, hidden first can
       $('.slot-toggle').click();
     }
     firstHit.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-    assert.match($('.tooltip').textContent, /配色基准：今日开盘 10.00/);
+    assert.match($('.tooltip').textContent, new RegExp('配色基准：' + openLabel + ' 10.00'));
     assert.equal($('.candle-color-select').value, 'todayOpen');
   }
   $('.scheme-name').value = '今日开盘配色'; $('.scheme-save').click();

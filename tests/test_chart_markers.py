@@ -79,6 +79,42 @@ class ChartMarkerTests(unittest.TestCase):
         self.assertEqual(down['markers'][0]['sources'][0]['reasons'], ['down'])
         self.assertEqual(up['thresholds'], {'up': 5, 'down': None, 'amplitude': None})
 
+    def test_date_range_limits_index_and_industry_events_and_keeps_previous_close(self):
+        payload = {'boardIds': ['sz:399006', 'sh:881001'], 'thresholds': {'up': 5, 'down': 5},
+                   'start': self.days[2], 'end': self.days[3]}
+        result = self.boards.marker_dates(payload)
+        self.assertEqual((result['start'], result['end']), (self.days[2], self.days[3]))
+        self.assertEqual([row['date'] for row in result['markers']], self.days[2:4])
+        self.assertEqual(result['markers'][0]['sources'][0]['boardId'], 'sz:399006')
+        self.assertEqual(result['issues'], [])
+        shifted = self.boards.marker_dates({**payload, 'start': self.days[4], 'end': self.days[4]})
+        self.assertEqual([row['date'] for row in shifted['markers']], [self.days[4]])
+        self.assertEqual(shifted['markers'][0]['sources'][0]['boardId'], 'sh:881001')
+
+    def test_date_range_can_cover_prior_years_and_excludes_unfinished_today(self):
+        path = self.home / 'vipdoc/sh/lday/sh881001.day'
+        path.write_bytes(daily('2025-12-30', 9000) + path.read_bytes())
+        result = self.boards.marker_dates({'boardIds': ['sh:881001', 'sz:399006'],
+                                          'start': '2025-12-31', 'end': '2026-01-09'})
+        self.assertEqual((result['start'], result['end']), ('2025-12-31', '2026-01-08'))
+        by_date = {row['date']: row['sources'] for row in result['markers']}
+        self.assertIn('2025-12-31', by_date)
+        self.assertEqual(by_date['2025-12-31'][0]['boardId'], 'sh:881001')
+        self.assertNotIn('2026-01-09', by_date)
+
+    def test_date_range_does_not_turn_a_missing_baseline_into_multi_day_change(self):
+        self.write('sh', '881001', [10000, 10000, 10600, 12000, 12720, 12720], omit={self.days[2]})
+        result = self.boards.marker_dates({'boardIds': ['sh:881001'], 'start': self.days[3], 'end': self.days[4]})
+        self.assertEqual([row['date'] for row in result['markers']], [self.days[4]])
+        self.assertTrue(any(issue.get('date') == self.days[3] and '上一交易日' in issue['reason'] for issue in result['issues']))
+
+    def test_invalid_or_incomplete_date_ranges_are_rejected(self):
+        for bounds in ({'start': self.days[1]}, {'end': self.days[2]}, {'start': None, 'end': self.days[2]},
+                       {'start': '2026-02-30', 'end': '2026-03-01'}, {'start': '20260105', 'end': self.days[2]},
+                       {'start': self.days[3], 'end': self.days[2]}):
+            with self.subTest(bounds=bounds), self.assertRaisesRegex(DataError, '起止日期'):
+                self.boards.marker_dates({'boardIds': ['sh:000001'], **bounds})
+
     def test_amplitude_uses_previous_close_and_exact_threshold_with_flat_close(self):
         path = self.home / 'vipdoc/sh/lday/sh000001.day'
         path.write_bytes(daily(self.days[0], 10000)

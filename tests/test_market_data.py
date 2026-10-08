@@ -10,9 +10,9 @@ from unittest.mock import patch
 from market_data import DataError, MarketData, TZ, adjust_bars, now, read_minute_bars, read_tnf
 
 
-def minute(day, clock, prices=(10, 12, 9, 11), volume=100):
+def minute(day, clock, prices=(10, 12, 9, 11), volume=100, amount=1000):
     packed = (day.year - 2004) * 2048 + day.month * 100 + day.day
-    return struct.pack("<HHfffffII", packed, clock, *prices, 1000, volume, 0)
+    return struct.pack("<HHfffffII", packed, clock, *prices, amount, volume, 0)
 
 
 class AggregationTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class AggregationTests(unittest.TestCase):
                   (13, 15, 12, 14), (14, 16, 13, 15), (15, 17, 14, 16)]
         bars, incomplete = self.read([minute(self.day, m, p, (i + 1) * 100)
                                       for i, (m, p) in enumerate(zip(range(575, 601, 5), prices))])
-        self.assertEqual(bars, [["2026-01-05", "10:00", 10, 17, 9, 16, 2100]])
+        self.assertEqual(bars, [["2026-01-05", "10:00", 10, 17, 9, 16, 2100, 6000]])
         self.assertEqual(incomplete, 0)
 
     def test_missing_interval_is_not_filled_or_joined_to_next_bucket(self):
@@ -52,7 +52,7 @@ class AggregationTests(unittest.TestCase):
         records = [minute(self.day, m) for m in range(575, 601, 5)]
         records.append(minute(self.day, 600, volume=500))
         bars, _ = self.read(records)
-        self.assertEqual(bars[0][-1], 1000)
+        self.assertEqual(bars[0][6], 1000)
         bars, incomplete = self.read(records, dt.datetime(2026, 1, 5, 9, 59, tzinfo=TZ))
         self.assertEqual(bars, [])
         self.assertEqual(incomplete, 1)
@@ -80,7 +80,7 @@ class AggregationTests(unittest.TestCase):
                 bars, incomplete = read_minute_bars(self.path, 2026, as_of, meta, minutes=period)
                 self.assertEqual(incomplete, 0)
                 self.assertEqual(len(bars), 240 // period)
-                self.assertEqual(sum(bar[-1] for bar in bars), 5200)
+                self.assertEqual(sum(bar[6] for bar in bars), 5200)
                 self.assertEqual(bars[0][:2], ['2026-01-05', f'{(570 + period) // 60:02}:{(570 + period) % 60:02}'])
                 self.assertEqual(bars[-1][:2], ['2026-01-05', '15:00'])
                 self.assertEqual(meta['nextRecordAt'], '2026-01-06T09:20:00+08:00')
@@ -90,6 +90,24 @@ class AggregationTests(unittest.TestCase):
         self.path.write_bytes(struct.pack('<HHfffffII', packed, 600, 10, 12, 9, 11, 1000, 100, 0))
         with self.assertRaisesRegex(DataError, '无效日期'):
             read_minute_bars(self.path, 2026, dt.datetime(2026, 1, 5, 15, tzinfo=TZ))
+
+    def test_amount_sums_raw_records_and_duplicates_use_the_last_amount(self):
+        records = [minute(self.day, slot, amount=(i + 1) * 100.25) for i, slot in enumerate(range(575, 601, 5))]
+        records.append(minute(self.day, 600, amount=1200.5))
+        bars, _ = self.read(records)
+        self.assertEqual(bars[0][7], sum((i + 1) * 100.25 for i in range(5)) + 1200.5)
+        self.assertEqual(bars[0][6], 600)
+
+    def test_invalid_amount_leaves_price_and_volume_available_without_partial_amount(self):
+        for amount in (float("nan"), float("inf"), -1):
+            with self.subTest(amount=amount):
+                records = [minute(self.day, slot, amount=amount if slot == 580 else 1000) for slot in range(575, 601, 5)]
+                bars, incomplete = self.read(records)
+                self.assertEqual(bars[0][2:7], [10, 12, 9, 11, 600])
+                self.assertIsNone(bars[0][7])
+                self.assertEqual(incomplete, 0)
+        bars, _ = self.read([minute(self.day, slot, amount=0) for slot in range(575, 601, 5)])
+        self.assertEqual(bars[0][7], 0)
 
 
 class AdjustmentTests(unittest.TestCase):
@@ -109,6 +127,11 @@ class AdjustmentTests(unittest.TestCase):
     def test_missing_factor_does_not_silently_use_raw_or_forward_fill(self):
         with self.assertRaises(DataError):
             adjust_bars(self.bars, {"2026-01-05": 2}, "qfq")
+
+    def test_adjustment_preserves_raw_amount_and_volume(self):
+        bars = [bar + [12345.25 * (i + 1)] for i, bar in enumerate(self.bars)]
+        for mode in ("qfq", "hfq", "none"):
+            self.assertEqual([bar[6:] for bar in adjust_bars(bars, self.factors, mode)], [bar[6:] for bar in bars])
 
 
 class CatalogAndCacheTests(unittest.TestCase):

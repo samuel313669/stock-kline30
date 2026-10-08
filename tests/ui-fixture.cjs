@@ -72,6 +72,8 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     if (route === '/api/stocks') value = { stocks, meta: { counts: { sz: 2, sh: 0, bj: 0 } } };
     else if (route === '/api/groups') value = { groups: { industry: [], concept: [], board: [], style: [] }, watchlist: [], meta: {} };
     else if (route === '/api/board-indices') value = { indices, meta: {} };
+    else if (route === '/api/stock-comparison/recent') value = { days: body.days, adjust: body.adjust, start: dates[0], end: dates.at(-1), calendar: '测试日历',
+      rows: body.codes.map(key => ({ key, returnPct: key === '000001' ? 5 : -3, reason: '', meta: {} })) };
     else if (/\/strategy-context$/.test(route)) {
       const query = new URL(url, window.location.href).searchParams, anchor = query.get('anchorDate');
       const bars = Array.from({ length: 300 }, (_, i) => [new Date(Date.parse(anchor + 'T00:00:00Z') - (299 - i) * 86400000).toISOString().slice(0, 10), '15:00', 20, 22, 18, 20 + Math.sin(i / 5), 1000]);
@@ -191,7 +193,8 @@ function markerPayload(body) {
   };
   const matches = source => Object.entries({ up: source.change, down: -source.change, amplitude: source.amplitude })
     .filter(([key, value]) => conditionsFor(source)[key] !== null && conditionsFor(source)[key] !== undefined && value > conditionsFor(source)[key]).map(([key]) => key);
-  return { markers: events.map(event => ({ ...event, sources: event.sources.filter(source => body.boardIds.includes(source.boardId) && matches(source).length)
+  return { start: body.start, end: body.end, markers: events.filter(event => (!body.start || event.date >= body.start) && (!body.end || event.date <= body.end))
+    .map(event => ({ ...event, sources: event.sources.filter(source => body.boardIds.includes(source.boardId) && matches(source).length)
     .map(source => ({ ...source, reasons: matches(source), thresholds: conditionsFor(source) })) })).filter(event => event.sources.length),
     boards: markerBoards.filter(board => body.boardIds.includes(board.id)).map(board => ({ ...board, dataEnd: dates.at(-1) })), issues: [] };
 }

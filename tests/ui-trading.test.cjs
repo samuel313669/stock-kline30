@@ -277,6 +277,8 @@ test('stock loading floats over the unchanged chart and completed strategy until
   $('.stock-nav[data-key="000002"]').click(); await waitFor(() => load);
   assert.equal($('.stock-view'), view); assert.equal($('[data-candle-body-index]'), candle);
   assert.equal($('.trading-chart-strategy').textContent, strategy); assert.equal($('.trading-trades').textContent, trades);
+  assert.equal($('.stock-load-toast').hidden, true);
+  await waitFor(() => !$('.stock-load-toast').hidden);
   assert.equal($('.stock-load-toast').hidden, false); assert.match($('.stock-load-toast').textContent, /正在加载股票乙.*仍显示股票甲/s);
   assert.equal($('#app').getAttribute('aria-busy'), 'true'); assert.equal($('.trading-run').disabled, true); assert.equal($('.chart-panel').inert, true);
   $('.trading-template').value = 'ema'; $('.trading-template').dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1186,8 +1188,12 @@ test('comparison industry marks scale daily returns logarithmically and share ed
   await waitFor(() => groups()[0]?.querySelector('[data-event-style]')?.tagName.toLowerCase() === 'path');
   assert.equal(groups().length, 4);
   const bottom = Number($('.trading-comparison-curve').getAttribute('viewBox').split(' ')[3]) - 32;
-  assert.match(groups()[0].querySelector('path').getAttribute('d'), new RegExp(`^M[^,]+,${bottom - 12}L`));
-  assert.match(groups()[1].querySelector('path').getAttribute('d'), /^M[^,]+,24L/);
+  const width = Number($('.trading-comparison-curve').getAttribute('viewBox').split(' ')[2]);
+  const count = Number($('.trading-comparison-window').textContent.match(/当前视窗 (\d+)/)[1]);
+  const radius = Math.min(5, (width - 12 - 66) / count * .4);
+  const tipY = group => Number(group.querySelector('path').getAttribute('d').match(/^M[^,]+,([^L]+)/)[1]);
+  assert.ok(Math.abs(tipY(groups()[0]) - (bottom - 7 - radius)) < 1e-8);
+  assert.ok(Math.abs(tipY(groups()[1]) - (12 + 7 + radius)) < 1e-8);
   $('.marker-style').value = 'line'; $('.marker-style').dispatchEvent(new window.Event('change', { bubbles: true }));
   await waitFor(() => groups().length === 3 && groups()[0].querySelector('[data-event-style]')?.tagName.toLowerCase() === 'line');
   verify();
