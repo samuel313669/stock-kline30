@@ -975,13 +975,15 @@ test('seven marker classes change independently across panels, comparison, saved
     trade: '.trading-marker-class-style[data-marker-kind="trade"]', statisticsRecords: '[data-stat-marker-style="records"]',
     statisticsBreadth: '[data-stat-marker-style="breadth"]'
   };
-  const expected = Object.fromEntries(Object.keys(selectors).map(kind => [kind, 'line']));
+  const expected = { ...Object.fromEntries(Object.keys(selectors).map(kind => [kind, 'line'])), stockEvent: 'arrow' };
+  await waitFor(() => Object.values(selectors).every(selector => $(selector)));
   const calls = ui.requests.length, curve = $('[data-comparison-curve]').getAttribute('d');
   let calculations = 0;
   const calculate = window.KlineIndicators.calculate;
   window.KlineIndicators.calculate = (...args) => { calculations++; return calculate(...args); };
   const verify = () => {
     for (const [kind, selector] of Object.entries(selectors)) {
+      assert.ok($(selector), kind + ' marker should exist');
       assert.equal($(selector).dataset.eventStyle, expected[kind], kind);
       assert.equal($(selector).tagName.toLowerCase(), expected[kind] === 'line' ? 'line' : 'path', kind);
       assert.equal($(`.marker-class-style[data-marker-kind="${kind}"]`).value, expected[kind], kind);

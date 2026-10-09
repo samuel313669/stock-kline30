@@ -123,6 +123,7 @@ test('all overlay and sub calculations use effective parameters without changing
   const settings = { ...indicators.defaults(), overlays: Object.keys(indicators.overlayNames) };
   const customGroups = Object.fromEntries(Object.entries(p.defaults()).map(([group, fields]) => [group,
     Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, p.definitions[group].fields[key].type === 'number' ? value : Array.isArray(value) ? value.map(() => 3) : key === 'slow' ? 4 : 3]))]));
+  customGroups.stall.lookback = 5;
   const custom = p.applyParameters(settings, '30', customGroups);
   const checks = { rsi: indicators.rsi(bars.map(b => b.c), 3), cci: indicators.cci(bars, 3), wr: indicators.williams(bars, 3),
     atr: indicators.atr(bars, 3), mfi: indicators.mfi(bars, 3), cmf: indicators.cmf(bars, 3),

@@ -3,6 +3,7 @@
 window.createStockComparison = ({ root, request, getScope, getContext, onHighlight, onAdjustWindow,
   getChartWindow = () => null, onChartWindowChange, getMarkers = () => [], getMarkerShape,
   getControls = () => ({}), onPeriodChange, onPresetChange, onRefreshReference, informationRoot, getStockInformation,
+  onInformationChange, onEventMarker,
   onOpenMarkers, onOpenInformation, onMarkerToggle, onRankingChange, sortRoot, initialKey = null }) => {
   const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const signed = value => (value > 0 ? "+" : "") + (Math.abs(value) < .005 ? 0 : value).toFixed(2) + "%";
@@ -240,7 +241,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       groups.get(key).push(bar);
     }
     const snapshots = new Map();
-    for (const at of captured.timeline) {
+    for (const at of captured.fullTimeline || captured.timeline) {
       const date = at.slice(0, 10), time = at.slice(11);
       const bars = (groups.get(periodKey(date)) || []).filter(bar => bar.date <= date);
       const last = bars.at(-1);
@@ -268,7 +269,9 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     } catch (error) {
       if (token === generation && key === highlighted && !abort.signal.aborted) informationError = error.message;
     } finally {
-      if (token === generation && informationController === abort) { informationPending = null; syncInformation(); }
+      if (token === generation && informationController === abort && ownerDocument.defaultView?.document) {
+        informationPending = null; syncInformation(); onInformationChange?.(); paintMarkers(); paintFocus();
+      }
     }
   }
   function syncInformation() {
@@ -301,7 +304,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     info("volume").textContent = bar ? bar.v.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : loading;
     info("amount").textContent = bar && Number.isFinite(bar.amount) ? bar.amount.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : bar ? "成交额缺失" : loading;
     const details = at ? [...(markerDetails.get(at.slice(0, 10)) || []), ...(markerDetails.get(at) || [])] : [];
-    info("markers").textContent = details.length ? `参考标记（时间参考：${context.stockName}）：` + details.join("；") : "";
+    info("markers").textContent = details.length ? `图表标记（时间参考：${context.stockName}）：` + details.join("；") : "";
     loadInformation();
   }
   async function loadExact(refresh = false) {
@@ -496,7 +499,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     const layer = node("g", { "data-comparison-marker-shapes": "" }, node("g", { "clip-path": `url(#${clipId})` }, markerSvg));
     const slotWidth = (geo.right - geo.left) / Math.max(1, context.timeline.length);
     const dateSlotWidth = (geo.right - geo.left) / new Set(context.timeline.map(at => at.slice(0, 10))).size;
-    for (const marker of getMarkers(context)) {
+    for (const marker of getMarkers(context, highlighted, informationKey === highlighted ? informationData : null)) {
       if (!Number.isInteger(marker.index) || marker.index < 0 || marker.index >= context.timeline.length) continue;
       const options = { x: geo.x(marker.index), y: geo.top + 7, top: geo.top, bottom: geo.bottom, panelBottom: geo.bottom,
         slotWidth: marker.at ? slotWidth : dateSlotWidth };
@@ -506,6 +509,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       const element = node(shape.tag, { ...shape.attrs, "data-comparison-marker-kind": marker.kind,
         "data-comparison-marker-at": marker.at || marker.date, "data-event-style": marker.style }, layer);
       node("title", {}, element).textContent = marker.title;
+      if (marker.kind === "stockEvent" && marker.events.length > 1) node("text", { x: options.x + 7,
+        y: marker.up ? geo.bottom - 10 : geo.top + 16, fill: marker.color, "font-size": 10 }, layer).textContent = marker.events.length;
       markers.push(marker);
       const key = marker.at || marker.date;
       if (!markerDetails.has(key)) markerDetails.set(key, []);
@@ -729,6 +734,10 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     if (suppressClick || touchBlocked || zoom) { suppressClick = false; return; }
     const index = pointerIndex(event); if (index === null) return;
     const bounds = focusCanvas.getBoundingClientRect(), y = (event.clientY - bounds.top) / bounds.height * geometry.height;
+    const x = (event.clientX - bounds.left) / bounds.width * geometry.width;
+    const stockEvent = markers.find(marker => marker.kind === "stockEvent" && Math.abs(geometry.x(marker.index) - x) <= 10
+      && (marker.style === "line" || Math.abs((marker.up ? geometry.bottom - 12 : geometry.top + 12) - y) <= 12));
+    if (stockEvent) { cursorIndex = stockEvent.index; cursorPinned = true; paintFocus(); onEventMarker?.(stockEvent); return; }
     let closest = null, distance = 14;
     for (const curve of curves.values()) {
       const value = pointValue(curve, index, true); if (value === null) continue;
@@ -810,6 +819,10 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   });
   const fullscreenChanged = () => { if (active) { el("fullscreen").textContent = document.fullscreenElement === root.querySelector(".comparison-panel") ? "退出全屏" : "全屏"; scheduleBase(); } };
   document.addEventListener("fullscreenchange", fullscreenChanged);
+  const eventToggle = document.createElement("button"); eventToggle.type = "button"; eventToggle.className = "btn";
+  eventToggle.dataset.comparisonMarkerToggle = "stockEvents"; eventToggle.textContent = "个股事件";
+  eventToggle.addEventListener("click", () => { onMarkerToggle?.("stockEvents"); syncWindowControls(); });
+  root.querySelector(".comparison-chart-actions").append(eventToggle);
   syncSort();
   syncWindowControls();
   const resize = new ResizeObserver(() => { if (active) scheduleBase(); }); resize.observe(baseCanvas.parentElement);
@@ -849,6 +862,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   return {
     activate(value) { if (active === value) return; active = value; if (active) { signature = ""; recentSignature = ""; load(); } else { ++refreshGeneration; cancel(); recentController?.abort(); ++recentGeneration; clearTimeout(rankingTimer); rankingTimer = null; } },
     scopeChanged: contextChanged, contextChanged, highlight, getHighlighted: () => highlighted, syncInformation,
+    getEventBars(key) { return !stale && informationKey === key && context ? (context.fullTimeline || context.timeline).map(at => informationData?.byAt.get(at) || null) : []; },
+    focusTime(at) { const index = context?.timeline?.indexOf(at) ?? -1; if (index < 0) return false; cursorIndex = index; cursorPinned = true; paintFocus(); return true; },
     sortStocks, getRanking, getSortLabel,
     markersChanged() { if (!active || markerFrame !== null) return; markerFrame = requestAnimationFrame(() => { markerFrame = null; syncWindowControls(); paintMarkers(); paintFocus(); }); },
     refresh,

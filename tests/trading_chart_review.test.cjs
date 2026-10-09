@@ -17,7 +17,7 @@ function setup(t, preferences, choices = []) {
   window.KlineIndicators = require('../chart-indicators.js');
   window.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this); };
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  window.HTMLDialogElement.prototype.close = function () { this.open = false; };
+  window.HTMLDialogElement.prototype.close = function () { if (this.open) { this.open = false; this.dispatchEvent(new window.Event('close')); } };
   if (preferences) window.localStorage.setItem('kline30.trading-chart.v1', JSON.stringify(preferences));
   window.eval(fs.readFileSync(path.join(__dirname, '../trading-chart-review.js'), 'utf8'));
   const $ = selector => window.document.querySelector(selector), all = selector => [...window.document.querySelectorAll(selector)];
@@ -26,6 +26,28 @@ function setup(t, preferences, choices = []) {
   review.setActive(true);
   return { window, $, all, review, selected, ran, scrolled, errors, filter: type => $(`.trading-chart-review [data-strategy-type="${type}"]`) };
 }
+
+test('optimized cards group two results, switch cached snapshots and keep range versions distinct', async t => {
+  const ui = setup(t), strategy = engine.template('ma'); strategy.parameters.dailyParameters.ma.periods = [3, 8];
+  const pair = engine.runBacktest({ bars, strategy, period: 'day', riskOptimization: {} }), snapshot = JSON.stringify(pair);
+  ui.review.show(pair);
+  assert.equal(ui.all('.trading-chart-strategy-card').length, 1); assert.equal(ui.all('.trading-chart-strategy').length, 2);
+  assert.equal(ui.$('[aria-selected="true"][data-risk-variant]').dataset.riskVariant, 'optimized');
+  assert.match(ui.$('.trading-chart-strategy-card').textContent, /不使用止盈止损.*使用最优止盈止损/s);
+  ui.$('[data-risk-variant="without"]').click(); assert.equal(ui.selected.at(-1), pair.riskOptimization.baselineResult);
+  ui.review.show(ui.selected.at(-1)); assert.equal(ui.all('.trading-chart-strategy-card').length, 1);
+  assert.match(ui.$('.trading-result-name').textContent, /不使用止盈止损/);
+  assert.equal(ui.review.getRiskComparison(), pair);
+  ui.$('.trading-result-parameters').click(); await Promise.resolve();
+  assert.match(ui.$('.trading-review-snapshot').textContent, /止损搜索范围.*2.00%—10.00%.*步长2.00%/s);
+  assert.match(ui.$('.trading-review-snapshot').textContent, /不使用止盈止损.*搜索25组/s);
+  ui.$('.trading-review-snapshot').closest('dialog').close();
+  ui.$('[data-risk-variant="optimized"]').click(); assert.equal(ui.selected.at(-1), pair);
+  const changed = engine.runBacktest({ bars, strategy, period: 'day', riskOptimization: { stopLossRange: { min: 2, max: 4, step: 2 } } });
+  ui.review.show(changed); assert.equal(ui.all('.trading-chart-strategy-card').length, 2);
+  assert.match(ui.$('.trading-chart-strategy-card h4').textContent, /版本1/);
+  assert.equal(JSON.stringify(pair), snapshot); assert.deepEqual(ui.errors, []);
+});
 
 test('chart type filters classify renamed templates and adjusted thresholds, keeping originals beside their reverses', t => {
   const ui = setup(t), entries = [];
@@ -45,7 +67,7 @@ test('chart type filters classify renamed templates and adjusted thresholds, kee
     for (let i = 0; i < labels.length; i += 2) assert.equal(labels[i + 1], labels[i] + ' · 反向');
     assert.equal(ui.filter(type).querySelector('small').textContent, String(kinds.length * 2));
   }
-  ui.filter('全部').click(); assert.equal(ui.all('.trading-chart-strategy').length, 68);
+  ui.filter('全部').click(); assert.equal(ui.all('.trading-chart-strategy').length, Object.keys(engine.templateNames).length * 2);
   assert.equal(ui.selected.length, callbacks); assert.equal(JSON.stringify(entries), before); assert.deepEqual(ui.scrolled, []); assert.deepEqual(ui.errors, []);
 });
 
@@ -87,4 +109,67 @@ test('saved type and display settings survive resets and reloads, invalid types 
   const invalid = setup(t, { version: 1, type: '未知类型' }); assert.equal(invalid.filter('全部').getAttribute('aria-pressed'), 'true');
   Object.defineProperty(invalid.window.Storage.prototype, 'setItem', { value() { throw new Error('storage unavailable'); } });
   invalid.filter('自定义').click(); assert.equal(invalid.filter('自定义').getAttribute('aria-pressed'), 'true'); assert.deepEqual(invalid.errors, []);
+});
+
+test('chart snapshot follows the viewed result and restores focus while style controls stay open across result renders', async t => {
+  const ui = setup(t), first = result(engine.template('ma')), second = result(engine.template('extremaStall'));
+  const button = ui.$('.trading-result-parameters'), styles = ui.$('.trading-display-settings');
+  assert.equal(button.disabled, true);
+  ui.review.show(first);
+  assert.equal(ui.$('.trading-result-name').textContent, first.strategy.name);
+  button.click(); await Promise.resolve();
+  assert.equal(ui.$('#trading-snapshot-title').parentElement.parentElement.open, true);
+  assert.match(ui.$('.trading-review-snapshot').textContent, new RegExp(first.strategy.name));
+  ui.$('[aria-label="关闭参数快照"]').click();
+  assert.equal(ui.window.document.activeElement, button);
+  styles.open = true;
+  ui.$('[data-trading-display="returns"]').click(); ui.review.show(second);
+  assert.equal(styles.open, true);
+  assert.equal(ui.$('.trading-result-name').textContent, second.strategy.name);
+  button.click(); await Promise.resolve();
+  assert.match(ui.$('.trading-review-snapshot').textContent, /高低点停滞反转/);
+  assert.equal(ui.selected.length, 0);
+  ui.review.reset(); assert.equal(button.disabled, true); assert.deepEqual(ui.errors, []);
+});
+
+test('chart risk returns use the viewed snapshot and remain independent of filters, window sync and disabled controls', t => {
+  const ui = setup(t), strategy = engine.template('ma'); strategy.parameters.dailyParameters.ma.periods = [3, 8];
+  strategy.risk.takeProfit = 1; strategy.risk.stopLoss = 1;
+  const replay = result(strategy), snapshot = JSON.stringify(replay);
+  const signed = (value, unit) => (value > 0 ? '+' : '') + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + unit;
+  ui.review.show(replay);
+  assert.equal(ui.$('[data-chart-risk="before"] strong').textContent, signed(replay.riskEffect.before.totalReturn, '%'));
+  assert.equal(ui.$('[data-chart-risk="after"] strong').textContent, signed(replay.summary.totalReturn, '%'));
+  assert.equal(ui.$('[data-chart-risk="change"] strong').textContent, signed(replay.riskEffect.change.totalReturn, '百分点'));
+  assert.match(ui.$('.trading-chart-risk-config').textContent, /止盈 1.00%.*止损 1.00%/);
+  assert.match(ui.$('.trading-chart-risk-label').textContent, /止盈止损/);
+  const text = ui.$('.trading-chart-risk').textContent;
+  ui.filter('量价与资金').click(); ui.review.syncWindow(); assert.equal(ui.$('.trading-chart-risk').textContent, text);
+  assert.equal(JSON.stringify(replay), snapshot);
+  ui.review.show(result(engine.withoutExitControls(strategy)));
+  assert.match(ui.$('.trading-chart-risk-config').textContent, /未启用/);
+  assert.equal(ui.$('[data-chart-risk="before"]'), null); assert.equal(ui.$('.trading-chart-risk-trades').hidden, true);
+  ui.review.show({ ...replay, strategy: { ...replay.strategy, name: '旧结果' }, riskEffect: undefined });
+  assert.match(ui.$('.trading-chart-risk-metrics').textContent, /缺少启用前后的对照/);
+  assert.equal(ui.$('[data-chart-risk="before"]'), null);
+  ui.review.reset(); assert.equal(ui.$('.trading-chart-risk').hidden, true); assert.deepEqual(ui.errors, []);
+});
+
+test('risk exit earnings include closed percentage and volume exits with costs, exclude open trades and explain shared reasons', t => {
+  const ui = setup(t), strategy = engine.template('ma'); strategy.risk.takeProfit = 5; strategy.risk.stopLoss = 3;
+  const replay = result(strategy), first = replay.trades[0];
+  replay.trades = [
+    { ...first, status: 'closed', reason: '卖出条件、止盈', netProfit: -12.5 },
+    { ...first, status: 'closed', reason: '量价止盈：天量', netProfit: 50 },
+    { ...first, status: 'closed', reason: '量价止损：放量阳线', netProfit: -40 },
+    { ...first, status: 'closed', reason: '止盈、止损', netProfit: 10 },
+    { ...first, status: 'closed', reason: '持有到期', netProfit: 500 },
+    { ...first, status: 'open', reason: '止盈', netProfit: 999 }
+  ];
+  const snapshot = JSON.stringify(replay); ui.review.show(replay);
+  assert.equal(ui.$('[data-chart-risk-exit="takeProfit"] strong').textContent, '+47.50元');
+  assert.equal(ui.$('[data-chart-risk-exit="stopLoss"] strong').textContent, '-30.00元');
+  assert.match(ui.$('.trading-chart-risk-trades summary').textContent, /止盈 3笔.*止损 2笔/);
+  assert.match(ui.$('.trading-chart-risk-note').textContent, /含费用与滑点.*未平仓及待执行信号不计.*金额不能直接相加/);
+  assert.equal(JSON.stringify(replay), snapshot); assert.deepEqual(ui.errors, []);
 });

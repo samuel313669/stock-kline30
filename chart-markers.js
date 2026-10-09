@@ -52,7 +52,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   root.innerHTML = `<div class="section-heading"><h3>参考指数</h3><label class="marker-toggle"><input class="marker-enabled" type="checkbox"> 显示标记</label></div>
     <label class="indicator-picker">统一设置全部样式<select class="marker-style" aria-label="统一事件标记样式">${window.KlineIndicators.markerStyleOptions(true)}</select></label>
     <div class="marker-style-settings">${[["index", "参考指数"], ["industry", "行业"]].map(([kind, label]) => `<label class="indicator-picker">${label}样式<select class="reference-marker-style" data-marker-kind="${kind}" aria-label="${label}事件标记样式">${window.KlineIndicators.markerStyleOptions()}</select></label>`).join("")}</div>
-    <p class="section-note">七类标记可分别选择三角、竖线、圆点、菱形、方块、箭头或短柱。行业实心形状按涨跌上下分区；指数为空心形状，竖线贯穿主副图。行业竖线与指数、行业短柱按涨跌幅绝对值对数映射，上涨贴底、下跌贴顶，10%及以上占主图50%；零涨跌或缺失涨跌幅不画短柱。行业竖线及短柱50%半透明，位于K线下层。重叠时两类分别绘制，行业叠加在指数上，提示保留全部来源及各类依据。</p>
+    <p class="section-note">八类标记可分别选择三角、竖线、圆点、菱形、方块、箭头或短柱。行业实心形状按涨跌上下分区；指数为空心形状，竖线贯穿主副图。行业竖线与指数、行业短柱按涨跌幅绝对值对数映射，上涨贴底、下跌贴顶，10%及以上占主图50%；零涨跌或缺失涨跌幅不画短柱。行业竖线及短柱50%半透明，位于K线下层。重叠时两类分别绘制，行业叠加在指数上，提示保留全部来源及各类依据。</p>
     <p class="marker-source-summary section-note" aria-live="polite"></p>
     <div class="marker-controls"><details class="marker-quick-indices"><summary>常用指数</summary><div class="marker-main-indices"></div></details>
     <details class="marker-index-picker"><summary>更多指数 <span class="marker-index-count">0</span> 个已选</summary>

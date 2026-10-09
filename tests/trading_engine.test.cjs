@@ -182,8 +182,8 @@ test('worker imports shared browser-safe formulas and returns exactly the synchr
   assert.match(messages.at(-1).error, /没有可回测行情/);
 });
 
-test('all 34 categorized templates have valid operands and default ten percent positions across chart periods', () => {
-  assert.equal(Object.keys(engine.templateNames).length, 34);
+test('all categorized templates have valid operands and default ten percent positions across chart periods', () => {
+  assert.equal(Object.values(engine.templateGroups).flat().length, Object.keys(engine.templateNames).length);
   assert.deepEqual(Object.values(engine.templateGroups).flat().sort(), Object.keys(engine.templateNames).sort());
   const bars = barsFor(Array.from({ length: 240 }, (_, i) => 20 + Math.sin(i / 7) * 3));
   for (const key of Object.keys(engine.templateNames)) {

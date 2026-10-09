@@ -29,6 +29,7 @@
         <div class="parameter-groups">${selected.map(group => {
           const definition = p.definitions[group], groupEditing = editingPeriod(group), custom = !!settings.periodOverrides[groupEditing]?.[group];
           return `<fieldset class="parameter-group" data-parameter-section="${group}"><legend>${definition.label}</legend>
+            ${definition.note ? `<p class="section-note parameter-rule-note">${definition.note}</p>` : ""}
             ${group === p.groupFor(settings.subIndicator) ? '<button type="button" class="text-button parameter-preset" data-parameter-preset="' + group + '">填入常用组合</button>' : ""}
             <p class="section-note parameter-source">${daily ? "日线基准" : (definition.reference ? "参考" : "主图") + p.periodNames[groupEditing] + " · " + (custom ? "自定义" : "自动按日线基准换算")}</p>
             <div class="indicator-parameters">${Object.entries(definition.fields).map(([key, info]) => `<label class="${Array.isArray(info.value) ? "parameter-array" : ""}">${info.label}

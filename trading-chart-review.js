@@ -17,10 +17,20 @@
   const typeControls = label => `<div class="trading-type-filters indicator-strip" role="group" aria-label="${label}">${strategyTypes.map(type => `<button class="btn trading-type-filter" type="button" data-strategy-type="${type}" aria-pressed="false"><span>${type}</span><small>0</small></button>`).join("")}</div>`;
   function returnTint(value) {
     if (!Number.isFinite(value) || value === 0) return "var(--panel2)";
-    const magnitude = Math.abs(value), opacity = .06 + .34 * magnitude / (magnitude + 10);
+    const magnitude = Math.abs(value), opacity = .04 + .14 * magnitude / (magnitude + 10);
     return `rgb(${value > 0 ? "241 107 115" : "69 199 145"} / ${opacity.toFixed(4)})`;
   }
-  function createTradingChartReview({ getChartPanel, settingsRoot, getChoices, getWindow, onSelect, onRun, onLocate, onDisplay, onFocusChart, getMarkerStyle = () => "line", onMarkerStyle = () => {} }) {
+  function riskDescription(strategy) {
+    const risk = strategy.risk, items = [];
+    for (const [field, side, label] of [["takeProfit", "takeEvents", "止盈"], ["stopLoss", "stopEvents", "止损"]]) {
+      if (risk[field] != null) items.push(label + " " + fmt(risk[field], "%"));
+      const events = risk[side]?.types || [];
+      if (events.length) items.push("量价" + label + "：" + events.map(type => engine.volumeEventNames[type]).join(risk[side].mode === "all" ? "＋" : "／"));
+    }
+    if (items.length && (risk.takeEvents?.types.length || risk.stopEvents?.types.length)) items.push(risk.eventRelation === "all" ? "百分比与量价共同触发" : "百分比与量价任一触发");
+    return items.join(" · ") || "未启用百分比或量价止盈止损";
+  }
+  function createTradingChartReview({ getChartPanel, settingsRoot, getChoices, getWindow, getBars = () => [], onSelect, onRun, onLocate, onDisplay, onFocusChart, onEditRisk = () => {}, getMarkerStyle = () => "line", onMarkerStyle = () => {} }) {
     let rows = [], selectedId = "", sequence = 0, active = false, running = false, dialogOrigin = null, selectedType = "全部";
     const display = { points: true, returns: true }, storageKey = "kline30.trading-chart.v1";
     try {
@@ -30,14 +40,19 @@
     } catch { /* Current-page controls remain usable without storage. */ }
     const toolbar = document.createElement("section"); toolbar.className = "trading-chart-review"; toolbar.hidden = true;
     toolbar.setAttribute("aria-label", "K线上的策略与收益");
-    toolbar.innerHTML = `<div class="trading-chart-filter-row"><h3>图上策略</h3>${typeControls("筛选图上策略类型")}<button class="btn trading-chart-all" type="button" aria-haspopup="dialog">全部策略</button></div><div class="trading-chart-selector"><div class="trading-chart-strategies indicator-strip" role="tablist" aria-label="查看已运行策略"></div></div><p class="trading-type-note section-note" role="status" aria-live="polite" hidden></p><div class="trading-chart-overview"><div class="trading-chart-metrics"></div><div class="trading-chart-display" role="group" aria-label="策略K线显示"><button class="btn" type="button" data-trading-display="points">B/S买卖点</button><button class="btn" type="button" data-trading-display="returns">收益标注</button></div></div><p class="trading-chart-range section-note" role="status" aria-live="polite"></p>`;
+    toolbar.innerHTML = `<div class="trading-chart-filter-row"><h3>图上策略</h3>${typeControls("筛选图上策略类型")}<button class="btn trading-chart-all" type="button" aria-haspopup="dialog">全部策略</button></div><div class="trading-chart-selector"><div class="trading-chart-strategies indicator-strip" role="tablist" aria-label="查看已运行策略"></div></div><p class="trading-type-note section-note" role="status" aria-live="polite" hidden></p><div class="trading-result-context"><h4 class="trading-result-name">尚未回测</h4><small>完整回测</small><button class="btn trading-result-parameters" type="button" aria-haspopup="dialog" disabled>参数快照</button></div><div class="trading-chart-overview"><div class="trading-chart-metrics"></div></div><div class="trading-chart-display" role="group" aria-label="策略K线显示"><span class="trading-display-label">图上标注</span><button class="btn" type="button" data-trading-display="points">B/S买卖点</button><button class="btn" type="button" data-trading-display="returns">收益标注</button><details class="trading-display-settings"><summary>标注样式</summary><div class="trading-display-settings-body"></div></details></div><p class="trading-chart-range section-note" role="status" aria-live="polite"></p>`;
     const strip = toolbar.querySelector(".trading-chart-strategies"), metrics = toolbar.querySelector(".trading-chart-metrics"), rangeNote = toolbar.querySelector(".trading-chart-range");
+    const riskPanel = document.createElement("section"); riskPanel.className = "trading-chart-risk"; riskPanel.hidden = true;
+    riskPanel.setAttribute("aria-label", "图上策略止盈止损收益");
+    riskPanel.innerHTML = '<div class="trading-chart-risk-heading"><h5>止盈止损收益</h5><span class="trading-chart-risk-scope">完整回测</span><button class="btn" type="button" data-chart-edit-risk>止盈止损范围</button></div><p class="trading-chart-risk-config"></p><div class="trading-chart-risk-metrics"></div><details class="trading-chart-risk-trades"><summary>触发成交收益</summary><div class="trading-chart-risk-exits"></div><p class="section-note trading-chart-risk-note"></p></details>';
+    toolbar.querySelector(".trading-chart-overview").after(riskPanel);
+    riskPanel.querySelector("[data-chart-edit-risk]").addEventListener("click", onEditRisk);
     const markerControl = document.createElement("label"); markerControl.className = "trading-marker-control";
     markerControl.innerHTML = `<span>全部样式</span><select class="trading-marker-style" aria-label="统一回测事件标记样式">${window.KlineIndicators.markerStyleOptions(true)}</select>`;
-    toolbar.querySelector(".trading-chart-display").append(markerControl);
+    toolbar.querySelector(".trading-display-settings-body").append(markerControl);
     const classControls = document.createElement("span"); classControls.className = "trading-marker-classes";
     classControls.innerHTML = [["signal", "收盘信号"], ["trade", "成交买卖点"]].map(([kind, label]) => `<label class="trading-marker-control"><span>${label}</span><select class="trading-marker-class-style" data-marker-kind="${kind}" aria-label="回测${label}样式">${window.KlineIndicators.markerStyleOptions()}</select></label>`).join("");
-    toolbar.querySelector(".trading-chart-display").append(classControls);
+    toolbar.querySelector(".trading-display-settings-body").append(classControls);
     const syncMarkerStyle = () => {
       markerControl.querySelector("select").value = getMarkerStyle();
       classControls.querySelectorAll("select").forEach(select => { select.value = getMarkerStyle(select.dataset.markerKind); });
@@ -52,7 +67,11 @@
     const snapshot = document.createElement("dialog"); snapshot.className = "trading-review-dialog"; snapshot.setAttribute("aria-labelledby", "trading-snapshot-title");
     snapshot.innerHTML = '<div class="section-heading"><h3 id="trading-snapshot-title">回测参数快照</h3><button class="btn" type="button" data-review-close aria-label="关闭参数快照">×</button></div><div class="trading-review-snapshot"></div>';
     document.body.append(chooser, snapshot);
-    const current = () => rows.find(row => row.id === selectedId);
+    const current = () => {
+      const row = rows.find(row => row.id === selectedId || row.id + ":without" === selectedId);
+      return row ? { ...row, optimizationResult: row.result, result: selectedId === row.id + ":without" ? row.result.riskOptimization.baselineResult : row.result } : null;
+    };
+    const viewTitle = row => title(row) + (row.optimizationResult?.riskOptimization ? selectedId.endsWith(":without") ? " · 不使用止盈止损" : " · 使用最优止盈止损" : "");
     const matchesType = strategy => selectedType === "全部" || strategyType(strategy) === selectedType;
     function persistDisplay() {
       try { localStorage.setItem(storageKey, JSON.stringify({ version: 1, type: selectedType, ...display })); } catch { /* Keep current-page selection. */ }
@@ -71,12 +90,19 @@
         if (selected.left < area.left) filters.scrollLeft += selected.left - area.left;
         else if (selected.right > area.right) filters.scrollLeft += selected.right - area.right;
       }
+      const tab = strip.querySelector('[aria-selected="true"]');
+      if (tab) {
+        const area = strip.getBoundingClientRect(), selected = tab.getBoundingClientRect();
+        if (selected.left < area.left) strip.scrollLeft += selected.left - area.left;
+        else if (selected.right > area.right) strip.scrollLeft += selected.right - area.right;
+      }
     }
     function filterType(type) {
       if (!strategyTypes.includes(type) || type === selectedType) return;
       selectedType = type; persistDisplay(); strip.scrollLeft = 0; render(); revealType();
     }
-    const signature = result => JSON.stringify([result.period, result.start, result.end, result.observedStart, result.observedEnd, result.strategy]);
+    const signature = result => JSON.stringify([result.period, result.start, result.end, result.observedStart, result.observedEnd, result.strategy,
+      result.riskOptimization ? [result.riskOptimization.stopLossRange, result.riskOptimization.takeProfitRange] : null]);
     function mount() {
       const panel = getChartPanel();
       if (panel && toolbar.parentElement !== panel) panel.prepend(toolbar);
@@ -90,39 +116,86 @@
     }
     function title(row) {
       const sameName = rows.filter(other => other.result.strategy.name === row.result.strategy.name);
-      return row.result.strategy.name + (sameName.length > 1 ? " · 版本" + (sameName.indexOf(row) + 1) : "");
+      return row.result.strategy.name + (sameName.length > 1 ? " · 版本" + (sameName.findIndex(other => other.id === row.id) + 1) : "");
     }
     function tradeStats(summary, compact = false) { return compact ? `${fmt(summary.winRate, "%")} · ${summary.closedTrades}次` : `胜率 ${fmt(summary.winRate, "%")} · 交易 ${summary.closedTrades}次`; }
     function renderWindow() {
       const row = current();
+      const viewport = getWindow(), windowMetric = metrics.querySelector('[data-trading-window-benchmark]'), benchmark = row ? engine.windowBenchmark(row.result, getBars(), viewport) : null;
+      const performance = row ? engine.windowPerformance(row.result, viewport) : null, returnMetric = metrics.querySelector('[data-trading-window-return] strong');
+      const windowGroup = metrics.querySelector(".trading-window-metrics");
+      if (windowGroup) windowGroup.dataset.windowRange = benchmark ? `当前窗口 · ${benchmark.start}—${benchmark.end} · ${benchmark.count}根` : "当前窗口 · 无可用行情";
+      if (returnMetric) { returnMetric.textContent = fmt(performance?.returnPct, "%", true); returnMetric.className = direction(performance?.returnPct); }
+      if (windowMetric) {
+        const value = windowMetric.querySelector("strong"); value.textContent = fmt(benchmark?.returnPct, "%", true); value.className = direction(benchmark?.returnPct);
+        windowMetric.title = "可见窗口与回测区间的交集，首根开盘满仓买入，计入本次费率和滑点，按窗口末根收盘计值";
+      }
       if (!row) { rangeNote.textContent = running ? "正在计算，完成后显示策略买卖点与收益。" : "选择模板自动回测，或从全部策略运行并查看。"; return; }
-      const result = row.result, viewport = getWindow(), dates = [result.start, result.end];
+      const result = row.result, dates = [result.start, result.end];
       let trades = result.trades;
       if (viewport) trades = trades.filter(trade => [trade.buyDate, trade.sellDate].some(date => date && date >= viewport.start && date <= viewport.end));
-      rangeNote.textContent = `全回测 ${dates.join("—")} · ${parameters.periodNames[result.period]} · ${!result.trades.length ? "本区间无成交" : !trades.length ? "当前窗口无成交" : "当前窗口 " + trades.length + "笔交易"}${running ? " · 正在计算新结果，当前显示已完成回测" : ""}`;
+      rangeNote.textContent = `全回测 ${dates.join("—")} · ${parameters.periodNames[result.period]} · ${!result.trades.length ? "本区间无成交" : !trades.length ? "当前窗口无成交" : "当前窗口 " + trades.length + "笔交易"}${benchmark ? " · 窗口基准 " + benchmark.start + " " + benchmark.startTime + "—" + benchmark.end + " " + benchmark.endTime + "（" + benchmark.count + "根）" : " · 窗口基准：无可用行情"}${running ? " · 正在计算新结果，当前显示已完成回测" : ""}`;
+    }
+    function renderRisk(row) {
+      riskPanel.hidden = !row;
+      if (!row) return;
+      const { result } = row, optimized = row.optimizationResult, effect = optimized.riskOptimization ? optimized.riskEffect : result.riskEffect;
+      const risk = optimized.riskOptimization ? optimized.strategy.risk : result.strategy.risk, description = riskDescription({ risk });
+      const enabled = effect?.enabled ?? Boolean(risk.takeProfit != null || risk.stopLoss != null || risk.takeEvents?.types.length || risk.stopEvents?.types.length);
+      riskPanel.querySelector(".trading-chart-risk-config").textContent = description + (optimized.riskOptimization ? ` · 已搜索${optimized.riskOptimization.tested}组 · 完整区间收益最高` : "");
+      riskPanel.querySelector(".trading-chart-risk-metrics").innerHTML = effect && enabled
+        ? [["不使用止盈止损", effect.before.totalReturn, "%", "before"], [optimized.riskOptimization ? "使用最优止盈止损" : "启用当前条件", effect.after.totalReturn, "%", "after"], ["收益变化", effect.change.totalReturn, "百分点", "change"]]
+          .map(([label, value, unit, key]) => `<div data-chart-risk="${key}"><span>${label}</span><strong class="${direction(value)}">${fmt(value, unit, true)}</strong></div>`).join("")
+        : `<p class="section-note">${enabled ? "该结果缺少启用前后的对照，请重新回测。" : "当前收益 " + fmt(result.summary.totalReturn, "%", true) + "；配置条件并回测后，显示启用前后的收益对比。"}</p>`;
+      const details = riskPanel.querySelector(".trading-chart-risk-trades"); details.hidden = !enabled;
+      const closed = result.trades.filter(trade => trade.status === "closed");
+      const groups = ["止盈", "止损"].map(label => {
+        const trades = closed.filter(trade => trade.reason.includes(label));
+        return { label, count: trades.length, profit: trades.reduce((sum, trade) => sum + trade.netProfit, 0) };
+      });
+      details.querySelector("summary").textContent = "触发成交收益 · " + groups.map(group => group.label + " " + group.count + "笔").join(" · ");
+      riskPanel.querySelector(".trading-chart-risk-exits").innerHTML = groups.map(({ label, count, profit }) => `<div data-chart-risk-exit="${label === "止盈" ? "takeProfit" : "stopLoss"}"><span>${label}成交净盈亏</span><strong class="${direction(profit)}">${fmt(profit, "元", true)}</strong><small>${count}笔实际平仓</small></div>`).join("");
+      riskPanel.querySelector(".trading-chart-risk-note").textContent = "以上对比使用完整回测区间，保留卖出条件、最长持有、仓位和成本。成交统计对应当前查看结果，净盈亏含费用与滑点，未平仓及待执行信号不计。"
+        + (closed.some(trade => trade.reason.includes("止盈") && trade.reason.includes("止损")) ? "同笔同时触发止盈与止损时计入两类，金额不能直接相加。" : "");
     }
     function render() {
       mount();
       const focusedId = document.activeElement?.dataset.reviewSelect, scroll = strip.scrollLeft, row = current();
-      const visible = rows.filter(item => matchesType(item.result.strategy)), tabStop = visible.some(item => item.id === selectedId) ? selectedId : visible[0]?.id;
+      const visible = rows.filter(item => matchesType(item.result.strategy)), tabStop = visible.some(item => item.id === selectedId || item.id + ":without" === selectedId) ? selectedId : visible[0]?.id;
       renderTypes();
-      strip.innerHTML = visible.length ? visible.map(item => `<button class="btn trading-chart-strategy" type="button" role="tab" data-review-select="${item.id}" aria-selected="${item.id === selectedId}" tabindex="${item.id === tabStop ? 0 : -1}" style="--strategy-return-background:${returnTint(item.result.summary.totalReturn)}" title="${esc(strategyType(item.result.strategy) + " · " + item.label + " · " + item.result.start + "—" + item.result.end + " · " + tradeStats(item.result.summary) + "（完整回测区间，仅统计已平仓交易）")}"><span>${esc(title(item))}</span><b class="${direction(item.result.summary.totalReturn)}">${fmt(item.result.summary.totalReturn, "%", true)}</b><small class="trading-chart-trade-stats">${tradeStats(item.result.summary, true)}</small></button>`).join("") : `<span class="trading-chart-empty">${rows.length ? "该类型暂无已运行结果，可从“全部策略”运行并查看。" : "暂无已运行结果"}</span>`;
+      strip.innerHTML = visible.length ? visible.map(item => {
+        const optimized = item.result.riskOptimization;
+        const variants = optimized ? [["without", optimized.baselineResult, "不使用止盈止损"], ["optimized", item.result, "使用最优止盈止损"]] : [["optimized", item.result, title(item)]];
+        const buttons = variants.map(([variant, result, label]) => {
+          const id = item.id + (variant === "without" ? ":without" : "");
+          return `<button class="btn trading-chart-strategy" type="button" role="tab" data-review-select="${id}" data-risk-variant="${variant}" aria-selected="${id === selectedId}" tabindex="${id === tabStop ? 0 : -1}" style="--strategy-return-background:${returnTint(result.summary.totalReturn)}" title="${esc(title(item) + " · " + label + " · " + riskDescription(result.strategy))}"><span>${esc(label)}</span><b class="${direction(result.summary.totalReturn)}">${fmt(result.summary.totalReturn, "%", true)}</b><small class="trading-chart-trade-stats">${tradeStats(result.summary, true)}</small>${!optimized && result.riskEffect?.enabled ? `<small class="trading-chart-risk-label">止盈止损 ${fmt(result.riskEffect.change.totalReturn, "百分点", true)}</small>` : ""}</button>`;
+        }).join("");
+        return optimized ? `<article class="trading-chart-strategy-card" aria-label="${esc(title(item))}"><h4>${esc(title(item))}</h4>${buttons}<small class="trading-chart-risk-label">最优：止盈${fmt(item.result.strategy.risk.takeProfit, "%")} / 止损${fmt(item.result.strategy.risk.stopLoss, "%")}</small></article>` : buttons;
+      }).join("") : `<span class="trading-chart-empty">${rows.length ? "该类型暂无已运行结果，可从“全部策略”运行并查看。" : "暂无已运行结果"}</span>`;
       const typeNote = toolbar.querySelector(".trading-type-note");
       typeNote.hidden = !row || matchesType(row.result.strategy);
       typeNote.textContent = typeNote.hidden ? "" : `正在查看“${title(row)}”（${strategyType(row.result.strategy)}），不在当前类型筛选内。`;
       strip.scrollLeft = scroll;
       if (focusedId) strip.querySelector(`[data-review-select="${focusedId}"]`)?.focus({ preventScroll: true });
-      viewed.querySelector(".trading-viewed-name").textContent = row ? title(row) : "尚未回测";
+      viewed.querySelector(".trading-viewed-name").textContent = row ? viewTitle(row) : "尚未回测";
       viewed.querySelector(".trading-viewed-parameters").disabled = !row;
+      toolbar.querySelector(".trading-result-name").textContent = row ? viewTitle(row) : "尚未回测";
+      toolbar.querySelector(".trading-result-parameters").disabled = !row;
       const result = row?.result, s = result?.summary;
-      metrics.innerHTML = [["总收益", s?.totalReturn, "%", true], ["盈亏", s ? s.equity - result.strategy.capital : null, "元", true], ["最大回撤", s?.maxDrawdown, "%"], ["已平仓", s?.closedTrades, "笔"], ["胜率", s?.winRate, "%"]].map(([label, value, unit, sign]) => `<div><span>${label}</span><strong class="${sign ? direction(value) : ""}">${unit === "笔" && Number.isFinite(value) ? value + unit : fmt(value, unit, sign)}</strong></div>`).join("");
+      metrics.innerHTML = [["总收益", s?.totalReturn, "%", true],
+        ["持有基准", s?.benchmarkReturn, "%", true, "区间首根开盘满仓买入，计入本次费率和滑点，期末按收盘价计值"],
+        ["超额收益", s?.excessReturn, "百分点", true, "完整回测区间的策略收益减去持有基准收益，单位为百分点"],
+        ["盈亏", s ? s.equity - result.strategy.capital : null, "元", true], ["最大回撤", s?.maxDrawdown, "%"], ["已平仓", s?.closedTrades, "笔"], ["胜率", s?.winRate, "%"]]
+        .map(([label, value, unit, sign, tip], index) => `<div class="${index < 3 ? "trading-metric-primary trading-metric-" + index : "trading-metric-stat"}"${tip ? ` title="${tip}"` : ""}><span>${label}</span><strong class="${sign ? direction(value) : ""}">${unit === "笔" && Number.isFinite(value) ? value + unit : fmt(value, unit, sign)}</strong></div>`).join("")
+        + '<section class="trading-window-metrics" aria-label="当前窗口收益与基准"><div data-trading-window-return title="窗口首根开盘成交前的策略权益到末根收盘权益的收益，包含窗口内成交费用及已有持仓涨跌"><span>窗口收益</span><strong>—</strong></div><div data-trading-window-benchmark><span>窗口基准</span><strong>—</strong></div></section>';
       for (const button of toolbar.querySelectorAll("[data-trading-display]")) button.setAttribute("aria-pressed", String(display[button.dataset.tradingDisplay]));
+      renderRisk(row);
       renderWindow();
       if (chooser.open) renderChoices();
     }
     function select(id, { scroll = true } = {}) {
-      const row = rows.find(item => item.id === id); if (!row) return;
-      selectedId = id; onSelect(row.result); render();
+      const row = rows.find(item => item.id === id || item.id + ":without" === id); if (!row) return;
+      selectedId = id; onSelect(current().result); render();
       if (scroll) strip.querySelector(`[data-review-select="${id}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
     strip.addEventListener("click", event => { const button = event.target.closest("[data-review-select]"); if (button) select(button.dataset.reviewSelect); });
@@ -191,14 +264,21 @@
       if (button.dataset.reviewSelect) { chooser.close(); select(button.dataset.reviewSelect); }
       if (button.dataset.reviewRun && !running) { const row = getChoices().find(row => row.id === button.dataset.reviewRun); if (row) { chooser.close(); onRun(row.strategy); } }
     });
-    viewed.querySelector("button").addEventListener("click", event => {
+    function showSnapshot(event) {
       const row = current(); if (!row) return;
       const result = row.result, strategy = result.strategy, catalog = engine.catalog(strategy, result.period), label = key => catalog.find(item => item.key === key)?.label || key;
       const rule = side => strategy[side].conditions.map(item => `${label(item.left)} ${engine.operators[item.operator]} ${item.right.series ? label(item.right.series) : item.right.value}`).join(strategy[side].mode === "all" ? "；且 " : "；或 ") || "使用退出控制";
       const resolved = result.effectiveParameters || engine.resolveStrategyParameters(strategy.parameters, result.period), groups = [...new Set(catalog.filter(item => engine.usedKeys(strategy).includes(item.key)).map(item => item.group).filter(Boolean))];
       snapshot.querySelector(".trading-review-snapshot").innerHTML = `<h4>${esc(row.label)}</h4><p>${result.start}—${result.end} · ${parameters.periodNames[result.period]}</p><dl><dt>初始资金 / 单次仓位</dt><dd>${fmt(strategy.capital, "元")} / ${fmt(strategy.position, "%")}</dd><dt>每次费率 / 单边滑点</dt><dd>${fmt(strategy.costs.fee, "%")} / ${fmt(strategy.costs.slippage, "%")}</dd><dt>买入条件</dt><dd>${esc(rule("entry"))}</dd><dt>卖出条件</dt><dd>${esc(rule("exit"))}</dd><dt>止盈 / 止损 / 最长持有</dt><dd>${fmt(strategy.risk.takeProfit, "%")} / ${fmt(strategy.risk.stopLoss, "%")} / ${strategy.risk.maxBars ?? "—"}根</dd><dt>量价退出</dt><dd>${esc(["takeEvents", "stopEvents"].map(side => (side === "takeEvents" ? "止盈：" : "止损：") + (strategy.risk[side].types.map(type => engine.volumeEventNames[type]).join("、") || "未启用") + (strategy.risk[side].mode === "all" ? "（全部满足）" : "（任一满足）")).join("；"))}</dd><dt>百分比与量价组合</dt><dd>${strategy.risk.eventRelation === "all" ? "共同触发" : "任一触发"}；均量 ${strategy.risk.volumePeriod}日 / 天地量 ${strategy.risk.volumeRecordPeriod}日；放量 ${strategy.risk.volumeMultiplier}倍 / 缩量 ${strategy.risk.shrinkMultiplier}倍</dd>${Object.values(result.referenceMeta?.sources || {}).map(source => `<dt>参考行情</dt><dd>${esc(source.name || "—")} · ${esc(source.id || "个股日线")} · ${esc(source.signature || "—")}</dd>`).join("")}${groups.map(group => `<dt>${esc(parameters.definitions[group].label)} · ${parameters.periodNames[engine.groupPeriod(group, result.period)] || "不支持"}参数</dt><dd>${esc(parameters.summary(group, resolved[group]))}</dd>`).join("")}</dl><p class="section-note">该快照对应已运行结果，查看不会更改右侧配置。</p>`;
+      for (const group of groups) if (parameters.definitions[group].note) snapshot.querySelector(".trading-review-snapshot").insertAdjacentHTML("beforeend", `<p class="section-note">${esc(parameters.definitions[group].note)}</p>`);
+      if (row.optimizationResult.riskOptimization) {
+        const options = row.optimizationResult.riskOptimization, range = value => value.enabled ? `${fmt(value.min, "%")}—${fmt(value.max, "%")}，步长${fmt(value.step, "%")}` : "未启用（同时关闭此侧量价条件）";
+        snapshot.querySelector(".trading-review-snapshot").insertAdjacentHTML("beforeend", `<dl><dt>止损搜索范围</dt><dd>${range(options.stopLossRange)}</dd><dt>止盈搜索范围</dt><dd>${range(options.takeProfitRange)}</dd></dl><p class="section-note">${esc(viewTitle(row))}；完整回测区间收益最高，搜索${options.tested}组；收益相同时依次优先较低回撤、止损和止盈。查看不会更改右侧草稿。</p>`);
+      }
       open(snapshot, event.currentTarget);
-    });
+    }
+    viewed.querySelector("button").addEventListener("click", showSnapshot);
+    toolbar.querySelector(".trading-result-parameters").addEventListener("click", showSnapshot);
     render();
     const typeResize = typeof ResizeObserver === "function" ? new ResizeObserver(revealType) : null;
     if (typeResize) for (const root of [toolbar, chooser]) typeResize.observe(root.querySelector(".trading-type-filters"));
@@ -206,7 +286,10 @@
     return {
       setActive(value) { active = value; mount(); if (value) revealType(); else { chooser.close(); snapshot.close(); } },
       setRunning(value) { running = value; renderWindow(); if (chooser.open) renderChoices(); },
-      show(result) { selectedId = register(result).id; render(); },
+      show(result) {
+        const parent = rows.find(row => row.result.riskOptimization?.baselineResult === result);
+        selectedId = parent ? parent.id + ":without" : register(result).id; render();
+      },
       addResults(values, { prioritize = false } = {}) {
         const added = [...new Set(values.map(row => register(row.result, row.label)))];
         if (prioritize) { const included = new Set(added); rows = [...added, ...rows.filter(row => !included.has(row))]; }
@@ -216,6 +299,7 @@
       syncWindow: renderWindow,
       syncMarkerStyle,
       getDisplay: () => ({ ...display }),
+      getRiskComparison: () => current()?.optimizationResult.riskOptimization ? current().optimizationResult : null,
       dispose() { typeResize?.disconnect(); window.removeEventListener("resize", revealType); toolbar.remove(); viewed.remove(); chooser.remove(); snapshot.remove(); }
     };
   }

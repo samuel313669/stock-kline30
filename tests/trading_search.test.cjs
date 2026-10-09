@@ -108,6 +108,11 @@ test('ranking uses only training summaries, returns separate validation and repl
     const training = engine.runBacktest({ ...settings, bars: bars.slice(0, 126), strategy: row.strategy, start: result.training.start, end: result.training.end });
     const validation = engine.runBacktest({ ...settings, strategy: row.strategy, start: result.validation.start, end: result.validation.end });
     assert.deepEqual(row.train, training.summary); assert.deepEqual(row.validation, validation.summary);
+    for (const [summary, first, last] of [[row.train, bars[0], bars[125]], [row.validation, bars[126], bars.at(-1)]]) {
+      const expected = (last.c / (first.o * (1 + row.strategy.costs.slippage / 100) * (1 + row.strategy.costs.fee / 100)) - 1) * 100;
+      assert.ok(Math.abs(summary.benchmarkReturn - expected) < 1e-8);
+      assert.equal(summary.excessReturn, summary.totalReturn - summary.benchmarkReturn);
+    }
     assert.ok(validation.trades.every(trade => trade.buyIndex >= 126));
   }
 });
@@ -321,9 +326,9 @@ test('worker search reports progress and returns the same ranking as the shared 
 
 test('batch execution evaluates every original strategy over the full selected range and never hides idle strategies', () => {
   const settings = input({ minimumTrades: 1000, maximumDrawdown: .001 }), result = engine.runBatch(settings);
-  assert.equal(result.kind, 'batch'); assert.equal(result.tested, 35); assert.equal(result.rows.length, 35);
-  assert.equal(result.rows.filter(row => row.source === '模板').length, 34);
-  assert.equal(new Set(result.rows.map(row => row.name)).size, 34);
+  assert.equal(result.kind, 'batch'); assert.equal(result.tested, Object.keys(engine.templateNames).length + 1); assert.equal(result.rows.length, Object.keys(engine.templateNames).length + 1);
+  assert.equal(result.rows.filter(row => row.source === '模板').length, Object.keys(engine.templateNames).length);
+  assert.equal(new Set(result.rows.map(row => row.name)).size, Object.keys(engine.templateNames).length);
   for (const row of result.rows) {
     const replay = engine.runBacktest({ ...settings, strategy: row.strategy });
     assert.deepEqual(row.full, replay.summary);
@@ -333,7 +338,7 @@ test('batch execution evaluates every original strategy over the full selected r
   }
   const noMovement = bars.map(bar => ({ ...bar, o: 20, h: 20, l: 20, c: 20, v: 1000 }));
   const flat = engine.runBatch({ ...settings, bars: noMovement });
-  assert.equal(flat.rows.length, 35); assert.ok(flat.rows.some(row => row.full.closedTrades === 0 && row.full.winRate === null));
+  assert.equal(flat.rows.length, Object.keys(engine.templateNames).length + 1); assert.ok(flat.rows.some(row => row.full.closedTrades === 0 && row.full.winRate === null));
   const messages = [], context = vm.createContext({ postMessage: message => messages.push(message) }); context.self = context;
   context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
@@ -344,8 +349,8 @@ test('batch execution evaluates every original strategy over the full selected r
 
 test('direction batch pairs every original with swapped rules using the same range, settings and worker calculations', () => {
   const settings = { ...input(), includeReverse: true }, snapshot = JSON.stringify(settings), result = engine.runBatch(settings);
-  assert.equal(result.includeReverse, true); assert.equal(result.tested, 70); assert.deepEqual(result.directionSkipped, []);
-  assert.equal(new Set(result.rows.map(row => row.id)).size, 70);
+  assert.equal(result.includeReverse, true); assert.equal(result.tested, (Object.keys(engine.templateNames).length + 1) * 2); assert.deepEqual(result.directionSkipped, []);
+  assert.equal(new Set(result.rows.map(row => row.id)).size, (Object.keys(engine.templateNames).length + 1) * 2);
   for (const reverse of result.rows.filter(row => row.direction === 'reverse')) {
     const original = result.rows.find(row => row.id === reverse.pairId);
     assert.equal(original.direction, 'original'); assert.match(reverse.name, / · 反向$/);
@@ -367,12 +372,12 @@ test('direction batch keeps original no-exit strategies, explains missing revers
   const settings = input(), saved = engine.template('ema'); settings.strategy.exit.conditions = []; saved.exit.conditions = [];
   saved.name = '长'.repeat(50);
   const result = engine.runBatch({ ...settings, saved: [saved], includeReverse: true });
-  assert.equal(result.tested, 70); assert.equal(result.directionSkipped.length, 2);
+  assert.equal(result.tested, (Object.keys(engine.templateNames).length + 1) * 2); assert.equal(result.directionSkipped.length, 2);
   assert.ok(result.directionSkipped.every(row => row.reason.includes('没有卖出条件')));
   for (const row of result.directionSkipped) assert.ok(result.rows.some(candidate => candidate.id === row.id && candidate.direction === 'original'));
   saved.exit = engine.template('ema').exit;
   const complete = engine.runBatch({ ...settings, saved: [saved], includeReverse: true });
-  assert.equal(complete.tested, 71); assert.ok(complete.rows.every(row => row.strategy.name.length <= 50));
+  assert.equal(complete.tested, (Object.keys(engine.templateNames).length + 1) * 2 + 1); assert.ok(complete.rows.every(row => row.strategy.name.length <= 50));
   assert.throws(() => engine.runBatch({ ...settings, includeReverse: 'true' }), /方向测试选项无效/);
 });
 
@@ -395,6 +400,6 @@ test('direction results keep each original before its reverse and rank pairs by 
       assert.equal(pair[0].direction, 'original');
       assert.equal(pair.length, pair[0].strategy.exit.conditions.length ? 2 : 1);
     }
-    assert.equal(pairs.size, 37); assert.equal(result.tested, 73);
+    assert.equal(pairs.size, Object.keys(engine.templateNames).length + 3); assert.equal(result.tested, (Object.keys(engine.templateNames).length + 3) * 2 - 1);
   }
 });

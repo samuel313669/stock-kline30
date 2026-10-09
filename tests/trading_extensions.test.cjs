@@ -136,13 +136,13 @@ test('weekly and monthly reference bars are unavailable until the next calendar 
 test('reference failures skip only dependent templates, never fabricate zero-profit runs and preserve nullable baseline', () => {
   const bars = barsFor(Array.from({ length: 90 }, (_, i) => 10 + Math.sin(i / 3))), strategy = engine.template('indexResonance');
   const result = engine.runBatch({ bars, strategy, includeReverse: true });
-  assert.equal(result.skipped.length, 3); assert.equal(result.baseline, null); assert.equal(result.tested, 64);
+  assert.equal(result.skipped.length, 3); assert.equal(result.baseline, null); assert.equal(result.tested, (Object.keys(engine.templateNames).length - 2) * 2);
   assert.ok(!result.rows.some(row => engine.referenceRequirements(row.strategy).length));
   assert.throws(() => engine.runBacktest({ bars, strategy }), /大盘/);
   assert.throws(() => engine.runSearch({ bars, strategy }), /先选择可运行/);
   const data = referenceDataFor(bars); data.references.industry = { bars: [], error: '行业未下载' };
   const partial = engine.runBatch({ bars, strategy: engine.template(), referenceData: data });
-  assert.equal(partial.skipped.length, 1); assert.equal(partial.rows.length, 34);
+  assert.equal(partial.skipped.length, 1); assert.equal(partial.rows.length, Object.keys(engine.templateNames).length);
   const month = engine.runBatch({ bars, strategy: engine.template(), period: 'month', referenceData: referenceDataFor(bars) });
   assert.equal(month.skipped.length, 1); assert.match(month.skipped[0].reason, /月线/);
 });

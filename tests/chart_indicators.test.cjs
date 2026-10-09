@@ -32,7 +32,7 @@ const candle = (c, v = 100) => ({ h: c, l: c, c, v });
 test('marker classes migrate legacy styles, preserve fixed statistics and validate independent overrides', () => {
   const legacy = { ...legacySettings(), markerStyle: 'triangle' };
   const migrated = indicators.normalizeSettings(legacy);
-  assert.deepEqual(migrated.markerStyles, { index: 'triangle', industry: 'triangle', indicator: 'triangle', signal: 'triangle', trade: 'triangle', statisticsRecords: 'line', statisticsBreadth: 'line' });
+  assert.deepEqual(migrated.markerStyles, { index: 'triangle', industry: 'triangle', indicator: 'triangle', signal: 'triangle', trade: 'triangle', statisticsRecords: 'line', statisticsBreadth: 'line', stockEvent: 'arrow' });
   assert.equal(indicators.sharedMarkerStyle(migrated), 'mixed');
   const overrides = { industry: 'line', statistics: 'triangle' };
   const mixed = indicators.normalizeSettings({ ...legacy, markerStyles: overrides });
@@ -50,7 +50,7 @@ test('marker classes migrate legacy styles, preserve fixed statistics and valida
   overrides.industry = 'triangle';
   assert.equal(mixed.markerStyles.industry, 'line', 'normalized preferences own their map');
   assert.deepEqual(indicators.normalizeSettings(mixed), mixed);
-  assert.equal(indicators.sharedMarkerStyle(indicators.defaults()), 'line');
+  assert.equal(indicators.sharedMarkerStyle(indicators.defaults()), 'mixed');
   for (const markerStyles of [null, [], 'line', { industry: 'mixed' }, { unknown: 'line' }, { statistics: null }, { statisticsRecords: 'mixed' }, { statisticsBreadth: null }]) {
     assert.throws(() => indicators.normalizeSettings({ ...legacy, markerStyles }), /分类事件标记样式/);
   }

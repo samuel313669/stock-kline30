@@ -35,7 +35,7 @@
   const eventTypes = { high: "新高", low: "新低", volumeHigh: "天量", volumeLow: "地量", golden: "金叉", dead: "死叉", overbought: "超买", oversold: "超卖" };
   const eventDefaults = () => ({ enabled: false, metric: "record:20", lookbacks: [5, 20, 60], types: Object.keys(eventTypes) });
   const markerKinds = { index: "参考指数", industry: "行业", indicator: "指标事件", signal: "回测收盘信号", trade: "成交买卖点",
-    statisticsRecords: "统计新高新低", statisticsBreadth: "统计多头空头" };
+    statisticsRecords: "统计新高新低", statisticsBreadth: "统计多头空头", stockEvent: "个股事件" };
   const markerStyleNames = { triangle: "三角", line: "竖线", circle: "圆点", diamond: "菱形", square: "方块", arrow: "箭头", bar: "短柱" };
   const markerStyleOptions = (mixed = false) => (mixed ? '<option value="mixed" disabled>按分类设置</option>' : "")
     + Object.entries(markerStyleNames).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
@@ -44,6 +44,7 @@
       const records = markerStyleFor(settings, "statisticsRecords"), breadth = markerStyleFor(settings, "statisticsBreadth");
       return records === breadth ? records : "mixed";
     }
+    if (kind === "stockEvent") return settings.markerStyles?.stockEvent ?? "arrow";
     return settings.markerStyles?.[kind] ?? (kind === "statisticsRecords" || kind === "statisticsBreadth"
       ? settings.markerStyles?.statistics ?? "line" : settings.markerStyle ?? "line");
   }

@@ -59,6 +59,7 @@
   let marketStatistics = null;
   let indicatorStatistics = null;
   let chartStatisticsMarkers = null;
+  let stockEventMarkers = null;
   let chartMarkers = null;
   let statisticsTab = "slots";
   try { if (localStorage.getItem("kline30.statistics-tab.v1") === "indicators") statisticsTab = "indicators"; } catch { }
@@ -432,12 +433,17 @@
         color: markerSourceColor(layer.source), title: date + " · " + marker.sources.map(markerSourceText).join("；") + " · " + referenceLayerBasis(layer) }));
     });
   }
-  function comparisonMarkers(context) {
+  function comparisonMarkers(context, highlighted, information) {
     const view = app.querySelector(".stock-view"), stock = view?.stockData;
     if (!stock || stock.key !== context.stockKey || view.getComparisonContext().period !== context.period) return [];
     const dates = new Map(); context.timeline.forEach((at, index) => { const date = at.slice(0, 10); if (!dates.has(date)) dates.set(date, index); });
     const markers = referenceMarkersForDates(stock, context.period, [...dates.keys()]).map(marker => ({ ...marker, index: dates.get(marker.date),
       kind: marker.sourceType, style: indicators.markerStyleFor(chartSettings, marker.sourceType) }));
+    if (information?.key === highlighted) {
+      const bars = (context.fullTimeline || context.timeline).map(at => information.byAt.get(at) || null);
+      markers.push(...(stockEventMarkers?.getMarkers(highlighted, bars) || []).map(marker => ({ ...marker,
+        index: context.timeline.indexOf(marker.at), title: `个股事件 ${information.name} ${highlighted}：` + marker.title })).filter(marker => marker.index >= 0));
+    }
     const settings = chartStatisticsMarkers?.getSettings();
     if (!settings?.enabled) return markers;
     const markedDates = new Set();
@@ -456,6 +462,9 @@
     return markers;
   }
   function comparisonMarkerShape(marker, options) {
+    if (marker.kind === "stockEvent") return indicators.eventShape(marker.style, { ...options,
+      x: options.x + (marker.up ? -1 : 1) * Math.min(4, options.slotWidth * .2),
+      y: marker.up ? options.bottom - 12 : options.top + 12, size: 6, up: marker.up, color: marker.color });
     if (["index", "industry"].includes(marker.kind)) return indicators.referenceEventShape(marker.style, { ...options,
       change: marker.change, color: marker.color, up: marker.up, sourceType: marker.kind });
     const offset = Math.min(["line", "bar"].includes(marker.style) ? 2 : 5, options.slotWidth * .25);
@@ -904,6 +913,7 @@
     mountLayoutControls();
     closeMobileSidebar();
     renderNavigation();
+    stockEventMarkers?.contextChanged();
     queuePreferenceSave();
     return selection;
   }
@@ -942,6 +952,7 @@
       }
     }
     app.setAttribute("aria-busy", "true");
+    stockEventMarkers?.contextChanged();
     stockComparison?.waitForContext();
     if (retainedView) for (const node of retainedView.children) if (!node.matches(".stock-heading")) node.inert = true;
     stockLoadToast.setAttribute("role", "status"); stockLoadToast.dataset.state = "loading";
@@ -1020,7 +1031,7 @@
       return false;
     } finally {
       cancelLoadingTimer(); signal.removeEventListener("abort", cancelLoadingTimer);
-      if (version === selectionVersion) { if (retainedView) for (const node of retainedView.children) node.inert = false; app.setAttribute("aria-busy", "false"); tradingSystem?.setLoading(false); mountLayoutControls(); stockComparison?.contextChanged(); if (activeView === "comparison") document.title = "股票对比 · K线研究台"; }
+      if (version === selectionVersion) { if (retainedView) for (const node of retainedView.children) node.inert = false; app.setAttribute("aria-busy", "false"); tradingSystem?.setLoading(false); mountLayoutControls(); stockComparison?.contextChanged(); stockEventMarkers?.contextChanged(refresh); if (activeView === "comparison") document.title = "股票对比 · K线研究台"; }
     }
   }
 
@@ -1231,6 +1242,14 @@
         card.querySelector(".chart-reference-controls").append(statisticsButton);
       }
       syncStatisticsStatus();
+      let eventsButton = card.querySelector("[data-chart-stock-events]");
+      if (!eventsButton) {
+        eventsButton = document.createElement("button"); eventsButton.type = "button"; eventsButton.className = "btn";
+        eventsButton.setAttribute("data-chart-stock-events", ""); eventsButton.textContent = "个股事件";
+        eventsButton.addEventListener("click", () => stockEventMarkers?.toggle());
+        card.querySelector(".chart-reference-controls").append(eventsButton);
+      }
+      eventsButton.setAttribute("aria-pressed", String(stockEventMarkers?.getSettings().enabled ?? true));
       for (const button of card.querySelectorAll("[data-chart-references]")) {
         const enabled = visibility[button.dataset.chartReferences];
         button.setAttribute("aria-pressed", String(enabled));
@@ -1463,7 +1482,8 @@
     card.getComparisonContext = () => {
       const range = getDateWindow();
       const timeline = bars.filter(bar => bar.date >= range.start && bar.date <= range.end && selected.has(bar.time)).map(bar => bar.date + " " + bar.time);
-      return { stockKey: stock.key, stockName: stock.name, period, periodLabel: PERIODS[period], adjust: adjustment, timeline };
+      return { stockKey: stock.key, stockName: stock.name, period, periodLabel: PERIODS[period], adjust: adjustment, timeline,
+        fullTimeline: bars.filter(bar => selected.has(bar.time)).map(bar => bar.date + " " + bar.time) };
     };
     card.setDateWindow = (start, count) => {
       const nextCount = Math.max(1, Math.min(dates.length, Math.round(count)));
@@ -1729,7 +1749,7 @@
         range.title = "当前窗口：" + rangeText;
       }
       card.dataset.windowStart = startDate; card.dataset.windowEnd = windowDates.at(-1);
-      if (app.querySelector(".stock-view") === card) chartMarkers.setDateRange(getDateWindow());
+      if (app.querySelector(".stock-view") === card) { chartMarkers.setDateRange(getDateWindow()); stockEventMarkers?.contextChanged(); }
       if (windowChanged && app.querySelector(".stock-view") === card) tradingSystem?.syncDateWindow();
       if (windowChanged) dailyReturns.setWindow(longPeriod && stock.dailyBars ? stock.dailyBars.filter(bar => bar.date >= startDate && bar.date <= windowDates.at(-1)).map(bar => bar.date) : windowDates);
       slider.max = maxStart;
@@ -2241,6 +2261,27 @@
           ? sub.topSummary ? " · 当前窗口无符合Top筛选及阈值的数据，可调整条件或清除过滤" : " · 当前窗口数据均未达到阈值，可降低阈值或清除过滤" : " · 前收或行情缺失，无法计算涨跌幅及振幅"
           : sub.id === "amount" ? " · 成交额数据缺失，请刷新行情或补充本地数据" : sub.id === "rangeReturn" ? " · 昨收缺失或历史样本不足" : " · 样本不足，等待更多有效K线"));
       if (!visible.length) el("text", { x: W / 2, y: PT + priceH / 2, "text-anchor": "middle", class: "axis-text" }, "所有K线已隐藏，请选择时段或点击“全部显示”");
+      const stockEventsGroup = el("g", { "data-stock-events-layer": "" }, undefined, "stock-events:layer");
+      for (const marker of stockEventMarkers?.getMarkers(stock.key, bars) || []) {
+        const bar = bars[marker.index];
+        if (!bar || bar.i < firstIndex || bar.i > windowBars.at(-1).i || !selected.has(bar.time)) continue;
+        const mx = x(bar.i) + (marker.up ? -1 : 1) * Math.min(4, slot * .2);
+        const my = Math.max(PT + 8, Math.min(PT + priceH - 8, py(marker.up ? bar.l : bar.h) + (marker.up ? 12 : -12)));
+        const identity = marker.at + ":" + marker.direction;
+        const group = el("g", { "data-stock-event-at": marker.at, "data-stock-event-index": bar.i,
+          "data-stock-event-id": marker.events[0].id, "data-stock-event-direction": marker.direction,
+          "aria-label": marker.title + " · 点击纠正事件" }, undefined, "stock-events:group:" + identity, stockEventsGroup);
+        const shape = indicators.eventShape(marker.style, { x: mx, y: my, top: PT, bottom: PT + priceH,
+          size: 6, slotWidth: slot, up: marker.up, color: marker.color });
+        if (!shape) continue;
+        el(shape.tag, { ...shape.attrs, "data-event-style": marker.style, "pointer-events": "none" }, undefined, "stock-events:shape:" + identity + ":" + marker.style, group);
+        el("rect", { x: mx - Math.max(6, slot * .25), y: marker.style === "line" ? PT : my - 10,
+          width: Math.max(12, slot * .5), height: marker.style === "line" ? priceH : 20, fill: "transparent", class: "stock-event-hit" }, undefined, "stock-events:hit:" + identity, group);
+        el("title", {}, marker.title, "stock-events:title:" + identity, group);
+        const badge = (marker.events.some(event => event.major) ? "重" : "") + (marker.events.length > 1 ? marker.events.length : "");
+        if (badge && slot >= 16) el("text", { x: mx + 7, y: my + 3, fill: marker.color, "font-size": 10, "pointer-events": "none" }, badge, "stock-events:count:" + identity, group);
+      }
+      svg.appendChild(stockEventsGroup);
       dateCursor = el("g", { class: "chart-date-cursor", display: "none", "pointer-events": "none" }, undefined, "cursor:group");
       cursorLine = el("line", { class: "chart-date-cursor-line", y1: PT, y2: H - PB }, undefined, "cursor:line", dateCursor);
       cursorBackground = el("rect", { class: "chart-date-cursor-background", y: H - PB + 3, width: 128, height: 24, rx: 4 }, undefined, "cursor:background", dateCursor);
@@ -2340,7 +2381,9 @@
       const closeButton = cursorKeyboard ? '<button class="btn tooltip-close" type="button" aria-label="关闭K线游标" title="关闭游标（Esc）">×</button>' : "";
       const statisticsPoint = chartStatisticsMarkers?.snapshot(bar.date, bar.time, period);
       const statisticsTip = statisticsPoint ? '<br><span class="statistics-marker-tip">' + chartStatisticsMarkers.lines(statisticsPoint).map(escapeHTML).join("<br>") + "</span>" : "";
-      const candleTip = `开 ${bar.o.toFixed(2)}　高 ${bar.h.toFixed(2)}<br>低 ${bar.l.toFixed(2)}　收 ${bar.c.toFixed(2)}<br>${yesterday}${colorBasis}<br>本根涨跌 ${signed((bar.c - bar.o) / bar.o * 100)}%　量 ${fmtVol(bar.v)} 股${indicatorTip}${recordTip}${reference}${statisticsTip}`;
+      const eventLines = stockEventMarkers?.lines(stock.key, bars, bar.date + " " + bar.time) || [];
+      const eventTip = eventLines.length ? '<br><span class="stock-event-tip">个股事件：' + eventLines.map(escapeHTML).join("<br>") + "</span>" : "";
+      const candleTip = `开 ${bar.o.toFixed(2)}　高 ${bar.h.toFixed(2)}<br>低 ${bar.l.toFixed(2)}　收 ${bar.c.toFixed(2)}<br>${yesterday}${colorBasis}<br>本根涨跌 ${signed((bar.c - bar.o) / bar.o * 100)}%　量 ${fmtVol(bar.v)} 股${indicatorTip}${recordTip}${reference}${statisticsTip}${eventTip}`;
       tip.innerHTML = `<div class="tooltip-heading"><b>${stock.periodStarts[bar.date] ? stock.periodStarts[bar.date] + " — " : ""}${bar.date} ${bar.time} · ${periodLabel}</b>${closeButton}</div><div class="tooltip-content">${tradeTip}${tradeTip ? '<details class="trading-trade-candle-details"><summary>K线、指标与竖线</summary>' + candleTip + '</details>' : candleTip}</div>`;
       if (resetTooltipScroll) tip.scrollTop = 0;
       tip.dataset.pinned = String(cursorKeyboard);
@@ -2350,6 +2393,11 @@
     }
     svg.addEventListener("mouseleave", () => { if (!cursorKeyboard) hideChartCursor(); });
     svg.addEventListener("click", event => {
+      const stockEvent = event.target.closest("[data-stock-event-id]");
+      if (stockEvent && !drag?.active) {
+        cursorKeyboard = true; showChartCursor(bars[Number(stockEvent.dataset.stockEventIndex)], event);
+        stockEventMarkers.open(stockEvent.dataset.stockEventId); return;
+      }
       const marker = event.target.closest("[data-trading-marker], [data-trading-return]");
       if (marker && !drag?.active) {
         cursorKeyboard = true; showChartCursor(bars[Number(marker.dataset.tradingIndex)], event);
@@ -2664,10 +2712,11 @@
     getChartWindow: () => app.querySelector(".stock-view")?.getDateWindow?.(),
     getControls: () => ({ ...app.querySelector(".stock-view")?.getComparisonControls?.(), periods: PERIODS, period: timeframe,
       loading: app.getAttribute("aria-busy") === "true", adjust: adjustment,
-      markerVisibility: { ...chartMarkers?.getSettings().visibility, statistics: chartStatisticsMarkers?.getSettings().enabled } }),
+      markerVisibility: { ...chartMarkers?.getSettings().visibility, statistics: chartStatisticsMarkers?.getSettings().enabled,
+        stockEvents: stockEventMarkers?.getSettings().enabled ?? true } }),
     sortRoot: document.getElementById("comparison-sort"),
     onRankingChange: () => { if (activeView !== "comparison") return; renderNavigation(); document.querySelector(".list-caption > span:last-child").textContent = stockComparison.getSortLabel(); },
-    onMarkerToggle: group => { if (group === "statistics") chartStatisticsMarkers.setEnabled(!chartStatisticsMarkers.getSettings().enabled); else chartMarkers.setVisibility({ [group]: !chartMarkers.getSettings().visibility[group] }); },
+    onMarkerToggle: group => { if (group === "stockEvents") stockEventMarkers.toggle(); else if (group === "statistics") chartStatisticsMarkers.setEnabled(!chartStatisticsMarkers.getSettings().enabled); else chartMarkers.setVisibility({ [group]: !chartMarkers.getSettings().visibility[group] }); },
     onPeriodChange: changeTimeframe,
     onPresetChange: count => app.querySelector(".stock-view")?.setComparisonPreset?.(count),
     onRefreshReference: async () => {
@@ -2687,7 +2736,9 @@
     getMarkers: comparisonMarkers, getMarkerShape: comparisonMarkerShape,
     onOpenMarkers: () => { selectToolTab("references"); if (narrowLayout) openMobileSidebar("right"); else if (!sidebarVisibility.right) toggleSidebar("right"); },
     onOpenInformation: () => { selectToolTab("information"); if (narrowLayout) openMobileSidebar("right"); else if (!sidebarVisibility.right) toggleSidebar("right"); },
-    onHighlight: key => { comparisonStockKey = key; renderNavigation(); queuePreferenceSave(); },
+    onHighlight: key => { comparisonStockKey = key; renderNavigation(); queuePreferenceSave(); stockEventMarkers?.contextChanged(); },
+    onInformationChange: () => stockEventMarkers?.updateView(),
+    onEventMarker: marker => stockEventMarkers?.open(marker.events[0].id),
     onAdjustWindow: () => showView("chart") });
   marketStatistics = window.createMarketStatistics({
     root: document.getElementById("market-statistics"), request: requestData,
@@ -2717,6 +2768,23 @@
     getContext: () => ({ period: timeframe, adjustment, settings: chartSettings }),
     onChange: () => { app.querySelector(".stock-view")?.syncReferenceMarkers?.(); stockComparison?.markersChanged(); },
     onStatus: () => app.querySelector(".stock-view")?.syncStatisticsStatus?.(), onMarkerStyle: setMarkerStyle, escapeHTML });
+  const stockEventRoot = document.createElement("section");
+  document.getElementById("chart-reference-markers").prepend(stockEventRoot);
+  stockEventMarkers = window.createStockEventMarkers({ root: stockEventRoot,
+    request: window.KlineRequests.createClient({ base: API_BASE, timeout: 45000, concurrency: 2 }).request,
+    getContext: () => {
+      const view = app.querySelector(".stock-view"), range = view?.getDateWindow?.();
+      if (app.getAttribute("aria-busy") === "true" || !range?.start || activeView === "statistics") return null;
+      const key = activeView === "comparison" ? stockComparison.getHighlighted() : view.stockData.key;
+      const stock = stocks.find(row => row.key === key); if (!stock) return null;
+      return { key, name: stock.name, start: range.labelStart || range.start, end: range.end, period: timeframe, view: activeView };
+    },
+    getBars: key => activeView === "comparison" ? stockComparison.getEventBars(key)
+      : app.querySelector(".stock-view")?.stockData.key === key ? app.querySelector(".stock-view").stockData.bars : [],
+    getStyle: () => indicators.markerStyleFor(chartSettings, "stockEvent"), onStyle: value => setMarkerStyle(value, "stockEvent"),
+    onChange: () => { app.querySelector(".stock-view")?.syncReferenceMarkers?.(); stockComparison?.markersChanged(); },
+    onOpen: () => { selectToolTab("references"); if (narrowLayout) openMobileSidebar("right"); else if (!sidebarVisibility.right) toggleSidebar("right"); },
+    onLocate: at => { if (activeView === "comparison") stockComparison.focusTime(at); else app.querySelector(".stock-view")?.focusTime?.(at); } });
   const chartSettingsRoot = document.getElementById("chart-indicators");
   const mainLabels = { none: "纯K线", sma: "MA", ema: "EMA", wma: "WMA", gmma: "顾比均线", regression: "线性回归", boll: "布林带",
     bbi: "BBI", hma: "HMA", dema: "DEMA", tema: "TEMA", donchian: "唐奇安通道", chipCost: "筹码成本", vwma: "VWMA" };
@@ -2752,7 +2820,7 @@
       <label class="indicator-picker">指标<select class="indicator-event-metric" aria-label="事件标记指标"></select></label>
       <fieldset><legend>事件类型</legend>${Object.entries(indicators.eventTypes).map(([key, label]) => `<label><input type="checkbox" class="indicator-event-type" data-event-type="${key}">${label}</label>`).join("")}</fieldset>
       <fieldset><legend>突破比较窗口（当前周期K线）</legend>${Object.keys(indicators.recordOpacities).map(n => `<label><input type="checkbox" class="indicator-event-lookback" value="${n}">${n}根</label>`).join("")}</fieldset>
-      <p class="section-note">七类样式可单独设置，也可统一修改。统计新高新低与多头空头分别设置样式，保留左右两组配色，零差仍显示顶部2px灰线。指标事件采用统计页规则与已应用参数，缩放不改变计算。</p>
+      <p class="section-note">八类样式可单独设置，也可统一修改。统计新高新低与多头空头分别设置样式，保留左右两组配色，零差仍显示顶部2px灰线。指标事件采用统计页规则与已应用参数，缩放不改变计算。</p>
     </details>
     <details class="cost-settings"><summary>筹码与成本 · 本地估算</summary>
       <label><input class="cost-overlay-toggle" type="checkbox" data-overlay="chipCost">筹码成本线</label>
@@ -2905,7 +2973,7 @@
       try { localStorage.setItem(INDICATORS_KEY, JSON.stringify(next)); status.textContent = message; }
       catch { status.textContent = "浏览器无法保存，图表设置仅在本次打开页面内保留。"; }
       renderChartSettings(syncParameters); syncChipCosts(); app.querySelector(".stock-view")?.syncReferenceMarkers?.();
-      chartMarkers.syncMarkerStyle(); chartStatisticsMarkers?.syncMarkerStyle(); tradingSystem?.syncMarkerStyle(); stockComparison?.markersChanged();
+      chartMarkers.syncMarkerStyle(); chartStatisticsMarkers?.syncMarkerStyle(); stockEventMarkers?.syncStyle(); tradingSystem?.syncMarkerStyle(); stockComparison?.markersChanged();
       return true;
     } catch (error) { status.textContent = error.message; return false; }
   }
@@ -3079,6 +3147,7 @@
         referenceMarkers: chartMarkers.getSettings(), dailyThresholds: window.dailyReturnStats.getSettings(), statistics: marketStatistics.captureState(activeView === "statistics" && statisticsTab === "slots"),
         statisticsTab, indicatorStatistics: indicatorStatistics.captureState(),
         statisticsMarkers: chartStatisticsMarkers.getSettings(),
+        stockEventMarkers: stockEventMarkers.getSettings(),
         ...(activeView === "trading" ? { trading: tradingSystem.capture() } : {}) };
     },
     async validate(value) {
@@ -3104,6 +3173,7 @@
       if (value.chart.indicators !== undefined) indicators.normalizeSettings(value.chart.indicators);
       if (value.indicatorStatistics !== undefined) indicatorStatistics.validateState(value.indicatorStatistics);
       if (value.statisticsMarkers !== undefined) chartStatisticsMarkers.validateSettings(value.statisticsMarkers);
+      if (value.stockEventMarkers !== undefined) stockEventMarkers.validateSettings(value.stockEventMarkers);
       if (value.statisticsTab !== undefined && !["slots", "indicators"].includes(value.statisticsTab)) throw new Error("方案统计页签无效。");
       if (value.trading !== undefined) tradingSystem.validate(value.trading);
       if (value.chart.dailyComparison && ["a", "b"].some(key => typeof value.chart.dailyComparison[key] !== "string")) throw new Error("方案每日对比区间无效。");
@@ -3139,6 +3209,7 @@
       statisticsTab = value.statisticsTab || "slots";
       if (value.indicatorStatistics !== undefined) indicatorStatistics.restoreState(value.indicatorStatistics);
       if (value.statisticsMarkers !== undefined) chartStatisticsMarkers.restoreSettings(value.statisticsMarkers);
+      if (value.stockEventMarkers !== undefined) stockEventMarkers.restoreSettings(value.stockEventMarkers);
       await selectStock(value.stock, false, false, value.referenceMarkers !== undefined);
       if (value.trading !== undefined) tradingSystem.restore(value.trading);
       showView(value.view, { followComparisonSelection: false });

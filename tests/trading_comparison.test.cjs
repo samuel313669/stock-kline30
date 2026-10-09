@@ -57,6 +57,10 @@ test('comparison Worker reports progress and returns exactly the shared engine r
   context.onmessage({ data: { id: 18, mode: 'compare', input } });
   assert.ok(messages.some(row => row.progress?.stage === '对比回测'));
   assert.equal(messages.at(-1).id, 18);
-  assert.equal(messages.at(-1).comparison.rows.length, 34);
+  assert.equal(messages.at(-1).comparison.rows.length, Object.keys(engine.templateNames).length);
+  for (const row of messages.at(-1).comparison.rows) {
+    assert.ok(Number.isFinite(row.result.summary.excessReturn));
+    assert.equal(row.result.summary.excessReturn, row.result.summary.totalReturn - row.result.summary.benchmarkReturn);
+  }
   assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).comparison)), engine.runComparison(input));
 });

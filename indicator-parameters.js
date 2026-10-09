@@ -35,6 +35,10 @@
     chandelier: { label: "ATR吊灯线", fields: { period: field("最高价周期", 22), atrPeriod: field("ATR周期", 14), multiplier: numberField("ATR倍数", 3) } },
     pullback: { label: "缩量回踩后放量", fields: { window: field("准备状态有效期", 5), volumePeriod: field("此前均量周期", 20), near: numberField("均线下方范围%", 2, .01, 20), shrink: numberField("缩量倍数", .7, .01, .99), expand: numberField("放量倍数", 1.5, 1) } },
     squeeze: { label: "布林收窄突破", fields: { lookback: field("此前最低带宽周期", 120), window: field("准备状态有效期", 10), tolerance: numberField("最低带宽倍数", 1.2, 1), volumePeriod: field("此前均量周期", 20), expand: numberField("放量倍数", 1.2, 1) } },
+    stall: { label: "高低点停滞反转", note: "新高、新低严格比较此前N根，不含当前根，相等不归零。新低当根计数0，之后Y根不创新低，且窗口内较早高点到低点的跌幅、低点到当前收盘的反弹均达门槛才买入；任一锚点离开最近N根后失效。买入成交当根退出计数0，之后X根不创新高则卖出，创新高归零。每轮反弹只买一次，卖出后等待新的区间新低；反向互换整组条件，退出侧计数也从买入成交后开始。", fields: {
+      lookback: field("比较窗口 N", 20, { minimum: 3 }), sellWait: field("不创新高等待 X", 5), buyWait: field("不创新低等待 Y", 3),
+      minDrop: numberField("前期跌幅%", 10, 0, 99.99), minRebound: numberField("反弹幅度%", 5, 0, 1000)
+    } },
     indexTrend: { label: "大盘与行业 · 日线EMA", reference: true, fields: { fast: field("快周期", 20), slow: field("慢周期", 60) } },
     frameTrend: { label: "高一级周期 · EMA", reference: true, fields: { fast: field("快周期", 20), slow: field("慢周期", 60) } }
   };
@@ -63,6 +67,7 @@
       }
     }
     if (["macd", "indexTrend", "frameTrend"].includes(group) && result.fast >= result.slow) throw new Error(definition.label + "慢周期必须大于快周期。");
+    if (group === "stall" && result.lookback < result.buyWait + 2) throw new Error("高低点停滞反转的比较窗口N必须至少为不创新低等待Y＋2，以保留较早高点和低点。");
     return result;
   }
   function normalizeDaily(value) {
@@ -124,6 +129,7 @@
         return [key, Array.isArray(base[key]) ? base[key].map(convert) : convert(base[key])];
       }));
       if (["macd", "indexTrend", "frameTrend"].includes(group)) result[group].slow = Math.max(result[group].slow, result[group].fast + 1);
+      if (group === "stall") result[group].lookback = Math.max(result[group].lookback, result[group].buyWait + 2);
     }
     return result;
   }

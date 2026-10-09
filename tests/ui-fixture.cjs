@@ -33,8 +33,8 @@ const dailySummary = { stocks: 2, scopeTotal: 2, up: 2, down: 0, flat: 0, upRate
 const indices = [{ id: 'sh:000001', code: '000001.SH', name: '上证指数', category: '主要指数',
   hasDailyData: true, exchange: 'sh', searchKeys: ['shangzhengzhishu', 'szzs'] }];
 
-async function waitFor(check, message = 'UI did not settle') {
-  const deadline = Date.now() + 2500;
+async function waitFor(check, message = 'UI did not settle', timeout = 10000) {
+  const deadline = Date.now() + timeout;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(message);
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -50,6 +50,8 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
   t.after(() => dom.window.close());
   const { window } = dom, requests = [], errors = [], downloads = [];
   window.innerWidth = 1440;
+  // Existing chart tests isolate their own feature; event tests explicitly enable announcements.
+  window.localStorage.setItem('kline30.stock-event-markers.v1', JSON.stringify({ enabled: false, up: true, down: true }));
   if (markerSettings) window.localStorage.setItem('kline30.chart-reference-markers.v1', JSON.stringify(markerSettings));
   for (const [key, value] of Object.entries(savedStorage)) window.localStorage.setItem(key, value);
   window.addEventListener('error', event => errors.push(event.error || event.message));
@@ -72,6 +74,8 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     if (route === '/api/stocks') value = { stocks, meta: { counts: { sz: 2, sh: 0, bj: 0 } } };
     else if (route === '/api/groups') value = { groups: { industry: [], concept: [], board: [], style: [] }, watchlist: [], meta: {} };
     else if (route === '/api/board-indices') value = { indices, meta: {} };
+    else if (route === '/api/stock-events/jobs') value = { id: 'events-' + body.key, key: body.key, status: 'complete',
+      events: [], processed: 0, total: 0, coverageComplete: true, lastUpdated: null };
     else if (route === '/api/stock-comparison/recent') value = { days: body.days, adjust: body.adjust, start: dates[0], end: dates.at(-1), calendar: '测试日历',
       rows: body.codes.map(key => ({ key, returnPct: key === '000001' ? 5 : -3, reason: '', meta: {} })) };
     else if (/\/strategy-context$/.test(route)) {

@@ -7,10 +7,10 @@
   const operators = { gt: "大于", lt: "小于", gte: "大于等于", lte: "小于等于", crossUp: "上穿", crossDown: "下穿" };
   const templateNames = { ma: "均线交叉", macd: "MACD交叉", rsi: "RSI反转", breakout: "区间突破", ema: "EMA趋势", tripleMa: "三均线趋势", gmma: "顾比趋势", bbi: "BBI多空", regression: "双回归趋势", vwma: "VWMA量价趋势",
     bollBreak: "布林突破", bollReversion: "布林回归", rsiMulti: "多周期RSI", kdj: "KDJ低位交叉", dmi: "DMI趋势", cci: "CCI动量", wr: "W&R反转", roc: "ROC动量", trix: "TRIX交叉", obv: "OBV量价确认", cmf: "CMF资金趋势", mfi: "MFI反转", psy: "PSY多空", volumeBreak: "放量突破",
-    trendPullback: "趋势回踩", rsiBollReversion: "RSI＋布林反转", biasReversion: "乖离率回归", rangeMomentum: "多周期动量", volumePullback: "缩量回踩后放量", squeezeBreak: "布林收窄突破",
+    trendPullback: "趋势回踩", rsiBollReversion: "RSI＋布林反转", biasReversion: "乖离率回归", extremaStall: "高低点停滞反转", rangeMomentum: "多周期动量", volumePullback: "缩量回踩后放量", squeezeBreak: "布林收窄突破",
     supertrend: "Supertrend趋势", chandelierBreak: "突破＋ATR吊灯线退出", indexResonance: "大盘／行业共振", timeframeResonance: "多周期趋势共振" };
   const templateGroups = { "均线与趋势": ["ma", "ema", "tripleMa", "gmma", "bbi", "regression", "vwma"], "突破与通道": ["breakout", "bollBreak", "volumeBreak"],
-    "交叉与动量": ["macd", "dmi", "cci", "roc", "trix", "psy", "rangeMomentum"], "反转与摆动": ["rsi", "rsiMulti", "bollReversion", "kdj", "wr", "mfi", "rsiBollReversion", "biasReversion"], "量价与资金": ["obv", "cmf", "volumePullback"],
+    "交叉与动量": ["macd", "dmi", "cci", "roc", "trix", "psy", "rangeMomentum"], "反转与摆动": ["rsi", "rsiMulti", "bollReversion", "kdj", "wr", "mfi", "rsiBollReversion", "biasReversion", "extremaStall"], "量价与资金": ["obv", "cmf", "volumePullback"],
     "波动与退出": ["supertrend", "chandelierBreak"], "市场与周期": ["indexResonance", "timeframeResonance"] };
   templateGroups["均线与趋势"].push("trendPullback"); templateGroups["突破与通道"].push("squeezeBreak");
   const templateDescriptions = {
@@ -24,6 +24,7 @@
     volumeBreak: "收盘突破此前20根最高价且成交量高于20根均量买入；跌破此前10根最低价卖出。",
     trendPullback: "MA20高于MA60，收盘上穿MA20买入，下穿卖出。", rsiBollReversion: "收盘上穿布林下轨且RSI14低于40买入；达到中轨或RSI达到70卖出。",
     biasReversion: "BIAS24上穿−6%买入，回到0%卖出。", rangeMomentum: "5日涨幅上穿0，且20、30日涨幅为正买入；短期下穿0或中长期转负卖出。",
+    extremaStall: "此前20日区间新低后，3日不创新低，且较早高点到低点跌幅至少10%、收盘从低点反弹至少5%买入。成交当根计数0，之后5日不创新高卖出，创新高归零；每轮反弹只买一次，卖出后等待新低。",
     volumePullback: "上升趋势中缩量回踩MA20，5日内放量上穿确认；下穿MA20卖出。", squeezeBreak: "布林带宽接近此前120日最低值，10日内放量上穿上轨；跌破中轨卖出。",
     supertrend: "ATR10×3的Supertrend方向由下转上买入，由上转下卖出。", chandelierBreak: "突破此前20日最高价买入；跌破最近22日最高价−3×ATR14卖出。吊灯线属于卖出条件。",
     indexResonance: "收盘上穿MA20，且对应大盘与行业日线EMA20高于EMA60；价格下穿或任一参考趋势转弱卖出。",
@@ -70,6 +71,7 @@
       trendPullback: [[condition("sma:0", "gt", "sma:1"), condition("price:c", "crossUp", "sma:0")], condition("price:c", "crossDown", "sma:0")],
       rsiBollReversion: [[condition("price:c", "crossUp", "boll:lower"), condition("rsi:0", "lt", 40)], [condition("price:c", "gte", "boll:middle"), condition("rsi:0", "gte", 70)]],
       biasReversion: [condition("bias:2", "crossUp", -6), condition("bias:2", "gte", 0)],
+      extremaStall: [condition("stall:buy", "gt", .5), condition("stall:sell", "gt", .5)],
       rangeMomentum: [[condition("rangeReturn:0", "crossUp", 0), condition("rangeReturn:2", "gt", 0), condition("rangeReturn:3", "gt", 0)], [condition("rangeReturn:0", "crossDown", 0), condition("rangeReturn:2", "lt", 0), condition("rangeReturn:3", "lt", 0)]],
       volumePullback: [condition("pullback:entry", "gt", .5), condition("price:c", "crossDown", "sma:0")],
       squeezeBreak: [condition("squeeze:entry", "gt", .5), condition("price:c", "lt", "boll:middle")],
@@ -82,7 +84,14 @@
       entry: { mode: "all", conditions: [pairs[kind][0]].flat() }, exit: { mode: ["rsiBollReversion", "rangeMomentum", "indexResonance", "timeframeResonance"].includes(kind) ? "any" : "all", conditions: [pairs[kind][1]].flat() },
       capital: 100000, position: 10, costs: { fee: .03, slippage: .05 }, risk: { stopLoss: null, takeProfit: null, maxBars: null, ...volumeDefaults() } };
   }
-  function normalizeStrategy(value) {
+  function normalizeStrategy(value, riskOptimization = null) {
+    if (riskOptimization != null && value) {
+      const options = normalizeRiskOptimization(riskOptimization), first = riskGrid({ ...options, riskMode: "range" })[0];
+      try { return normalizeStrategy(value); } catch { /* Range optimization replaces fixed percentages before validating again. */ }
+      value = { ...value, risk: { ...value.risk, ...first } };
+      for (const [key, threshold] of [["stopEvents", "stopLoss"], ["takeEvents", "takeProfit"]]) if (first[threshold] === null)
+        value.risk[key] = { ...(value.risk[key] || volumeDefaults()[key]), types: [] };
+    }
     if (!value || value.version !== 1 || typeof value.name !== "string" || !value.name.trim() || value.name.trim().length > 50) throw new Error("策略名称须为1—50个字符。");
     const number = (n, min, max, label, integer = false) => {
       if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n))) throw new Error(label + "无效。");
@@ -155,6 +164,8 @@
     for (const kind of ["roc", "mtm", "trix", "psy"]) for (const output of ["value", "signal"]) add(kind + ":" + output, kind.toUpperCase() + (output === "signal" ? "信号线" : p[kind].period), kind, output, null, kind, kind === "mtm" ? "元" : "%");
     add("pullback:entry", "缩量回踩后放量确认（0/1）", "pullback", "entry", null, "pullback");
     add("squeeze:entry", "布林收窄后放量突破（0/1）", "squeeze", "entry", null, "squeeze");
+    add("stall:buy", `此前${p.stall.lookback}根新低后${p.stall.buyWait}根不创新低，跌幅≥${p.stall.minDrop}%、反弹≥${p.stall.minRebound}%（0/1）`, "stall", "buy", null, "stall");
+    add("stall:sell", `${p.stall.sellWait}根不创此前${p.stall.lookback}根新高（0/1；退出从买入成交后计数）`, "stall", "sell", null, "stall");
     add("supertrend:direction", "Supertrend方向（上1／下−1）", "supertrend", "direction", null, "supertrend");
     add("supertrend:line", "Supertrend线", "supertrend", "line", null, "supertrend", "元");
     add("chandelier:line", "ATR吊灯退出线", "chandelier", "line", null, "chandelier", "元");
@@ -247,6 +258,34 @@
     if (cache.size > 64) cache.delete(cache.keys().next().value);
     return value;
   }
+  function stallHistory(bars, config) {
+    const result = { buy: [], sell: [], reboundReady: [], lowIndex: [], highIndex: [] };
+    const highs = [], lows = []; let highHead = 0, lowHead = 0, lowIndex = -1, highIndex = -1, peakIndex = -1;
+    for (const [i, bar] of bars.entries()) {
+      while (highHead < highs.length && highs[highHead] < i - config.lookback) highHead++;
+      while (lowHead < lows.length && lows[lowHead] < i - config.lookback) lowHead++;
+      const ready = i >= config.lookback;
+      if (ready && bar.h > bars[highs[highHead]].h) highIndex = i;
+      if (ready && bar.l < bars[lows[lowHead]].l) {
+        lowIndex = i;
+        // The preparation window includes this low and N-1 earlier candles.
+        // Keep this earlier high fixed; its expiry invalidates the preparation.
+        peakIndex = highs[highHead] === i - config.lookback ? highs[highHead + 1] : highs[highHead];
+      }
+      const inWindow = lowIndex >= 0 && peakIndex !== undefined && peakIndex >= i - config.lookback + 1;
+      const reboundReady = inWindow && (bars[peakIndex].h - bars[lowIndex].l) / bars[peakIndex].h * 100 + 1e-10 >= config.minDrop
+        && (bar.c / bars[lowIndex].l - 1) * 100 + 1e-10 >= config.minRebound;
+      result.reboundReady.push(ready ? Number(reboundReady) : null);
+      result.buy.push(ready ? Number(reboundReady && i - lowIndex >= config.buyWait) : null);
+      result.sell.push(ready ? Number(i - Math.max(config.lookback, highIndex) >= config.sellWait) : null);
+      result.lowIndex.push(lowIndex); result.highIndex.push(highIndex);
+      // Equal extremes retain the latest price anchor, but never reset a timer.
+      while (highs.length > highHead && bars[highs.at(-1)].h <= bar.h) highs.pop();
+      while (lows.length > lowHead && bars[lows.at(-1)].l >= bar.l) lows.pop();
+      highs.push(i); lows.push(i);
+    }
+    return result;
+  }
   function collectSeries(bars, strategy, period, prepared = null) {
     if (!prepared) strategy = normalizeStrategy(strategy);
     const issue = referenceIssue(strategy, period, prepared?.referenceData);
@@ -268,6 +307,7 @@
       else if (kind === "donchian") result[key] = memo("channel" + p.donchian.period, () => indicators.donchian(bars, p.donchian.period))[output];
       else if (["supertrend", "chandelier"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[kind]), () => kind === "supertrend" ? indicators.supertrend(bars, p[kind].period, p[kind].multiplier) : { line: indicators.chandelier(bars, p[kind].period, p[kind].atrPeriod, p[kind].multiplier) })[output];
       else if (["pullback", "squeeze"].includes(kind)) result[key] = memo(kind + JSON.stringify([p[kind], p.ma, p.boll]), () => setupSeries(bars, p, kind, period, prepared?.adjacency, memo));
+      else if (kind === "stall") result[key] = memo("stall" + JSON.stringify(p.stall), () => stallHistory(bars, p.stall))[output];
       else if (["market", "industry", "higher"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[row.group]), () => referenceSeries(bars, kind, p, period, prepared))[output];
       else if (kind === "macd") result[key] = memo(kind + JSON.stringify(p.macd), () => indicators.macd(closes, p.macd.fast, p.macd.slow, p.macd.signal))[output];
       else if (kind === "kdj") result[key] = memo(kind + JSON.stringify(p.kdj), () => indicators.kdj(bars, p.kdj.period, p.kdj.k, p.kdj.d))[output];
@@ -292,13 +332,15 @@
     const previous = slots.get(minute(bars[i - 1].time)) ?? -1, current = slots.get(minute(bars[i].time)) ?? -1;
     return bars[i - 1].date === bars[i].date ? previous >= 0 && current === previous + 1 : previous === slots.size - 1 && current === 0;
   }
-  function evaluate(side, series, bars, i, period, adjacency = null) {
+  function evaluate(side, series, bars, i, period, adjacency = null, context = null) {
     if (!side.conditions.length) return { ready: true, value: false };
+    const read = (key, index) => context && key.startsWith("stall:") ? (index === i ? context.values : context.previous)[key] : series[key][index];
     const values = side.conditions.map(row => {
-      const a = series[row.left][i], b = row.right.series ? series[row.right.series][i] : row.right.value;
+      if (context && !context.active && [row.left, row.right.series].some(key => key?.startsWith("stall:"))) return { ready: true, value: false };
+      const a = read(row.left, i), b = row.right.series ? read(row.right.series, i) : row.right.value;
       if (!Number.isFinite(a) || !Number.isFinite(b)) return { ready: false, value: false };
       if (row.operator.startsWith("cross")) {
-        const pa = series[row.left][i - 1], pb = row.right.series ? series[row.right.series][i - 1] : row.right.value;
+        const pa = read(row.left, i - 1), pb = row.right.series ? read(row.right.series, i - 1) : row.right.value;
         if (!(adjacency ? adjacency[i] : adjacent(bars, i, period)) || !Number.isFinite(pa) || !Number.isFinite(pb)) return { ready: false, value: false };
         return { ready: true, value: row.operator === "crossUp" ? pa <= pb && a > b : pa >= pb && a < b };
       }
@@ -352,9 +394,39 @@
       adjacency: bars.map((bar, i) => adjacent(bars, i, period, slots)), seriesCache: new Map() };
   }
   function* simulate(input) {
-    const strategy = normalizeStrategy(input.strategy);
+    const strategy = normalizeStrategy(input.strategy, input.riskOptimization);
     const prepared = prepareSimulation(validateMarket(input), input.referenceData);
+    if (input.riskOptimization != null) return yield* simulateOptimizedRisk(prepared, strategy, input.riskOptimization);
     return yield* simulateWithControls(prepared, strategy);
+  }
+  function normalizeRiskOptimization(value = {}) {
+    const options = normalizeSearch({ riskMode: "range", stopLossRange: value.stopLossRange, takeProfitRange: value.takeProfitRange });
+    return { stopLossRange: clone(options.stopLossRange), takeProfitRange: clone(options.takeProfitRange) };
+  }
+  function* simulateOptimizedRisk(prepared, strategy, rawOptions) {
+    const options = normalizeRiskOptimization(rawOptions), grid = riskGrid({ ...options, riskMode: "range" });
+    const baselineResult = yield* simulateWithControls(prepared, withoutExitControls(strategy));
+    let best = null;
+    for (const [index, values] of grid.entries()) {
+      const candidate = clone(strategy); Object.assign(candidate.risk, values);
+      if (values.stopLoss === null) candidate.risk.stopEvents.types = [];
+      if (values.takeProfit === null) candidate.risk.takeEvents.types = [];
+      const iterator = simulatePrepared(prepared, candidate, true); let step;
+      do {
+        step = iterator.next();
+        if (!step.done) yield { ...step.value, stage: "止盈止损优选", riskProcessed: index, riskTotal: grid.length };
+      } while (!step.done);
+      const summary = step.value.summary;
+      if (!best || summary.totalReturn > best.summary.totalReturn || (summary.totalReturn === best.summary.totalReturn
+        && (summary.maxDrawdown < best.summary.maxDrawdown || (summary.maxDrawdown === best.summary.maxDrawdown
+          && ((values.stopLoss ?? Infinity) < (best.strategy.risk.stopLoss ?? Infinity)
+            || (values.stopLoss === best.strategy.risk.stopLoss && (values.takeProfit ?? Infinity) < (best.strategy.risk.takeProfit ?? Infinity))))))) best = { strategy: candidate, summary };
+      yield { processed: index + 1, total: grid.length, stage: "止盈止损优选", riskProcessed: index + 1, riskTotal: grid.length };
+    }
+    const result = yield* simulatePrepared(prepared, best.strategy);
+    result.riskEffect = riskEffect(baselineResult.summary, result.summary, result.exitCounts, best.strategy);
+    result.riskOptimization = { ...options, baselineResult, tested: grid.length, objective: "return", scope: "full" };
+    return result;
   }
   function* simulateWithControls(prepared, strategy) {
     const result = yield* simulatePrepared(prepared, strategy);
@@ -380,6 +452,16 @@
   function* simulatePrepared(prepared, strategy, summaryOnly = false) {
     const { bars, period, start, end, indices, adjacency } = prepared;
     const series = collectSeries(bars, strategy, period, prepared), fee = strategy.costs.fee / 100, slip = strategy.costs.slippage / 100;
+    const stallKeys = Object.keys(series).filter(key => key.startsWith("stall:"));
+    const stallConfig = stallKeys.length ? resolveStrategyParameters(strategy.parameters, period).stall : null;
+    const stall = stallConfig ? memoSeries(prepared.seriesCache,
+      "stall" + JSON.stringify(stallConfig), () => stallHistory(bars, stallConfig)) : null;
+    const stallSideKeys = stall ? Object.fromEntries(["entry", "exit"].map(side => [side,
+      new Set(strategy[side].conditions.flatMap(row => [row.left, row.right.series].filter(Boolean)))])) : null;
+    if (stall && !summaryOnly) for (const key of stallKeys) series[key] = [...series[key]];
+    // Only history is cached. Fill anchors, consumed rounds and side values belong to this replay.
+    let usedLow = -1, rearmStart = -1;
+    let previousEntry = { "stall:buy": null, "stall:sell": null }, previousExit = { ...previousEntry };
     const risk = strategy.risk;
     const volume = risk.takeEvents.types.length || risk.stopEvents.types.length ? memoSeries(prepared.seriesCache,
       "volumeStates" + JSON.stringify([risk.volumePeriod, risk.volumeRecordPeriod, risk.volumeMultiplier, risk.shrinkMultiplier]), () => volumeStates(bars, risk, period)) : null;
@@ -388,6 +470,7 @@
     const first = bars[indices[0]], benchmarkUnits = initial / (first.o * (1 + slip) * (1 + fee));
     for (const [step, i] of indices.entries()) {
       const bar = bars[i];
+      const openingEquity = cash + (holding ? holding.units * bar.o : 0);
       if (pending) {
         const signal = pending;
         signal.status = "executed"; signal.executionIndex = i;
@@ -397,21 +480,40 @@
           holding = { id: trades.length + 1, status: "open", buyIndex: i, buySignalIndex: signal.index, buyDate: bar.date, buyTime: bar.time,
             buyPrice: price, buyFee: units * price * fee, units, budget, sellIndex: null, sellPrice: null, sellFee: null, reason: "", holdBars: 1, netProfit: 0, returnPct: 0 };
           trades.push(holding); signal.tradeId = holding.id;
+          if (stall) usedLow = stall.lowIndex[signal.index];
         } else {
           const price = bar.o * (1 - slip), sellFee = holding.units * price * fee, proceeds = holding.units * price - sellFee;
           cash += proceeds;
           Object.assign(holding, { status: "closed", sellIndex: i, sellSignalIndex: signal.index, sellDate: bar.date, sellTime: bar.time, sellPrice: price, sellFee,
             netProfit: proceeds - holding.budget, returnPct: (proceeds / holding.budget - 1) * 100, holdBars: i - holding.buyIndex + 1, reason: signal.reasons.join("、") });
           signal.tradeId = holding.id; holding = null;
+          if (stall) rearmStart = i;
         }
         pending = null;
       }
       const equity = cash + (holding ? holding.units * bar.c : 0);
       peak = Math.max(peak, equity); drawdown = Math.max(drawdown, (1 - equity / peak) * 100);
       if (holding) Object.assign(holding, { holdBars: i - holding.buyIndex + 1, netProfit: holding.units * bar.c - holding.budget, returnPct: (holding.units * bar.c / holding.budget - 1) * 100 });
-      last = { index: i, date: bar.date, time: bar.time, equity, benchmark: benchmarkUnits * bar.c, position: holding ? holding.units * bar.c / equity * 100 : 0 };
+      last = { index: i, date: bar.date, time: bar.time, openingEquity, equity, benchmark: benchmarkUnits * bar.c, position: holding ? holding.units * bar.c / equity * 100 : 0 };
       if (!summaryOnly) curve.push(last);
-      const buy = evaluate(strategy.entry, series, bars, i, period, adjacency), sell = evaluate(strategy.exit, series, bars, i, period, adjacency), reasons = [];
+      let entryContext = null, exitContext = null;
+      if (stall) {
+        const ready = i >= stallConfig.lookback;
+        const entryValues = {
+          "stall:buy": ready ? Number(Boolean(stall.buy[i]) && stall.lowIndex[i] > usedLow && stall.lowIndex[i] >= rearmStart) : null,
+          "stall:sell": ready ? Number(i - Math.max(stallConfig.lookback, stall.highIndex[i], rearmStart) >= stallConfig.sellWait) : null
+        };
+        const exitValues = {
+          "stall:buy": holding && ready ? Number(Boolean(stall.reboundReady[i]) && i - Math.max(holding.buyIndex, stall.lowIndex[i]) >= stallConfig.buyWait) : null,
+          "stall:sell": holding && ready ? Number(i - Math.max(holding.buyIndex, stall.highIndex[i]) >= stallConfig.sellWait) : null
+        };
+        entryContext = { active: !holding, values: entryValues, previous: previousEntry };
+        exitContext = { active: Boolean(holding), values: exitValues, previous: previousExit };
+        previousEntry = entryValues; previousExit = exitValues;
+        if (!summaryOnly) for (const key of stallKeys) series[key][i] = stallSideKeys[holding ? "exit" : "entry"].has(key)
+          ? (holding ? exitValues : entryValues)[key] : ready ? 0 : null;
+      }
+      const buy = evaluate(strategy.entry, series, bars, i, period, adjacency, entryContext), sell = evaluate(strategy.exit, series, bars, i, period, adjacency, exitContext), reasons = [];
       if (!buy.ready) unavailable++;
       if (holding) {
         if (sell.value) reasons.push("卖出条件");
@@ -435,6 +537,7 @@
     const summary = { totalReturn: (last.equity / initial - 1) * 100, benchmarkReturn: (last.benchmark / initial - 1) * 100, maxDrawdown: drawdown,
       closedTrades: closed.length, winRate: closed.length ? closed.filter(row => row.netProfit > 0).length / closed.length * 100 : null,
       equity: last.equity, position: last.position, floatingProfit: holding?.netProfit || 0, unavailable, pendingSignals: pending ? 1 : 0 };
+    summary.excessReturn = summary.totalReturn - summary.benchmarkReturn;
     if (summaryOnly) return { summary, exitCounts };
     return { version: 1, strategy, period, start, end, observedStart: first.date + " " + first.time, observedEnd: bars[indices.at(-1)].date + " " + bars[indices.at(-1)].time,
       signals, trades, curve, series, volumeStates: volume, seriesLabels: Object.fromEntries(catalog(strategy, period).filter(row => Object.hasOwn(series, row.key)).map(row => [row.key, row.label])),
@@ -449,6 +552,33 @@
     const iterator = simulate(input); let step;
     do { step = iterator.next(); } while (!step.done);
     return step.value;
+  }
+  function windowRows(result, range) {
+    return (result?.curve || []).filter(row => !range || row.date >= range.start && row.date <= range.end
+      && (range.firstIndex === undefined || row.index >= range.firstIndex) && (range.lastIndex === undefined || row.index <= range.lastIndex));
+  }
+  function windowPerformance(result, range = null) {
+    const rows = windowRows(result, range);
+    if (!rows.length) return null;
+    const first = rows[0], last = rows.at(-1);
+    if (!Number.isFinite(first.openingEquity) || first.openingEquity <= 0 || !Number.isFinite(last.equity)) return null;
+    return { start: first.date, startTime: first.time, end: last.date, endTime: last.time,
+      firstIndex: first.index, lastIndex: last.index, count: rows.length, startEquity: first.openingEquity, endEquity: last.equity,
+      returnPct: (last.equity / first.openingEquity - 1) * 100 };
+  }
+  function windowBenchmark(result, bars, range = null) {
+    const rows = windowRows(result, range);
+    if (!rows.length) return null;
+    const read = point => {
+      const bar = bars?.[point.index];
+      return Array.isArray(bar) ? { date: bar[0], time: bar[1], o: bar[2], c: bar[5] } : bar;
+    };
+    const first = rows[0], last = rows.at(-1), opening = read(first), closing = read(last), costs = result.strategy.costs;
+    if (!opening || !closing || opening.date !== first.date || opening.time !== first.time || closing.date !== last.date || closing.time !== last.time
+      || ![opening.o, closing.c].every(value => Number.isFinite(value) && value > 0)) return null;
+    const costBasis = opening.o * (1 + costs.slippage / 100) * (1 + costs.fee / 100);
+    return { start: first.date, startTime: first.time, end: last.date, endTime: last.time,
+      firstIndex: first.index, lastIndex: last.index, count: rows.length, costBasis, returnPct: (closing.c / costBasis - 1) * 100 };
   }
   const searchObjectives = { balanced: "收益与回撤均衡", return: "总收益最高", drawdown: "最大回撤最低" };
   const searchDefaults = () => ({ objective: "balanced", depth: "tune", minimumTrades: 3, validationPercent: 30, maximumDrawdown: null,
@@ -655,10 +785,11 @@
     do { step = iterator.next(); } while (!step.done);
     return step.value;
   }
-  function* batchStrategies({ bars, strategy, saved = [], period = "day", start, end, objective = "balanced", includeReverse = false, referenceData }) {
+  function* batchStrategies({ bars, strategy, saved = [], period = "day", start, end, objective = "balanced", includeReverse = false, referenceData, riskOptimization }) {
     if (typeof includeReverse !== "boolean") throw new Error("方向测试选项无效。");
-    const options = normalizeSearch({ objective, depth: "quick" }), all = searchCandidates(strategy, saved, options, period, false), available = availableCandidates(all, period, referenceData), originals = available.rows, rows = [], directionSkipped = [];
+    const options = normalizeSearch({ objective, depth: "quick" }), all = searchCandidates(normalizeStrategy(strategy, riskOptimization), saved, options, period, false), available = availableCandidates(all, period, referenceData), originals = available.rows, rows = [], directionSkipped = [];
     const prepared = prepareSimulation(validateMarket({ bars, period, start, end }), referenceData);
+    const riskOptions = riskOptimization == null ? null : normalizeRiskOptimization(riskOptimization);
     const candidates = originals.flatMap(candidate => {
       if (!includeReverse) return [candidate];
       const forward = { ...candidate, direction: "original", pairId: candidate.id, variant: candidate.variant + " · 原向" };
@@ -672,12 +803,13 @@
     });
     const stage = includeReverse ? "正反向测试" : "批量回测";
     for (const [i, candidate] of candidates.entries()) {
-      const iterator = simulateWithControls(prepared, candidate.strategy); let step;
+      const iterator = riskOptions ? simulateOptimizedRisk(prepared, candidate.strategy, riskOptions) : simulateWithControls(prepared, candidate.strategy); let step;
       do {
         step = iterator.next();
-        if (!step.done) yield { processed: i, total: candidates.length, stage, candidate: candidate.name, bars: step.value.processed, totalBars: step.value.total };
+        if (!step.done) yield { processed: i, total: candidates.length, stage: step.value.stage ? stage + " · " + step.value.stage : stage, candidate: candidate.name,
+          bars: step.value.riskTotal ? null : step.value.processed, totalBars: step.value.riskTotal ? null : step.value.total, riskProcessed: step.value.riskProcessed, riskTotal: step.value.riskTotal };
       } while (!step.done);
-      rows.push({ ...candidate, result: step.value, full: step.value.summary, score: searchScore(step.value.summary, objective) });
+      rows.push({ ...candidate, strategy: step.value.strategy, result: step.value, full: step.value.summary, score: searchScore(step.value.summary, objective) });
       yield { processed: i + 1, total: candidates.length, stage, candidate: candidate.name };
     }
     const baseline = rows.find(row => row.id === all[0].id) || null;
@@ -723,8 +855,8 @@
     do { step = iterator.next(); } while (!step.done);
     return step.value;
   }
-  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, reverseStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest, withoutExitControls, groupPeriod, higherPeriod, resolveStrategyParameters, referenceRequirements, referenceIssue,
-    searchObjectives, searchDefaults, normalizeSearch, riskGrid, searchCandidates, searchScore, searchStrategies, runSearch, batchStrategies, runBatch, compareStrategies, runComparison };
+  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, reverseStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest, windowBenchmark, windowPerformance, withoutExitControls, groupPeriod, higherPeriod, resolveStrategyParameters, referenceRequirements, referenceIssue,
+    searchObjectives, searchDefaults, normalizeSearch, normalizeRiskOptimization, riskGrid, searchCandidates, searchScore, searchStrategies, runSearch, batchStrategies, runBatch, compareStrategies, runComparison };
   globalThis.KlineTradingEngine = api;
   if (typeof module !== "undefined") module.exports = api;
 })();
