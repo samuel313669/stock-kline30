@@ -240,6 +240,12 @@
     renderLayout();
     if (restoreFocus) document.getElementById("toggle-" + side + "-sidebar").focus({ preventScroll: true });
   }
+  function closeStockNavigation() {
+    if (narrowLayout) { if (mobileSidebar === "left") closeMobileSidebar(); return; }
+    if (!sidebarVisibility.left) return;
+    toggleSidebar("left");
+    document.getElementById("toggle-left-sidebar").focus({ preventScroll: true });
+  }
   function openMobileSidebar(side) {
     mobileSidebar = side;
     renderLayout();
@@ -252,7 +258,9 @@
     renderLayout();
   }
   for (const side of ["left", "right"]) document.getElementById("toggle-" + side + "-sidebar").addEventListener("click", () => toggleSidebar(side));
-  for (const button of document.querySelectorAll("[data-close-sidebar]")) button.addEventListener("click", () => closeMobileSidebar());
+  for (const button of document.querySelectorAll("[data-close-sidebar]")) button.addEventListener("click", () => {
+    if (button.dataset.closeSidebar === "left") closeStockNavigation(); else closeMobileSidebar();
+  });
   document.getElementById("sidebar-backdrop").addEventListener("click", () => closeMobileSidebar());
   window.addEventListener("resize", () => {
     const compact = window.innerWidth <= 760;
@@ -449,13 +457,13 @@
     const markedDates = new Set();
     context.timeline.forEach((at, index) => {
       const date = at.slice(0, 10), point = chartStatisticsMarkers.markerPoint(date, at.slice(11), context.period);
-      if (!point || settings.trigger.enabled && markedDates.has(date)) return;
-      const styles = chartStatisticsMarkers.markerStyles(point).filter(style => settings.groups[style.group] && style.difference !== null);
+      if (!point) return;
+      const styles = chartStatisticsMarkers.markerStyles(point).filter(style => settings.groups[style.group] && style.visible && style.difference !== null
+        && (!(settings.trigger.enabled || ["change", "amplitude"].includes(style.group)) || !markedDates.has(date + ":" + style.group)));
       if (!styles.length) return;
-      markedDates.add(date);
       for (const style of styles) {
-        const kind = style.group === "records" ? "statisticsRecords" : "statisticsBreadth";
-        markers.push({ ...style, kind, index, at, style: style.rate === 0 ? "line" : indicators.markerStyleFor(chartSettings, kind),
+        markedDates.add(date + ":" + style.group);
+        markers.push({ ...style, index, at, style: style.rate === 0 ? "line" : indicators.markerStyleFor(chartSettings, style.kind),
           title: chartStatisticsMarkers.lines(point).join(" · ") });
       }
     });
@@ -467,14 +475,14 @@
       y: marker.up ? options.bottom - 12 : options.top + 12, size: 6, up: marker.up, color: marker.color });
     if (["index", "industry"].includes(marker.kind)) return indicators.referenceEventShape(marker.style, { ...options,
       change: marker.change, color: marker.color, up: marker.up, sourceType: marker.kind });
-    const offset = Math.min(["line", "bar"].includes(marker.style) ? 2 : 5, options.slotWidth * .25);
-    const x = options.x + (marker.kind === "statisticsRecords" ? -offset : offset);
+    const layout = chartStatisticsMarkers.markerLayout(marker, marker.style, options.slotWidth);
+    const x = options.x + layout.offset;
     if (marker.style === "line") {
       const span = indicators.signedMarkerSpan(marker.rate, { ...options, zeroHeight: 2 });
       return span ? { tag: "line", attrs: { x1: x, x2: x, y1: span.top, y2: span.bottom, stroke: marker.color,
-        "stroke-width": Math.min(1.5, options.slotWidth * .35), "stroke-dasharray": "2,3", "stroke-opacity": .75 } } : null;
+        "stroke-width": layout.width, "stroke-dasharray": "2,3", "stroke-opacity": .75 } } : null;
     }
-    const size = marker.style === "bar" ? 4 : Math.min(4, offset * .8);
+    const size = layout.size;
     return indicators.eventShape(marker.style, { ...options, x, size, y: marker.rate > 0 ? options.bottom - size - 2 : options.top + size + 2,
       up: marker.rate > 0, color: marker.color, value: marker.rate });
   }
@@ -664,7 +672,7 @@
       button.dataset.comparisonAddedKey = stock.key;
       button.textContent = stock.name + " " + stock.key;
       button.setAttribute("aria-current", String(stock.key === comparisonStockKey));
-      button.addEventListener("click", () => { selectComparisonStock(stock.key); closeMobileSidebar(); });
+      button.addEventListener("click", () => { selectComparisonStock(stock.key); closeStockNavigation(); });
       const remove = document.createElement("button"); remove.type = "button"; remove.className = "comparison-added-remove";
       remove.dataset.comparisonRemoveKey = stock.key; remove.textContent = "×";
       remove.setAttribute("aria-label", "移除额外加入的 " + stock.name + " " + stock.key);
@@ -792,7 +800,7 @@
     const searching = Boolean(normalizeSearch(search.value));
     const searchStatus = document.getElementById("stock-search-status");
     searchStatus.hidden = !searching;
-    searchStatus.textContent = activeView === "comparison" ? "全市场搜索 · 选中范围外股票可加入对比" : "全市场搜索 · 清空后恢复原筛选";
+    searchStatus.textContent = activeView === "comparison" ? "全市场搜索 · 选中范围外股票可加入对比 · 回车确认后清空搜索" : "全市场搜索 · 回车确认后清空搜索，恢复原筛选第一页";
     renderComparisonAdditions();
     const totalPages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
     page = Math.min(page, totalPages - 1);
@@ -811,7 +819,8 @@
       const change = activeView === "comparison" ? rank?.value : summary?.change;
       button.innerHTML = `<span class="nav-line"><strong>${escapeHTML(stock.name)}</strong><span class="nav-change ${direction(change)}" title="${escapeHTML(rank?.reason || "")}">${Number.isFinite(change) ? signed(change) + "%" : "—"}</span></span><span class="nav-line"><span>${escapeHTML(stock.code)}</span><span class="nav-price${summary ? "" : " unloaded"}">${summary ? summary.close.toFixed(2) : activeView === "comparison" ? "点击高亮" : "点击加载"}</span></span>`;
       button.addEventListener("click", () => {
-        if (activeView === "comparison") { selectComparisonStock(stock.key); closeMobileSidebar(); }
+        closeStockNavigation();
+        if (activeView === "comparison") selectComparisonStock(stock.key);
         else selectStock(stock.key);
       });
       const favorite = document.createElement("button");
@@ -1218,17 +1227,17 @@
       }
       if (!legend.querySelector(".statistics-marker-key") && chartStatisticsMarkers) {
         const statisticsKey = document.createElement("span"); statisticsKey.className = "statistics-marker-key";
-        statisticsKey.title = "新高新低与多头空头可分别显示，并独立选择七种样式：左侧新高−新低，右侧多头−空头；差值绝对值占有效样本的比例越大颜色越深；正差贴底、负差贴顶，竖线与短柱对数高度在10个百分点封顶主图50%，零差保留顶部2px灰线，无有效样本不画该组";
+        statisticsKey.title = "新高新低、多头空头、每日涨跌幅与振幅四组分别显示和设置样式；从左到右固定排列。涨跌幅红涨绿跌，振幅紫色；占比越大颜色越深，对数高度最高为主图50%，差值为零保留顶部2px灰线。";
         const entries = chartStatisticsMarkers.getLegend();
-        statisticsKey.innerHTML = ["左侧", "右侧"].map((label, i) => `<span>${label}：</span>` + entries.slice(i * 2, i * 2 + 2).map(entry =>
-          `<span data-statistics-kind-key="${entry.state}"><i style="background:linear-gradient(90deg,${entry.light},${entry.dark})"></i>${entry.label}更多</span>`).join("")).join("") + '<span data-statistics-style-note></span>';
+        statisticsKey.innerHTML = chartStatisticsMarkers.getGroups().map(config => `<span>${config.label}：</span>` + entries.filter(entry => entry.group === config.group).map(entry =>
+          `<span data-statistics-kind-key="${entry.state}"><i style="background:linear-gradient(90deg,${entry.light},${entry.dark})"></i>${entry.label}${entry.state === "amplitude" ? "" : "更多"}</span>`).join("")).join("") + '<span data-statistics-style-note></span>';
         legend.append(statisticsKey);
       }
       const statisticsStyleNote = legend.querySelector("[data-statistics-style-note]");
       if (statisticsStyleNote) {
         const groups = chartStatisticsMarkers.getSettings().groups;
-        statisticsStyleNote.textContent = [["records", "新高新低", "statisticsRecords"], ["breadth", "多头空头", "statisticsBreadth"]]
-          .map(([group, label, kind]) => {
+        statisticsStyleNote.textContent = chartStatisticsMarkers.getGroups()
+          .map(({ group, label, kind }) => {
             const style = indicators.markerStyleFor(chartSettings, kind);
             return label + "：" + (!groups[group] ? "隐藏" : indicators.markerStyleNames[style] + (["line", "bar"].includes(style) ? " · 最高50%" : ""));
           })
@@ -1287,7 +1296,8 @@
         <div class="statistics-summary-counts">${values.map(([label, row, key]) => `<span>${escapeHTML(label)} <b data-statistics-count="${key}">${escapeHTML(count(row, key))}</b></span>`).join("")}</div>
         <div class="statistics-summary-differences">${styles.map(style => `<span style="color:${style.color}" data-statistics-difference="${style.group}">${escapeHTML(chartStatisticsMarkers.differenceText(style))}</span>`).join("")}</div>
         <p class="section-note">${escapeHTML(point.breadth.name)} · 新高新低有效 ${point.records.eligible}/${point.records.scopeTotal} · 多空有效 ${point.breadth.eligible}/${point.breadth.scopeTotal} · 悬停或点击K线选择日期</p>
-        <p class="section-note statistics-trigger-summary">${escapeHTML(chartStatisticsMarkers.triggerText(point))}</p>`;
+        <p class="section-note statistics-trigger-summary">${escapeHTML(chartStatisticsMarkers.triggerText(point))}</p>
+        <div class="statistics-threshold-summary">${chartStatisticsMarkers.thresholdLines(point).map(line => `<p class="section-note">${escapeHTML(line)}</p>`).join("")}</div>`;
     }
     function syncCandleMetrics(bar = windowBars.findLast(row => selected.has(row.time))) {
       const baseline = bar && (longPeriod ? bar.previousPeriodClose : bar.previousClose);
@@ -2000,10 +2010,10 @@
       const markedStatisticsDates = new Set(), statisticsSettings = chartStatisticsMarkers?.getSettings(), filterStatistics = statisticsSettings?.trigger.enabled;
       for (const bar of windowBars) {
         const point = chartStatisticsMarkers?.markerPoint(bar.date, bar.time, period);
-        if (!point || !selected.has(bar.time) || filterStatistics && markedStatisticsDates.has(bar.date)) continue;
-        const styles = chartStatisticsMarkers.markerStyles(point).filter(style => statisticsSettings.groups[style.group] && style.difference !== null);
+        if (!point || !selected.has(bar.time)) continue;
+        const styles = chartStatisticsMarkers.markerStyles(point).filter(style => statisticsSettings.groups[style.group] && style.visible && style.difference !== null
+          && (!(filterStatistics || ["change", "amplitude"].includes(style.group)) || !markedStatisticsDates.has(bar.date + ":" + style.group)));
         if (!styles.length) continue;
-        markedStatisticsDates.add(bar.date);
         const at = bar.date + " " + bar.time;
         const center = x(bar.i);
         const details = chartStatisticsMarkers.lines(point).join(" · ");
@@ -2014,26 +2024,27 @@
           height: H - PB - PT, fill: "transparent", "pointer-events": "all",
           "data-statistics-marker-hit": at }, undefined, "statistics:hit:" + at, marker);
         for (const style of styles) {
-          const configuredStyle = indicators.markerStyleFor(chartSettings, style.group === "records" ? "statisticsRecords" : "statisticsBreadth");
-          const offset = Math.min(["line", "bar"].includes(configuredStyle) ? 2 : 5, slot * .25);
-          const lineX = center + (style.group === "records" ? -offset : offset), identity = at + ":" + style.group;
+          markedStatisticsDates.add(bar.date + ":" + style.group);
+          const configuredStyle = indicators.markerStyleFor(chartSettings, style.kind);
+          const layout = chartStatisticsMarkers.markerLayout(style, configuredStyle, slot);
+          const lineX = center + layout.offset, identity = at + ":" + style.group;
           const markerStyle = style.rate === 0 ? "line" : configuredStyle;
           const span = indicators.signedMarkerSpan(style.rate, { top: PT, bottom: PT + priceH, zeroHeight: 2 });
           if (!span) continue;
           const headHeight = Math.min(12, span.bottom - span.top);
           const headTop = style.rate > 0 ? span.bottom - headHeight : span.top;
-          const size = configuredStyle === "bar" ? 4 : Math.min(4, offset * .8);
+          const size = layout.size;
           const shape = markerStyle !== "line" ? indicators.eventShape(markerStyle, { x: lineX,
             y: style.rate > 0 ? PT + priceH - size - 2 : PT + size + 2, size, up: style.rate > 0, color: style.color,
             top: PT, bottom: PT + priceH, slotWidth: slot, value: style.rate })
             : { tag: "line", attrs: { x1: lineX, x2: lineX, y1: span.top, y2: span.bottom,
-            stroke: style.color, "stroke-width": Math.min(1, slot * .2), "stroke-dasharray": "2,3", "stroke-opacity": .65,
+            stroke: style.color, "stroke-width": layout.width, "stroke-dasharray": "2,3", "stroke-opacity": .65,
             "vector-effect": "non-scaling-stroke" } };
           const node = el(shape.tag, { ...shape.attrs, "data-statistics-marker-at": at, "data-statistics-group": style.group,
             "data-statistics-state": style.state, "data-event-style": markerStyle }, undefined, "statistics:shape:" + identity + ":" + markerStyle, marker);
           el("title", {}, details, "statistics-marker-title:" + identity + ":" + markerStyle, node);
           if (markerStyle === "line") el("line", { x1: lineX, x2: lineX, y1: headTop, y2: style.rate > 0 ? span.bottom : span.top + headHeight,
-            stroke: style.color, "stroke-width": Math.min(2.5, slot * .35), "stroke-opacity": 1,
+            stroke: style.color, "stroke-width": layout.headWidth, "stroke-opacity": 1,
             "vector-effect": "non-scaling-stroke", "data-statistics-marker-head": at, "data-statistics-head-group": style.group }, undefined, "statistics:head:" + identity, marker);
         }
       }
@@ -2616,6 +2627,28 @@
       }
       if (target !== search || mobileSidebar !== "left" || !["Enter", "ArrowUp", "ArrowDown"].includes(key)) return;
     }
+    if (!shortcutHelp.open && target === search && key === "Enter" && !event.shiftKey) {
+      const matches = filteredStocks();
+      const current = matches.findIndex(stock => stock.key === (activeView === "comparison" ? comparisonStockKey : activeKey));
+      const index = Math.max(0, current), stock = matches[index];
+      if (stock) {
+        event.preventDefault();
+        if (!event.repeat) {
+          search.value = "";
+          filterNavigation();
+          search.blur();
+          closeStockNavigation();
+          if (current >= 0 && isChartView()) {
+            focusChart();
+          } else {
+            const origin = document.activeElement;
+            // Keep the restored filter list on its first page.
+            Promise.resolve(selectFromKeyboard(stock, 0)).then(() => focusChart(origin));
+          }
+        }
+      }
+      return;
+    }
     if (shortcutHelp.open || !shortcutsEnabled.checked) return;
     // Preserve typing, IME confirmation, native select navigation and range controls.
     if (target instanceof Element && target.closest("[role='tablist']") && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(key)) return;
@@ -2623,18 +2656,12 @@
       if (["ArrowUp", "ArrowDown"].includes(key)) {
         event.preventDefault();
         if (!event.repeat) stepStock(key === "ArrowUp" ? -1 : 1, { keepNavigationOpen: true });
-      } else if (event.key === "Enter" && !event.repeat) {
-        const first = filteredStocks()[0];
-        if (first) {
-          event.preventDefault();
-          search.blur();
-          selectFromKeyboard(first, 0);
-        }
       } else if (event.key === "Escape") {
         event.preventDefault();
         search.value = "";
         filterNavigation();
         search.blur();
+        closeStockNavigation();
         app.querySelector(".chart-scroll")?.focus({ preventScroll: true });
       }
       return;
@@ -2820,7 +2847,7 @@
       <label class="indicator-picker">指标<select class="indicator-event-metric" aria-label="事件标记指标"></select></label>
       <fieldset><legend>事件类型</legend>${Object.entries(indicators.eventTypes).map(([key, label]) => `<label><input type="checkbox" class="indicator-event-type" data-event-type="${key}">${label}</label>`).join("")}</fieldset>
       <fieldset><legend>突破比较窗口（当前周期K线）</legend>${Object.keys(indicators.recordOpacities).map(n => `<label><input type="checkbox" class="indicator-event-lookback" value="${n}">${n}根</label>`).join("")}</fieldset>
-      <p class="section-note">八类样式可单独设置，也可统一修改。统计新高新低与多头空头分别设置样式，保留左右两组配色，零差仍显示顶部2px灰线。指标事件采用统计页规则与已应用参数，缩放不改变计算。</p>
+      <p class="section-note">十类样式可单独设置，也可统一修改。统计新高新低、多头空头、涨跌幅与振幅分别设置样式，四组位置与配色固定，零差仍显示顶部2px灰线。指标事件采用统计页规则与已应用参数，缩放不改变计算。</p>
     </details>
     <details class="cost-settings"><summary>筹码与成本 · 本地估算</summary>
       <label><input class="cost-overlay-toggle" type="checkbox" data-overlay="chipCost">筹码成本线</label>

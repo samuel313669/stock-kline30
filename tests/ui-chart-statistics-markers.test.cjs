@@ -115,7 +115,7 @@ test('statistics groups migrate shared styles and retain independent visibility 
   assert.equal(ui.requests.length, calls, 'visibility and styles reuse the loaded statistics');
   assert.equal(calculations, 0, 'display changes must not recalculate indicators');
   const prefs = savedPreferences(ui);
-  assert.deepEqual(JSON.parse(prefs['kline30.chart-statistics-markers.v1']).groups, { records: false, breadth: true });
+  assert.deepEqual(JSON.parse(prefs['kline30.chart-statistics-markers.v1']).groups, { records: false, breadth: true, change: true, amplitude: true });
   const reopened = setup(t, statisticsFixture(), null, prefs);
   await waitFor(() => reopened.$('[data-statistics-group="breadth"]'));
   assert.equal(reopened.$('[data-statistics-group="records"]'), null);
@@ -143,13 +143,13 @@ test('statistics group configuration rejects invalid saved visibility and keeps 
     onChange() {}, escapeHTML: text => text });
   const base = { enabled: false, scope: 'all', lookback: 20, metric: 'sma' };
   assert.doesNotThrow(() => markers.validateSettings(base));
-  assert.deepEqual({ ...markers.getSettings().groups }, { records: true, breadth: true });
+  assert.deepEqual({ ...markers.getSettings().groups }, { records: true, breadth: true, change: true, amplitude: true });
   for (const groups of [null, [], 'records', {}, { records: false, breadth: 'false' }, { records: true, breadth: true, unknown: true }]) {
     assert.throws(() => markers.validateSettings({ ...base, groups }), /分组显示设置/);
   }
   markers.restoreSettings({ ...base, groups: { records: false, breadth: true } });
   const settings = markers.getSettings(); settings.groups.breadth = false;
-  assert.deepEqual({ ...markers.getSettings().groups }, { records: false, breadth: true });
+  assert.deepEqual({ ...markers.getSettings().groups }, { records: false, breadth: true, change: true, amplitude: true });
   assert.deepEqual(ui.errors, []);
 });
 
@@ -215,7 +215,7 @@ test('paired statistics lines use independent sample ratios, four colors, neutra
   assert.equal(line(6, 'records'), null); assert.equal(line(6, 'breadth').getAttribute('stroke'), '#91a1b8');
   assert.ok(line(7, 'records')); assert.equal(line(7, 'breadth'), null);
   assert.equal(line(8, 'records'), null); assert.equal(line(8, 'breadth'), null);
-  assert.equal(window.document.querySelectorAll('[data-statistics-kind-key]').length, 4);
+  assert.equal(window.document.querySelectorAll('[data-statistics-kind-key]').length, 7);
   for (const day of [1, 4]) {
     line(day, 'breadth').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     assert.match($('[data-statistics-difference="records"]').textContent, new RegExp(`新高−新低：\\+${day === 1 ? 4 : 2}只 · 占比差 \\+20.00个百分点`));
@@ -975,7 +975,7 @@ test('seven marker classes change independently across panels, comparison, saved
     trade: '.trading-marker-class-style[data-marker-kind="trade"]', statisticsRecords: '[data-stat-marker-style="records"]',
     statisticsBreadth: '[data-stat-marker-style="breadth"]'
   };
-  const expected = { ...Object.fromEntries(Object.keys(selectors).map(kind => [kind, 'line'])), stockEvent: 'arrow' };
+  const expected = { ...Object.fromEntries(Object.keys(selectors).map(kind => [kind, 'line'])), statisticsChange: 'line', statisticsAmplitude: 'line', stockEvent: 'arrow' };
   await waitFor(() => Object.values(selectors).every(selector => $(selector)));
   const calls = ui.requests.length, curve = $('[data-comparison-curve]').getAttribute('d');
   let calculations = 0;

@@ -456,6 +456,7 @@ test('reload restores applied chart parameters, both regression lines, filters, 
   change('.record-range[data-record-range-type="volumeLow"][data-record-range-bound="max"]', '60');
   change('.daily-threshold-up', '2.2', 'input'); change('.daily-threshold-down', '3.3', 'input');
   change('.marker-threshold-up', '6.25', 'input');
+  $('#toggle-left-sidebar').click();
   $('[data-category="industry"]').click(); await waitFor(() => $('#stock-group option[value="industry:test"]'));
   change('#stock-group', 'industry:test'); change('#group-search', '测试', 'input');
   $('[data-market="sz"]').click(); change('#stock-search', 'gpy', 'input');

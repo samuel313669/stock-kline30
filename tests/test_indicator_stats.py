@@ -98,6 +98,117 @@ class IndicatorStatisticsTests(unittest.TestCase):
         with self.assertRaises(StatsNotReady):
             self.query(job, dailyBreadth=True)
 
+    def test_daily_price_thresholds_are_strict_and_use_independent_valid_samples(self):
+        self.file(1).write_bytes(b''.join(daily(day, close, high=high, low=low) for day, close, high, low in [
+            (self.days[0], 1000, 1000, 1000), (self.days[1], 1050, 1050, 980),
+            (self.days[2], 1113, 1134, 1050), (self.days[3], 1000, 1100, 900)]))
+        self.file(2).write_bytes(b''.join(daily(day, close, high=high, low=low) for day, close, high, low in [
+            (self.days[0], 1000, 1000, 1000), (self.days[1], 950, 1020, 950),
+            (self.days[2], 893, 960, 880)]))
+        job = self.build(metricIds=['record:3', 'sma'])
+        self.assertNotIn('dailyThresholdStats', self.query(job))
+        with patch('indicator_stats.unpacked', wraps=unpacked) as decode:
+            result = self.query(job, dailyThresholds={'change': 5, 'amplitude': 7}, days=0)
+            self.assertEqual(decode.call_count, 0)
+        rows = result['dailyThresholdStats']
+        self.assertEqual(result['dailyThresholds'], {'change': 5, 'amplitude': 7})
+        self.assertEqual(rows[0]['change']['eligible'], 0)
+        self.assertIsNone(rows[0]['amplitude']['rates']['above'])
+        self.assertEqual(rows[1]['change']['counts'], {'up': 0, 'down': 0}, 'exactly ±5% is not above 5%')
+        self.assertEqual(rows[1]['amplitude']['counts'], {'above': 0}, 'exactly 7% is not above 7%')
+        self.assertEqual(rows[2]['change']['counts'], {'up': 1, 'down': 1})
+        self.assertEqual(rows[2]['change']['rates'], {'up': 50, 'down': 50})
+        self.assertEqual(rows[2]['amplitude']['rates']['above'], 100)
+        self.assertEqual(rows[3]['change']['unavailable'], 2)
+        with patch.object(self.manager, '_exchange', side_effect=AssertionError('threshold edits recalculated formulas')):
+            lowered = self.query(job, dailyThresholds={'change': 4.5, 'amplitude': 6.5}, days=0)['dailyThresholdStats']
+            self.assertEqual(lowered[1]['change']['counts'], {'up': 1, 'down': 1})
+            self.assertEqual(lowered[1]['amplitude']['counts']['above'], 2)
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        with patch.object(self.manager, '_prepare', side_effect=AssertionError('restart rebuilt candles')):
+            restored = self.build(metricIds=['record:3', 'sma'])
+        self.assertTrue(restored['cacheHit'])
+        self.assertEqual(self.query(restored, dailyThresholds={'change': 5, 'amplitude': 7}, days=0)['dailyThresholdStats'], rows)
+
+    def test_daily_threshold_validation_scope_and_period_dates(self):
+        job = self.build()
+        for value in (None, [], {}, {'change': True, 'amplitude': 7}, {'change': -1, 'amplitude': 7},
+                      {'change': float('inf'), 'amplitude': 7}, {'change': 5, 'amplitude': float('nan')},
+                      {'change': '5', 'amplitude': 7}, {'change': 5, 'amplitude': 7, 'extra': 1}):
+            with self.subTest(value=value), self.assertRaisesRegex(DataError, '阈值'):
+                self.query(job, dailyThresholds=value)
+        thresholds = {'change': 0, 'amplitude': 0}
+        self.assertEqual(self.query(job, dailyThresholds=thresholds, codes=[])['dailyThresholdStats'], [])
+        scoped = self.query(job, dailyThresholds=thresholds, codes=['000001'], start=self.days[1], end=self.days[3])['dailyThresholdStats']
+        self.assertEqual([row['date'] for row in scoped], self.days[1:4])
+        self.assertTrue(all(row['change']['eligible'] == row['scopeTotal'] == 1 for row in scoped))
+        with patch('indicator_stats.unpacked', wraps=unpacked) as decode:
+            self.query(job, dailyThresholds={'change': 1000, 'amplitude': 1000}, codes=['000001'])
+            self.assertEqual(decode.call_count, 0, 'a threshold edit reuses the cached scope distribution')
+        for period in ('week', 'month'):
+            grouped = self.build(period=period, at=self.days[3] + ' 15:00', codes=['000001'])
+            rows = self.query(grouped, dailyThresholds=thresholds, days=0)['dailyThresholdStats']
+            self.assertEqual([row['date'] for row in rows], self.days[:4])
+
+    def test_daily_price_samples_use_adjusted_prices_and_reset_after_missing_factors(self):
+        raw = {'bars': [[self.days[0], '15:00', 20, 21, 19, 20, 1],
+                        [self.days[1], '15:00', 10, 10.5, 9.5, 10, 1],
+                        [self.days[2], '15:00', 10, 11, 9, 10, 1],
+                        [self.days[3], '15:00', 10, 11, 9, 10, 1]]}
+        factors = {self.days[0]: 1, self.days[1]: 2, self.days[3]: 2}
+        adjusted = self.manager._daily_prices(raw, factors, 'qfq', 'day')
+        self.assertEqual(adjusted[1][1:], [0, 10])
+        self.assertEqual(adjusted[2][1:], [None, None])
+        self.assertEqual(adjusted[3][1:], [None, None])
+        self.assertEqual(self.manager._daily_prices(raw, {}, 'none', 'day')[1][1:], [-50, 5])
+        self.assertEqual(self.manager._daily_prices(raw, factors, 'hfq', 'day'), adjusted)
+
+    def test_minute_amplitude_uses_the_full_day_and_excludes_missing_slots(self):
+        slots = [*range(575, 691, 5), *range(785, 901, 5)]
+        records = []
+        for index, day in enumerate(self.days[:3]):
+            for slot in slots:
+                if index == 2 and slot == 575:
+                    continue
+                high, low = (12, 9) if index == 1 and slot == 575 else (10.1, 9.9)
+                records.append(minute(dt.date.fromisoformat(day), slot, (10, high, low, 10), 100))
+        self.file(1, True).write_bytes(b''.join(records))
+        for period in ('5', '15', '30', '60', '120'):
+            with self.subTest(period=period):
+                job = self.build(period=period, codes=['000001'])
+                rows = self.query(job, dailyThresholds={'change': 5, 'amplitude': 7}, days=0)['dailyThresholdStats']
+                self.assertEqual(rows[1]['amplitude']['rates']['above'], 100, 'the opening high is included')
+                self.assertEqual(rows[2]['change']['eligible'], 1)
+                self.assertEqual(rows[2]['amplitude']['eligible'], 0)
+                self.assertIsNone(rows[2]['amplitude']['rates']['above'])
+        before_close = self.build(period='30', codes=['000001'], at=self.days[2] + ' 14:00')
+        rows = self.query(before_close, dailyThresholds={'change': 5, 'amplitude': 7}, days=0)['dailyThresholdStats']
+        self.assertEqual([row['date'] for row in rows], self.days[:2])
+
+    def test_legacy_price_samples_and_snapshots_upgrade_without_recomputing_formulas(self):
+        from indicator_stats import packed
+        job = self.build(metricIds=['record:3', 'sma'])
+        expected = self.query(job, dailyThresholds={'change': 5, 'amplitude': 7}, days=0)['dailyThresholdStats']
+        with closing(self.manager._connect()) as db, db:
+            for identity, payload in db.execute('SELECT id,payload FROM results').fetchall():
+                result = unpacked(payload)
+                result.pop('dailyPriceVersion'); result.pop('dailyPrices')
+                db.execute('UPDATE results SET payload=? WHERE id=?', (packed(result), identity))
+            for identity, payload in db.execute('SELECT identity,payload FROM completed_snapshots').fetchall():
+                result = unpacked(payload)
+                result['snapshot'].pop('dailyPriceVersion'); result['snapshot'].pop('dailyPriceSamples')
+                db.execute('UPDATE completed_snapshots SET payload=? WHERE identity=?', (packed(result), identity))
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        with patch.object(self.manager, '_exchange', side_effect=AssertionError('legacy formulas were recalculated')):
+            upgraded = self.build(metricIds=['record:3', 'sma'])
+        self.assertNotEqual(upgraded['id'], job['id'])
+        self.assertEqual(upgraded['cached'], 2)
+        self.assertEqual(self.query(upgraded, dailyThresholds={'change': 5, 'amplitude': 7}, days=0)['dailyThresholdStats'], expected)
+
     def test_daily_breadth_respects_scope_and_trend_range_and_rejects_invalid_switches(self):
         job = self.build()
         scoped = self.query(job, dailyBreadth=True, codes=['000001'], start=self.days[1], end=self.days[3])['dailyBreadth']

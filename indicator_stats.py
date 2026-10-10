@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import base64
+from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from contextlib import closing
 import copy
 import datetime as dt
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -33,6 +35,7 @@ BITS = {"ready": 1, "bull": 2, "bear": 4, "neutral": 8, "crossReady": 16, "golde
         "dead": 64, "overbought": 128, "oversold": 256, "high": 512, "low": 1024,
         "volumeHigh": 2048, "volumeLow": 4096}
 AXES = tuple(BITS)
+DAILY_PRICE_VERSION = 1
 LABELS = {"bull": "多头", "bear": "空头", "neutral": "中性", "golden": "金叉", "dead": "死叉",
           "overbought": "超买", "oversold": "超卖", "high": "新高", "low": "新低", "volumeHigh": "天量", "volumeLow": "地量"}
 
@@ -72,6 +75,7 @@ class IndicatorStats:
         self.jobs, self.latest, self.snapshots = {}, {}, OrderedDict()
         self.descriptions, self.aggregates, self.detail_cache = OrderedDict(), OrderedDict(), OrderedDict()
         self.daily_breadth_cache = OrderedDict()
+        self.daily_price_cache = OrderedDict()
         self.processes = {}
         self.workers = []
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
@@ -95,7 +99,8 @@ class IndicatorStats:
         return db
 
     def _reusable_snapshot(self, snapshot, fingerprints, catalog_hash, clock, adjustment):
-        return (snapshot and snapshot["year"] == clock.year and snapshot["fingerprints"] == fingerprints
+        return (snapshot and snapshot.get("dailyPriceVersion") == DAILY_PRICE_VERSION
+                and snapshot["year"] == clock.year and snapshot["fingerprints"] == fingerprints
                 and snapshot["catalogHash"] == catalog_hash and not self._due(snapshot)
                 and snapshot["factorFiles"] == self._factor_files(snapshot["stocks"], clock.year, adjustment,
                                                                   snapshot.get("factorDays", ())))
@@ -578,7 +583,7 @@ class IndicatorStats:
                 self._check(job_id)
                 self._progress(job_id, status="running", phase="读取本地行情")
                 db = self._connect()
-                entries, calendar, rechecks, daily_counts = {}, {}, [], {}
+                entries, calendar, rechecks, daily_counts, daily_prices = {}, {}, [], {}, {}
                 for index, (key, stock) in enumerate(stocks.items()):
                     self._check(job_id)
                     try:
@@ -646,14 +651,17 @@ class IndicatorStats:
                                 self._check(job_id)
                                 result = {"states": computed["states"], "values": computed["values"], "points": stock_points,
                                           "lastAt": bars[-1]["date"] + " " + bars[-1]["time"], "factors": factors}
-                            if "daily" not in result:
+                            if "daily" not in result or result.get("dailyPriceVersion") != DAILY_PRICE_VERSION:
                                 if raw is None:
                                     raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
                                 result["daily"] = self._daily_states(raw, factors, config["adjust"])
+                                result["dailyPrices"] = self._daily_prices(raw, factors, config["adjust"], config["period"])
+                                result["dailyPriceVersion"] = DAILY_PRICE_VERSION
                                 with db:
                                     db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?)", (result_id, self.jobs[job_id]["spec"], entry["source"], packed(result)))
                             self._accumulate(aggregate, result, stock_points, positions, description["metrics"])
                             self._accumulate_daily(daily_counts, result["daily"])
+                            self._accumulate_daily_prices(daily_prices, result["dailyPrices"])
                             entry.update(result=result_id, dataEnd=result["lastAt"])
                             success += 1
                         except DataError as exc:
@@ -672,6 +680,8 @@ class IndicatorStats:
                             "catalogHash": catalog_hash, "recheckAt": min(rechecks) if rechecks else None, "at": config["at"],
                             "identity": self.jobs[job_id]["identity"], "spec": self.jobs[job_id]["spec"]}
                 snapshot["dailyBreadth"] = self._daily_series(daily_counts, len(stocks))
+                snapshot["dailyPriceSamples"] = self._sort_daily_prices(daily_prices)
+                snapshot["dailyPriceVersion"] = DAILY_PRICE_VERSION
                 snapshot["factorDays"] = factor_days
                 snapshot["factorRecheckAt"] = next_update(clock).strftime("%Y-%m-%d %H:%M") if config["adjust"] != "none" else None
                 snapshot["factorFiles"] = self._factor_files(stocks, clock.year, config["adjust"], factor_days)
@@ -842,6 +852,104 @@ class IndicatorStats:
         return series
 
     @staticmethod
+    def _daily_prices(raw, factors, adjustment, period):
+        days = {}
+        for bar in raw["bars"]:
+            days.setdefault(bar[0], []).append(bar)
+        expected = {"15:00"} if period in ("day", "week", "month") else {
+            f"{minute // 60:02}:{minute % 60:02}"
+            for start in (570, 780) for minute in range(start + int(period), start + 121, int(period))}
+        samples, previous = [], None
+        for date, bars in sorted(days.items()):
+            closes = [bar for bar in bars if bar[1] == "15:00"]
+            if not closes:
+                continue
+            factor = factors.get(date) if adjustment != "none" else 1.
+            close = closes[-1][5]
+            change = amplitude = None
+            if (not isinstance(factor, (int, float)) or not math.isfinite(factor) or factor <= 0
+                    or not math.isfinite(close) or close <= 0):
+                previous = None
+            else:
+                scale = Decimal(str(factor))
+                current = Decimal(str(close)) * scale
+                if previous is not None:
+                    change = float((current - previous) / previous * 100)
+                    complete = len(bars) == len(expected) and {bar[1] for bar in bars} == expected
+                    valid = all(math.isfinite(bar[3]) and math.isfinite(bar[4])
+                                and bar[3] >= bar[4] > 0 for bar in bars)
+                    if complete and valid:
+                        high = Decimal(str(max(bar[3] for bar in bars)))
+                        low = Decimal(str(min(bar[4] for bar in bars)))
+                        amplitude = float((high - low) * scale / previous * 100)
+                previous = current
+            samples.append([date, change if change is not None and math.isfinite(change) else None,
+                            amplitude if amplitude is not None and math.isfinite(amplitude) else None])
+        return samples
+
+    @staticmethod
+    def _accumulate_daily_prices(days, samples):
+        for date, change, amplitude in samples:
+            day = days.setdefault(date, {"change": [], "amplitude": []})
+            for key, value in (("change", change), ("amplitude", amplitude)):
+                if value is not None:
+                    day[key].append(value)
+
+    @staticmethod
+    def _sort_daily_prices(days):
+        return {date: {key: sorted(values) for key, values in days[date].items()} for date in sorted(days)}
+
+    def _daily_price_samples(self, snapshot, scope):
+        if len(scope) == len(snapshot["stocks"]):
+            return snapshot["dailyPriceSamples"]
+        identity = (snapshot["id"], tuple(scope))
+        with self.lock:
+            if identity in self.daily_price_cache:
+                self.daily_price_cache.move_to_end(identity)
+                return self.daily_price_cache[identity]
+        days = {}
+        with closing(self._connect()) as db:
+            for key in scope:
+                entry = snapshot["entries"][key]
+                if not entry.get("result"):
+                    continue
+                row = db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()
+                if not row:
+                    raise StatsNotReady("指标缓存已过期，请重新计算。")
+                self._accumulate_daily_prices(days, unpacked(row[0])["dailyPrices"])
+        samples = self._sort_daily_prices(days)
+        with self.lock:
+            self.daily_price_cache[identity] = samples
+            while len(self.daily_price_cache) > 8:
+                self.daily_price_cache.popitem(last=False)
+        return samples
+
+    @staticmethod
+    def _daily_thresholds(value):
+        if (not isinstance(value, dict) or set(value) != {"change", "amplitude"}
+                or any(type(value[key]) not in (int, float) or not math.isfinite(value[key]) or value[key] < 0
+                       for key in ("change", "amplitude"))):
+            raise DataError("每日涨跌幅及振幅阈值须为非负有限数，单位为%。")
+        return dict(value)
+
+    @staticmethod
+    def _daily_threshold_series(samples, scope_total, thresholds):
+        rows = []
+        for date, day in samples.items():
+            change, amplitude = day["change"], day["amplitude"]
+            counts = {"change": {"up": len(change) - bisect_right(change, thresholds["change"]),
+                                 "down": bisect_left(change, -thresholds["change"])},
+                      "amplitude": {"above": len(amplitude) - bisect_right(amplitude, thresholds["amplitude"])}}
+            row = {"date": date, "at": date + " 15:00", "scopeTotal": scope_total}
+            for group, values in (("change", change), ("amplitude", amplitude)):
+                eligible = len(values)
+                row[group] = {"eligible": eligible, "scopeTotal": scope_total, "unavailable": scope_total - eligible,
+                              "counts": counts[group], "denominators": {key: eligible for key in counts[group]},
+                              "rates": {key: count / eligible * 100 if eligible else None for key, count in counts[group].items()}}
+            rows.append(row)
+        return rows
+
+    @staticmethod
     def _summary(metric, data, scope_total):
         counts = {state: int(data[AXES.index(state)]) for state in metric["states"]}
         eligible = int(data[AXES.index("ready")])
@@ -853,6 +961,7 @@ class IndicatorStats:
 
     def query(self, payload):
         snapshot = self._snapshot(payload)
+        thresholds = self._daily_thresholds(payload["dailyThresholds"]) if "dailyThresholds" in payload else None
         include_daily = payload.get("dailyBreadth", False)
         if type(include_daily) is not bool:
             raise DataError("每日涨跌统计开关须为布尔值。")
@@ -887,15 +996,17 @@ class IndicatorStats:
                     "issues": [{**snapshot["stocks"][key], "reason": snapshot["entries"][key]["error"]} for key in scope if snapshot["entries"][key].get("error")],
                     "incompleteBars": sum(snapshot["entries"][key].get("incompleteBars", 0) for key in scope)}
         daily = {}
+        period = snapshot["config"]["period"]
+        selected_points = {snapshot["points"][index] for index, at in enumerate(snapshot["times"]) if start <= at[:10] <= end}
+        def selected_daily(rows):
+            return [row for row in rows if point_key(row["date"], "15:00", period) in selected_points] if period in ("week", "month") else [
+                row for row in rows if start <= row["date"] <= end]
         if include_daily:
-            daily_rows = self._daily_breadth(snapshot, scope)
-            period = snapshot["config"]["period"]
-            if period in ("week", "month"):
-                selected_points = {snapshot["points"][index] for index, at in enumerate(snapshot["times"]) if start <= at[:10] <= end}
-                daily_rows = [row for row in daily_rows if point_key(row["date"], "15:00", period) in selected_points]
-            else:
-                daily_rows = [row for row in daily_rows if start <= row["date"] <= end]
-            daily["dailyBreadth"] = daily_rows
+            daily["dailyBreadth"] = selected_daily(self._daily_breadth(snapshot, scope))
+        if thresholds is not None:
+            samples = self._daily_price_samples(snapshot, scope)
+            daily["dailyThresholds"] = thresholds
+            daily["dailyThresholdStats"] = selected_daily(self._daily_threshold_series(samples, len(scope), thresholds))
         self._assert_current(snapshot)
         return {**daily, "version": snapshot["id"], "period": snapshot["config"]["period"], "adjust": snapshot["config"]["adjust"],
                 "at": snapshot["times"][target] if target is not None else None, "times": snapshot["times"], "summary": summary,

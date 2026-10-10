@@ -32,7 +32,7 @@ const candle = (c, v = 100) => ({ h: c, l: c, c, v });
 test('marker classes migrate legacy styles, preserve fixed statistics and validate independent overrides', () => {
   const legacy = { ...legacySettings(), markerStyle: 'triangle' };
   const migrated = indicators.normalizeSettings(legacy);
-  assert.deepEqual(migrated.markerStyles, { index: 'triangle', industry: 'triangle', indicator: 'triangle', signal: 'triangle', trade: 'triangle', statisticsRecords: 'line', statisticsBreadth: 'line', stockEvent: 'arrow' });
+  assert.deepEqual(migrated.markerStyles, { index: 'triangle', industry: 'triangle', indicator: 'triangle', signal: 'triangle', trade: 'triangle', statisticsRecords: 'line', statisticsBreadth: 'line', statisticsChange: 'line', statisticsAmplitude: 'line', stockEvent: 'arrow' });
   assert.equal(indicators.sharedMarkerStyle(migrated), 'mixed');
   const overrides = { industry: 'line', statistics: 'triangle' };
   const mixed = indicators.normalizeSettings({ ...legacy, markerStyles: overrides });
@@ -41,6 +41,8 @@ test('marker classes migrate legacy styles, preserve fixed statistics and valida
   assert.equal(indicators.markerStyleFor(mixed, 'statistics'), 'triangle');
   assert.equal(mixed.markerStyles.statisticsRecords, 'triangle');
   assert.equal(mixed.markerStyles.statisticsBreadth, 'triangle');
+  assert.equal(mixed.markerStyles.statisticsChange, 'line');
+  assert.equal(mixed.markerStyles.statisticsAmplitude, 'line');
   assert.equal(Object.hasOwn(mixed.markerStyles, 'statistics'), false);
   const separate = indicators.normalizeSettings({ ...legacy, markerStyles: { statistics: 'triangle', statisticsRecords: 'line' } });
   assert.equal(separate.markerStyles.statisticsRecords, 'line');
@@ -51,7 +53,7 @@ test('marker classes migrate legacy styles, preserve fixed statistics and valida
   assert.equal(mixed.markerStyles.industry, 'line', 'normalized preferences own their map');
   assert.deepEqual(indicators.normalizeSettings(mixed), mixed);
   assert.equal(indicators.sharedMarkerStyle(indicators.defaults()), 'mixed');
-  for (const markerStyles of [null, [], 'line', { industry: 'mixed' }, { unknown: 'line' }, { statistics: null }, { statisticsRecords: 'mixed' }, { statisticsBreadth: null }]) {
+  for (const markerStyles of [null, [], 'line', { industry: 'mixed' }, { unknown: 'line' }, { statistics: null }, { statisticsRecords: 'mixed' }, { statisticsBreadth: null }, { statisticsChange: 'mixed' }, { statisticsAmplitude: null }]) {
     assert.throws(() => indicators.normalizeSettings({ ...legacy, markerStyles }), /分类事件标记样式/);
   }
 });

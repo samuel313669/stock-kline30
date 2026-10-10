@@ -1,6 +1,6 @@
 {
   "name": "kline30-tests",
   "private": true,
-  "scripts": { "test": "node --test" },
+  "scripts": { "test": "node --test --test-concurrency=4" },
   "devDependencies": { "jsdom": "28.1.0" }
 }

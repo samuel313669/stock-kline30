@@ -88,6 +88,42 @@ test('global stock search ignores every category, group and market without chang
   assert.deepEqual(ui.errors, []);
 });
 
+test('Enter restores category, group and market filters while retaining the confirmed outside stock', async t => {
+  for (const width of [1440, 390]) {
+    const ui = createUi(t); await ready(ui); setGroup(ui); ui.$('[data-market="sz"]').click();
+    if (width !== ui.window.innerWidth) {
+      ui.window.innerWidth = width; ui.window.dispatchEvent(new ui.window.Event('resize'));
+      ui.$('#toggle-left-sidebar').click();
+    }
+    search(ui, 'pfyh'); ui.$('#stock-search').focus();
+    ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert.equal(ui.$('#stock-search').value, '');
+    assert.equal(ui.$('#stock-search-status').hidden, true);
+    assert.equal(ui.$('#stock-navigation').hidden, true);
+    assert.equal(ui.$('#nav-page').textContent, '1 / 1');
+    assert.deepEqual(visibleKeys(ui), ['000001']);
+    await waitFor(() => ui.$('.stock-view')?.stockData.key === '600000' && ui.$('#app').getAttribute('aria-busy') === 'false');
+    const chart = ui.$('.stock-view');
+    const reads = () => ui.requests.filter(req => /^\/api\/stocks\/\d{6}$/.test(req.route)).length;
+    const before = reads();
+    ui.$('#toggle-left-sidebar').click(); search(ui, 'pfyh'); ui.$('#stock-search').focus();
+    ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert.equal(ui.$('#stock-search').value, '');
+    assert.equal(ui.$('#stock-navigation').hidden, true);
+    assert.deepEqual(visibleKeys(ui), ['000001']);
+    assert.equal(ui.$('.stock-view'), chart); assert.equal(reads(), before);
+    assert.equal(ui.window.document.activeElement, ui.$('.chart-scroll'));
+    assert.equal(ui.$('[data-category="industry"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(ui.$('[data-market="sz"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(ui.$('#stock-group').value, 'industry:a');
+    const settings = storedSettings(ui);
+    assert.equal(settings.stock, '600000');
+    assert.equal(settings.filters.search, '');
+    assert.equal(settings.filters.category, 'industry'); assert.equal(settings.filters.market, 'sz');
+    assert.equal(settings.filters.groups.industry, 'industry:a'); assert.deepEqual(ui.errors, []);
+  }
+});
+
 test('typing and clearing a global search keeps comparison curves, rankings, requests and selected stock', async t => {
   const ui = createUi(t); await ready(ui); setGroup(ui); await compare(ui, 1);
   await waitFor(() => ui.$('[data-comparison-highlight]').textContent.includes('完整曲线'));
@@ -122,18 +158,44 @@ test('clicking an outside result adds one curve, keeps the anchor and clearing s
   assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']); assert.deepEqual(ui.errors, []);
 });
 
-test('keyboard selection adds outside stocks on mobile, preserves search focus and Enter closes navigation', async t => {
+test('Enter clears comparison search on desktop and mobile while preserving additions and highlight', async t => {
+  for (const width of [1440, 390]) {
+    const ui = createUi(t); await ready(ui); setGroup(ui); await compare(ui, 1);
+    if (width !== ui.window.innerWidth) {
+      ui.window.innerWidth = width; ui.window.dispatchEvent(new ui.window.Event('resize'));
+      ui.$('#toggle-left-sidebar').click();
+    }
+    search(ui, 'bfkj'); ui.$('#stock-search').focus();
+    ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    await comparisonReady(ui, 2);
+    assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
+    assert.equal(ui.$('#stock-navigation').hidden, false); assert.equal(ui.$('#stock-search').value, 'bfkj');
+    assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['430001']);
+    ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert.equal(ui.$('#stock-navigation').hidden, true);
+    assert.equal(ui.$('#stock-search').value, '');
+    assert.equal(ui.$('#stock-search-status').hidden, true);
+    assert.equal(ui.$('#nav-page').textContent, '1 / 1');
+    assert.deepEqual(visibleKeys(ui), ['000001']);
+    assert.match(ui.$('[data-comparison-highlight]').textContent, /北方科技/);
+    assert.equal(ui.$('[data-comparison-added-key="430001"]').getAttribute('aria-current'), 'true');
+    assert.equal(ui.$('#stock-comparison').dataset.participating, '2');
+    assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['430001']); assert.deepEqual(ui.errors, []);
+  }
+});
+
+test('Enter adds the first outside comparison result before restoring the filtered list', async t => {
   const ui = createUi(t); await ready(ui); setGroup(ui); await compare(ui, 1);
-  ui.window.innerWidth = 390; ui.window.dispatchEvent(new ui.window.Event('resize'));
-  ui.$('#toggle-left-sidebar').click(); search(ui, 'bfkj'); ui.$('#stock-search').focus();
-  ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
-  await comparisonReady(ui, 2);
-  assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
-  assert.equal(ui.$('#stock-navigation').hidden, false); assert.equal(ui.$('#stock-search').value, 'bfkj');
-  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['430001']);
+  search(ui, 'pfyh'); ui.$('#stock-search').focus();
   ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.equal(ui.$('#stock-search').value, '');
   assert.equal(ui.$('#stock-navigation').hidden, true);
-  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['430001']); assert.deepEqual(ui.errors, []);
+  assert.deepEqual(visibleKeys(ui), ['000001']);
+  await comparisonReady(ui, 2);
+  assert.match(ui.$('[data-comparison-highlight]').textContent, /浦发银行/);
+  assert.equal(ui.$('[data-comparison-added-key="600000"]').getAttribute('aria-current'), 'true');
+  assert.equal(ui.$('.stock-view').stockData.key, '000001');
+  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']); assert.deepEqual(ui.errors, []);
 });
 
 test('added stocks can be removed individually or cleared and actual filter changes reset them', async t => {

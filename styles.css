@@ -246,8 +246,8 @@ button, input { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 [hidden] { display: none !important; }
 h1, h2, h3, p { margin: 0; }
-.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
-.sidebar { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; padding: 20px 12px 16px; background: #111a27; border-right: 1px solid var(--border); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100vh; }
+.sidebar { position: fixed; top: 16px; left: 16px; z-index: 6; width: min(300px, calc(100% - 32px)); height: calc(100dvh - 32px); display: flex; flex-direction: column; overflow-y: auto; padding: 20px 12px 16px; background: #111a27; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 40px #0008; }
 .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 42px; }
 .brand-mark { display: grid; place-items: center; width: 38px; height: 38px; color: var(--accent); background: #213651; border: 1px solid #36557c; border-radius: 10px; font-size: 28px; line-height: 1; }
 .brand strong { font-size: 17px; letter-spacing: 1px; }
@@ -304,6 +304,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 5px; border: 1px soli
 #fallback-period-label { font-size: 11px; color: var(--muted); }
 #fallback-chart-period { margin-left: 5px; padding: 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); font: inherit; }
 .sidebar-close { display: none; }
+#stock-navigation .sidebar-close { display: block; align-self: flex-end; margin: 0 0 12px auto; min-height: 40px; }
 .stock-heading-actions { display: flex; align-items: center; gap: 14px; }
 .layout-control-short { display: none; }
 .layout-controls .btn[aria-pressed="true"] { color: var(--accent); border-color: #426895; background: #20324a; }
@@ -403,6 +404,7 @@ h1 { font-size: 21px; font-weight: 600; }
 .stats-marker-controls { display: grid; gap: 10px; }
 .stats-marker-controls label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
 .stats-marker-controls select { width: 100%; min-width: 0; }
+.stats-marker-controls input[type="number"] { width: 100%; min-width: 0; box-sizing: border-box; }
 .statistics-marker-group { display: grid; gap: 10px; margin: 0; padding: 10px; min-width: 0; border: 1px solid var(--border); border-radius: 6px; }
 .statistics-marker-group legend { padding: 0 4px; font-size: 12px; color: var(--text); }
 .stats-marker-controls .statistics-marker-group-toggle { display: flex; align-items: center; gap: 6px; }
@@ -896,7 +898,7 @@ body[data-workspace-view="trading"] .stock-view .chart-panel { margin-bottom: 0;
 
 /* Confirmed workflow layout: stocks, shared chart workspace, contextual settings. */
 :root { --bg: #101722; --panel: #151f2d; --panel2: #1b2839; --border: #273347; }
-.layout { grid-template-columns: 184px minmax(0, 1fr); }
+.layout { grid-template-columns: minmax(0, 1fr); }
 .sidebar { padding: 16px 10px 12px; }
 .nav-heading { margin-bottom: 10px; }
 .sidebar .list-caption { margin-top: 10px; }
