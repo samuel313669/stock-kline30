@@ -43,7 +43,7 @@ async function waitFor(check, message = 'UI did not settle', timeout = 10000) {
 
 function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:399006', 'sh:000680'], thresholds: {
   up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 }
-} }, savedStorage = {}) {
+} }, savedStorage = {}, { initialStrategyRun = false } = {}) {
   const dom = new JSDOM(fs.readFileSync(path.join(project, 'index.html'), 'utf8'), {
     url: 'http://127.0.0.1:8765', runScripts: 'outside-only', pretendToBeVisual: true
   });
@@ -121,7 +121,21 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     else throw new Error(`Unexpected mock endpoint ${route}`);
     return new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
   };
+  let restoredTrading = false;
+  try { restoredTrading = JSON.parse(savedStorage['kline30.page-preferences.v1'] || 'null')?.view === 'trading'; } catch { /* Exercise malformed preferences in the app. */ }
   for (const script of window.document.querySelectorAll('script[src]')) {
+    // Feature tests use an idle editor; startup tests opt into the real automatic batch.
+    if (script.getAttribute('src') === 'app.js' && !initialStrategyRun && restoredTrading) {
+      const create = window.createTradingSystem;
+      window.createTradingSystem = options => {
+        const system = create(options), activate = system.activate; let firstActivation = true;
+        system.activate = (value, options = {}) => {
+          const initial = firstActivation; firstActivation = false;
+          return activate(value, initial ? { ...options, runAll: false } : options);
+        };
+        return system;
+      };
+    }
     window.eval(fs.readFileSync(path.join(project, script.getAttribute('src')), 'utf8'));
   }
   const $ = selector => window.document.querySelector(selector);

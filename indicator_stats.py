@@ -25,10 +25,11 @@ import numpy as np
 
 from csv_exports import csv_bytes
 from factor_sync import cached_day_factors, day_cache_signature, fetch_day_factors
+from factor_cache import import_factor_files
 from factor_policy import next_update, updated_today, updates_allowed
 from market_data import CHART_PERIODS, DataError, ROOT, TZ, adjust_bars, now, read_minute_bars
 from market_stats import StatsNotReady, stock_scope
-from runtime_support import NetworkGate, redact
+from runtime_support import NetworkGate, file_fingerprints, redact
 from search_utils import matches_stock, normalize_search
 
 BITS = {"ready": 1, "bull": 2, "bear": 4, "neutral": 8, "crossReady": 16, "golden": 32,
@@ -76,6 +77,7 @@ class IndicatorStats:
         self.descriptions, self.aggregates, self.detail_cache = OrderedDict(), OrderedDict(), OrderedDict()
         self.daily_breadth_cache = OrderedDict()
         self.daily_price_cache = OrderedDict()
+        self.stock_match_cache = OrderedDict()
         self.processes = {}
         self.workers = []
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
@@ -92,6 +94,8 @@ class IndicatorStats:
             CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, spec TEXT, source TEXT, payload BLOB);
             CREATE INDEX IF NOT EXISTS results_spec ON results(spec);
             CREATE TABLE IF NOT EXISTS factors (code TEXT, date TEXT, value REAL, fetched TEXT, PRIMARY KEY(code,date));
+            CREATE INDEX IF NOT EXISTS factors_date_cover ON factors(date,code,value,fetched);
+            CREATE TABLE IF NOT EXISTS factor_imports (path TEXT PRIMARY KEY, signature TEXT, dates TEXT);
             CREATE TABLE IF NOT EXISTS factor_sources (date TEXT PRIMARY KEY, signature TEXT);
             CREATE TABLE IF NOT EXISTS completed_snapshots
                 (identity TEXT PRIMARY KEY, spec TEXT, consumer TEXT, used_at INTEGER, payload BLOB);
@@ -162,6 +166,9 @@ class IndicatorStats:
                     del self.snapshots[identity]
         while len(self.snapshots) > 8:
             self.snapshots.popitem(last=False)
+        for identity in list(self.stock_match_cache):
+            if identity[0] not in self.snapshots:
+                del self.stock_match_cache[identity]
 
     def _launch(self):
         executable = self.node_path or shutil.which("node")
@@ -240,14 +247,25 @@ class IndicatorStats:
         daily = period in ("day", "week", "month")
         return self.provider.home / "vipdoc" / stock["exchange"] / ("lday" if daily else "fzline") / f"{stock['exchange']}{stock['key']}.{ 'day' if daily else 'lc5'}"
 
+    def _price_files(self, stocks, period):
+        daily = period in ("day", "week", "month")
+        folders = {exchange: str(self.provider.home / "vipdoc" / exchange / ("lday" if daily else "fzline"))
+                   for exchange in {stock["exchange"] for stock in stocks.values()}}
+        paths = {key: os.path.join(folders[stock["exchange"]], f"{stock['exchange']}{stock['key']}.{'day' if daily else 'lc5'}")
+                 for key, stock in stocks.items()}
+        fingerprints = file_fingerprints(paths.values())
+        return {key: fingerprints[path] for key, path in paths.items()}
+
     def _factor_files(self, stocks, year, adjustment, factor_days=()):
         directory = getattr(self.provider, "cache_dir", None)
         if directory is None or adjustment == "none":
             return {}
-        files = [Path(directory) / f"{stock['code']}-{factor_year}.json"
+        directory = str(Path(directory))
+        files = [os.path.join(directory, f"{stock['code']}-{factor_year}.json")
                  for stock in stocks.values() for factor_year in range(year - 3, year + 1)]
-        files.extend(Path(directory) / "days" / f"{day}.json" for day in factor_days)
-        return {str(path): self._fingerprint(path) for path in files}
+        days_directory = os.path.join(directory, "days")
+        files.extend(os.path.join(days_directory, f"{day}.json") for day in factor_days)
+        return file_fingerprints(files)
 
     @staticmethod
     def _at(value, clock, period):
@@ -297,7 +315,7 @@ class IndicatorStats:
         if metric_ids is not None:
             spec_parts.append(metric_ids)
         spec = digest(spec_parts)
-        fingerprints = {key: self._fingerprint(self._source_path(stocks[key], period)) for key in scope}
+        fingerprints = self._price_files({key: stocks[key] for key in scope}, period)
         with self.lock:
             old = self.jobs.get(self.latest.get(identity))
             if old and old["status"] in ("queued", "running"):
@@ -444,26 +462,14 @@ class IndicatorStats:
                         json.dumps({"coverage": meta, "cutoff": effective_cutoff, "nextRecordAt": next_record})))
         return source_id, raw
 
-    def _import_factors(self, db, stock, dates):
+    def _import_factors(self, db, stocks, entries, job_id):
         directory = getattr(self.provider, "cache_dir", None)
         if directory is None:
             return
-        for year in {day[:4] for day in dates}:
-            path = Path(directory) / f"{stock['code']}-{year}.json"
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if data.get("source") != "Tushare" or data.get("code") != stock["code"] or not isinstance(data.get("factors"), dict):
-                    continue
-                stamp = data.get("fetchedAt") or data.get("fetchedDate", "")
-                if not isinstance(stamp, str):
-                    continue
-                rows = [(stock["code"], date, value, stamp) for date, value in data["factors"].items()
-                        if date in dates and type(value) in (int, float) and math.isfinite(value) and value > 0]
-                with db:
-                    db.executemany("""INSERT INTO factors VALUES (?,?,?,?) ON CONFLICT(code,date) DO UPDATE
-                        SET value=excluded.value,fetched=excluded.fetched WHERE excluded.fetched>=factors.fetched""", rows)
-            except (OSError, ValueError, TypeError, AttributeError):
-                continue
+        directory = Path(directory).absolute()
+        requests = {directory / f"{stocks[key]['code']}-{year}.json": (stocks[key]['code'], entry['dates'])
+                    for key, entry in entries.items() if 'source' in entry for year in {day[:4] for day in entry['dates']}}
+        import_factor_files(db, requests, replace_equal=True, check=lambda: self._check(job_id))
 
     @staticmethod
     def _factors(db, code, dates):
@@ -474,24 +480,34 @@ class IndicatorStats:
             return []
         required = {}
         stamp, warnings = clock.isoformat(timespec="seconds"), []
+        allow_updates = updates_allowed(clock)
+        freshness = {}
+
+        def is_current(fetched):
+            if fetched not in freshness:
+                freshness[fetched] = updated_today(fetched, clock)
+            return freshness[fetched]
+
+        self._progress(job_id, phase="读取本地复权因子")
+        self._import_factors(db, stocks, entries, job_id)
         for key, entry in entries.items():
             self._check(job_id)
             if "source" not in entry:
                 continue
             dates = entry["dates"]
-            self._import_factors(db, stocks[key], dates)
             for date in dates:
                 required.setdefault(date, set()).add(stocks[key]["code"])
             if config["codes"] is not None:
                 existing = self._factors(db, stocks[key]["code"], dates)
-                fresh = {date for date, fetched in db.execute("SELECT date,fetched FROM factors WHERE code=?", (stocks[key]["code"],))
-                         if updated_today(fetched, clock)}
-                if dates <= existing.keys() and (not updates_allowed(clock) or dates <= fresh):
+                if dates <= existing.keys() and (not allow_updates or dates <= {
+                        date for date, fetched in db.execute("SELECT date,fetched FROM factors WHERE code=?", (stocks[key]["code"],))
+                        if is_current(fetched)}):
                     continue
                 try:
                     factors, meta = self.provider.factors(stocks[key]["code"], clock.year, dates, as_of=clock)
                     fetched = str(meta.get("factorFetchedAt") or "") if meta.get("factorWarning") else stamp
                     with db:
+                        db.execute("DELETE FROM factor_imports")
                         db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)",
                                        [(stocks[key]["code"], date, factors[date], fetched) for date in dates])
                     if meta.get("factorWarning"):
@@ -505,21 +521,22 @@ class IndicatorStats:
         if config["codes"] is None:
             dates = sorted(required)
             directory = getattr(self.provider, "cache_dir", self.path.parent / "factors")
-            self._progress(job_id, phase="按交易日同步复权因子" if updates_allowed(clock) else "读取本地复权因子",
+            self._progress(job_id, phase="按交易日同步复权因子" if allow_updates else "读取本地复权因子",
                            processed=0, total=len(dates))
             for index, date in enumerate(dates):
                 self._check(job_id)
                 rows = {code: (value, stamp) for code, value, stamp in db.execute("SELECT code,value,fetched FROM factors WHERE date=?", (date,))}
-                fresh = {code for code, (_, fetched) in rows.items() if updated_today(fetched, clock)}
                 source = day_cache_signature(date, directory)
                 applied = db.execute("SELECT signature FROM factor_sources WHERE date=?", (date,)).fetchone()
                 changed = source is not None and (not applied or applied[0] != source)
-                if changed or not required[date] <= rows.keys() or updates_allowed(clock) and not required[date] <= fresh:
+                if (changed or not required[date] <= rows.keys()
+                        or allow_updates and any(not is_current(rows[code][1]) for code in required[date])):
                     try:
                         fetcher = self.factor_fetcher or (lambda day: fetch_day_factors(day, self.network_gate))
                         values, meta = cached_day_factors(date, directory, clock, fetcher)
                         self._check(job_id)
                         with db:
+                            db.execute("DELETE FROM factor_imports")
                             if not meta.get("factorWarning"):
                                 db.execute("DELETE FROM factors WHERE date=?", (date,))
                             db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)",
@@ -740,12 +757,10 @@ class IndicatorStats:
         stocks = {row["key"]: row for row in self.provider.catalog()["stocks"]}
         if digest(stocks) != snapshot["catalogHash"] or self._due(snapshot):
             raise StatsNotReady("行情目录或可用时间已更新，请刷新指标统计。")
-        for key, fingerprint in snapshot["fingerprints"].items():
-            if self._fingerprint(self._source_path(snapshot["stocks"][key], snapshot["config"]["period"])) != fingerprint:
-                raise StatsNotReady("本地行情已更新，请刷新指标统计。")
-        for path, fingerprint in snapshot["factorFiles"].items():
-            if self._fingerprint(Path(path)) != fingerprint:
-                raise StatsNotReady("本地复权因子已更新，请刷新指标统计。")
+        if self._price_files(snapshot["stocks"], snapshot["config"]["period"]) != snapshot["fingerprints"]:
+            raise StatsNotReady("本地行情已更新，请刷新指标统计。")
+        if file_fingerprints(snapshot["factorFiles"]) != snapshot["factorFiles"]:
+            raise StatsNotReady("本地复权因子已更新，请刷新指标统计。")
         with self.lock:
             if self.latest.get(snapshot["identity"]) != snapshot["id"] or snapshot["id"] not in self.snapshots:
                 raise StatsNotReady("指标统计版本已更新，请重新查询。")
@@ -1014,6 +1029,53 @@ class IndicatorStats:
                 "parameters": snapshot["parameters"], "warnings": self.status(snapshot["id"])["warnings"],
                 "periodNotice": "周/月线包含截至所选日期的已收盘日线；当前自然周期可能尚未结束。" if snapshot["config"]["period"] in ("week", "month") else ""}
 
+    def _stock_matches(self, db, snapshot, scope, metric, state, point, search):
+        identity = (snapshot["id"], metric["id"], state, point, tuple(scope), search)
+        with self.lock:
+            cached = self.stock_match_cache.get(identity)
+            if cached is not None:
+                self.stock_match_cache.move_to_end(identity)
+        if cached is not None:
+            rows, result_data, result_ids = cached
+            # Validate persisted results without reading their large payloads.
+            for start in range(0, len(result_ids), 400):
+                batch = result_ids[start:start + 400]
+                found = {row[0] for row in db.execute(
+                    f"SELECT id FROM results WHERE id IN ({','.join('?' for _ in batch)})", batch)}
+                if found != set(batch):
+                    raise StatsNotReady("指标缓存已过期，请重新计算。")
+            return rows, result_data
+        rows, result_data, result_ids = [], {}, []
+        for key in scope:
+            stock = snapshot["stocks"][key]
+            if not matches_stock(stock, search):
+                continue
+            entry, code, index, result = snapshot["entries"][key], 0, None, None
+            if entry.get("result"):
+                result_ids.append(entry["result"])
+                stored = db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()
+                if not stored:
+                    raise StatsNotReady("指标缓存已过期，请重新计算。")
+                result = unpacked(stored[0])
+                if point in result["points"]:
+                    index = result["points"].index(point)
+                    data = base64.b64decode(result["states"][metric["id"]])
+                    code = int.from_bytes(data[index * 2:index * 2 + 2], "little")
+            hit = not code & BITS["ready"] if state == "unavailable" else bool(code & BITS[state])
+            if not hit:
+                continue
+            reason = entry.get("error") or ("目标时间没有行情" if index is None else "指标历史不足、参数不足或数值不可计算")
+            rows.append({**stock, "state": state, "dataEnd": entry.get("dataEnd"),
+                         "reason": reason if state == "unavailable" else ""})
+            if result and index is not None:
+                result_data[key] = (entry["result"], index)
+        with self.lock:
+            if snapshot["id"] in self.snapshots:
+                self.stock_match_cache[identity] = (rows, result_data, result_ids)
+                while len(self.stock_match_cache) > 16:
+                    self.stock_match_cache.popitem(last=False)
+        return rows, result_data
+
     def stocks(self, payload, *, export=False):
         snapshot = self._snapshot(payload)
         metric = next((row for row in snapshot["metrics"] if row["id"] == payload.get("metric")), None)
@@ -1028,34 +1090,13 @@ class IndicatorStats:
         page, size = payload.get("page", 1), payload.get("pageSize", 60)
         if type(page) is not int or page < 1 or type(size) is not int or not 1 <= size <= 200:
             raise DataError("分页参数无效。")
-        rows, result_data = [], {}
         with closing(self._connect()) as db:
             db.execute("BEGIN")
-            for key in sorted(stock_scope(payload, snapshot["stocks"])):
-                stock = snapshot["stocks"][key]
-                if not matches_stock(stock, normalize_search(search)):
-                    continue
-                entry, code, index, result = snapshot["entries"][key], 0, None, None
-                if entry.get("result"):
-                    cached = db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()
-                    if not cached:
-                        raise StatsNotReady("指标缓存已过期，请重新计算。")
-                    result = unpacked(cached[0])
-                    if point in result["points"]:
-                        index = result["points"].index(point)
-                        data = base64.b64decode(result["states"][metric["id"]])
-                        code = int.from_bytes(data[index * 2:index * 2 + 2], "little")
-                hit = not code & BITS["ready"] if state == "unavailable" else bool(code & BITS[state])
-                if not hit:
-                    continue
-                reason = entry.get("error") or ("目标时间没有行情" if index is None else "指标历史不足、参数不足或数值不可计算")
-                row = {**stock, "state": state, "dataEnd": entry.get("dataEnd"), "reason": reason if state == "unavailable" else "", "values": {}}
-                rows.append(row)
-                if result and index is not None:
-                    result_data[key] = (entry['result'], index)
+            scope = sorted(stock_scope(payload, snapshot["stocks"]))
+            rows, result_data = self._stock_matches(db, snapshot, scope, metric, state, point, normalize_search(search))
             total = len(rows)
             page = min(page, max(1, math.ceil(total / size)))
-            selected = rows if export else rows[(page - 1) * size:page * size]
+            selected = [{**row, "values": {}} for row in (rows if export else rows[(page - 1) * size:page * size])]
             process = None
             try:
                 for row in selected:

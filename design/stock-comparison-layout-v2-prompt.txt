@@ -1,0 +1,29 @@
+Use case: ui-mockup, precise-object-edit.
+Edit the supplied existing 股票对比 layout effect image to add the user's two requested return-sorting modes. This is an incremental design revision, ONE flat desktop screenshot, same dimensions, same dark navy visual system, same overall three-column structure, same chart geometry, same selected stock 兰州银行 001227.SZ and its 2.11 price and right information panel, same top two compact rows, markers, date slider and bottom navigation. Preserve as much of the supplied image as possible. Do not redesign the application.
+
+Required changes:
+1. In the LEFT stock sidebar, directly below existing market filter/清除筛选 and before stock-list caption, insert a compact clear panel headed "涨跌幅排序". Include TWO plainly visible modes:
+   - "最近 X 日" and a small numeric input displaying "20", followed by "交易日"; X is customizable. Use a compact first line/second line if needed.
+   - "窗口涨跌幅" as the active blue-outlined choice.
+   - A small two-option segmented direction control "升序 ↑" / "降序 ↓", with "降序 ↓" active.
+   - Small muted scope text "当前列表 · 全部42只", to indicate sorting covers ALL filtered stocks, including pagination.
+   Fit this panel elegantly without shrinking the center chart or covering any stock rows. The sidebar may gain a few pixels width if necessary, but retain similar proportions. Use professional compact UI, tight spacing and thin borders. Both modes must be readable and visible; do not use a closed dropdown that hides one of them.
+2. Change sidebar list caption to "股票 / 代码" on left and "窗口涨幅 ↓" on right. Show sortable percentage values clearly at the right of each stock row (red positive, green negative). Sort the visible stock rows by descending window return, NOT alphabetic/code order:
+   宁波银行 002142.SZ   +24.16%
+   张家港行 002839.SZ   +20.31%
+   平安银行 000001.SZ   +18.27%
+   江阴银行 002807.SZ   +12.08%
+   郑州银行 002936.SZ   +8.14%
+   兰州银行 001227.SZ   +2.93%  (still SELECTED with its blue left border and blue highlight)
+   青岛银行 002948.SZ   +1.76%  (only if space allows)
+   青农商行 002958.SZ   -0.85% (only if space allows)
+   Make rows sufficiently compact that the selected 兰州银行 remains visible in the screenshot after sorting. Codes MUST be rendered exactly with six digits and the .SZ suffix; correct the original image's mistaken 00001.SZ to 000001.SZ. Preserve favorite-star buttons and fixed sidebar pagination/footer. It is acceptable to show only first six rows with subtle internal scroll, rather than overcrowd.
+3. In the bottom "股票与覆盖明细" table, replace "末点涨跌幅" with TWO independently sortable column headers: "最近20日涨幅 ↕" and "窗口涨幅 ↓". The active window-return column has a blue label and downward arrow. Keep other columns "股票", "实际截至", "覆盖 / 参考点", "状态" and search box. Display first three rows in the SAME descending window-return order as sidebar:
+   宁波银行 002142.SZ | +6.42% | +24.16% | 2026-09-30 15:00 | 480 / 480 | 正常
+   张家港行 002839.SZ | +5.18% | +20.31% | 2026-09-30 15:00 | 480 / 480 | 正常
+   平安银行 000001.SZ | +4.05% | +18.27% | 2026-09-30 15:00 | 480 / 480 | 正常
+   These returns are ILLUSTRATIVE design values. Keep the footer caption "股票对比 · 布局效果图（示例行情）", so it is clear this is a mockup.
+4. Add a single subtle explanatory line under the new sorting controls or table section header, if space permits: "最近X日按交易日；窗口随图表日期同步". Do not add long formulas, warning paragraphs, or large badges to the user flow.
+
+Semantics to reflect visually: recent X trading-day returns use the latest completed market days and are independent of panning the visible graph; window returns use the graph's shared visible start/end points and update with period/date-window changes. Sorting changes order across the full current filtered stock list; it does not select fewer stocks, reset selected stock, or remove other curves. All 42 stocks are still compared. Do not add checkboxes or compare-selected-only behavior.
+Avoid altering unrelated header labels, the central cumulative return chart, right selected-stock OHLC/volume fields, chart controls, or other application functionality. Crisp exact Simplified Chinese text, matching existing fonts and padding. Return ONLY this single updated desktop UI screenshot.

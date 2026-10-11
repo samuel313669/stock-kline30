@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
@@ -13,6 +14,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import Mock, patch
 
 from indicator_stats import IndicatorStats, unpacked
+from factor_policy import updated_today
 from market_data import DataError, MarketData, TZ
 from market_stats import MarketStats, StatsNotReady
 from server import make_handler
@@ -478,6 +480,74 @@ class IndicatorStatisticsTests(unittest.TestCase):
         self.assertIn(self.days[0], series)
         self.assertIn('有效分母', series)
 
+    def test_detail_pages_reuse_matches_and_read_only_selected_values(self):
+        self.write(2, [1000, 1100, 1200, 1300, 1400, 1500])
+        job = self.build()
+        payload = {'version': job['version'], 'metric': 'sma', 'state': 'bull', 'pageSize': 1}
+        first = self.manager.stocks(payload)
+        self.assertEqual(first['total'], 2)
+        self.assertEqual(first['stocks'][0]['key'], '000001')
+        first['stocks'][0]['values']['SMA2'] = -1
+        with patch('indicator_stats.unpacked', wraps=unpacked) as decode:
+            second = self.manager.stocks({**payload, 'page': 2})
+        self.assertEqual(decode.call_count, 1)
+        self.assertEqual(second['stocks'][0]['key'], '000002')
+        self.assertAlmostEqual(second['stocks'][0]['values']['SMA2'], 14.5)
+        self.assertAlmostEqual(self.manager.stocks(payload)['stocks'][0]['values']['SMA2'], 14.5)
+        exported = self.manager.stocks(payload, export=True)
+        self.assertEqual([row['key'] for row in exported['stocks']], ['000001', '000002'])
+        scoped = self.manager.stocks({**payload, 'codes': ['000002']})
+        self.assertEqual(scoped['total'], 1)
+        self.assertEqual(scoped['stocks'][0]['key'], '000002')
+        searched = self.manager.stocks({**payload, 'search': 'gupiao2'})
+        self.assertEqual(searched['total'], 1)
+        self.assertEqual(searched['stocks'][0]['key'], '000002')
+        historical = self.manager.stocks({**payload, 'at': self.days[-2] + ' 15:00'})
+        self.assertAlmostEqual(historical['stocks'][0]['values']['SMA2'], 13.5)
+        self.assertEqual(self.manager.stocks({**payload, 'state': 'bear'})['total'], 0)
+
+    def test_cached_detail_matches_still_reject_missing_unselected_results(self):
+        job = self.build()
+        payload = {'version': job['version'], 'metric': 'sma', 'state': 'bull', 'pageSize': 1}
+        self.manager.stocks(payload)
+        result_id = self.manager.snapshots[job['id']]['entries']['000002']['result']
+        with closing(self.manager._connect()) as db, db:
+            db.execute('DELETE FROM results WHERE id=?', (result_id,))
+        with self.assertRaisesRegex(StatsNotReady, '指标缓存'):
+            self.manager.stocks(payload)
+
+    def test_cached_detail_matches_reject_prices_changed_during_request(self):
+        job = self.build()
+        payload = {'version': job['version'], 'metric': 'sma', 'state': 'bull'}
+        self.manager.stocks(payload)
+        matches = self.manager._stock_matches
+
+        def changed(*args):
+            result = matches(*args)
+            self.write(1, [1000, 1100, 1200, 1300, 1400, 1600])
+            return result
+
+        with patch.object(self.manager, '_stock_matches', side_effect=changed):
+            with self.assertRaisesRegex(StatsNotReady, '本地行情'):
+                self.manager.stocks(payload)
+
+    def test_cached_detail_matches_reject_factors_created_during_request(self):
+        job = self.build(adjust='qfq')
+        payload = {'version': job['version'], 'metric': 'sma', 'state': 'bull'}
+        self.manager.stocks(payload)
+        matches = self.manager._stock_matches
+
+        def changed(*args):
+            result = matches(*args)
+            path = self.provider.cache_dir / '000001.SZ-2026.json'
+            path.write_text(json.dumps({'source': 'Tushare', 'code': '000001.SZ', 'fetchedAt': self.clock.isoformat(),
+                                        'factors': dict.fromkeys(self.days, 2.)}), encoding='utf-8')
+            return result
+
+        with patch.object(self.manager, '_stock_matches', side_effect=changed):
+            with self.assertRaisesRegex(StatsNotReady, '本地复权因子'):
+                self.manager.stocks(payload)
+
     def test_daily_weekly_monthly_refreshes_reuse_prices_across_minutes(self):
         for period in ('day', 'week', 'month'):
             with self.subTest(period=period):
@@ -597,6 +667,45 @@ class IndicatorStatisticsTests(unittest.TestCase):
         self.addCleanup(self.manager.close)
         updated = self.build(codes=['000001'], adjust='qfq')
         self.assertEqual(updated['cached'], 0)
+
+    def test_date_index_migrates_existing_factors_and_preserves_cached_results(self):
+        job = self.build(adjust='qfq')
+        summary = self.query(job)['summary']
+        with closing(sqlite3.connect(self.manager.path)) as db, db:
+            db.execute('DROP INDEX factors_date_cover')
+            before = db.execute('SELECT * FROM factors ORDER BY code,date').fetchall()
+        for _ in range(2):
+            with closing(self.manager._connect()) as db:
+                self.assertEqual(db.execute('SELECT * FROM factors ORDER BY code,date').fetchall(), before)
+                plan = db.execute('EXPLAIN QUERY PLAN SELECT code,value,fetched FROM factors WHERE date=?',
+                                  (self.days[0],)).fetchall()
+                self.assertTrue(any('SEARCH' in row[3] and 'COVERING INDEX factors_date_cover' in row[3] for row in plan), plan)
+                self.assertEqual(self.manager._factors(db, self.stocks[0]['code'], set(self.days)),
+                                 dict.fromkeys(self.days, 1.))
+        refreshed = self.build(adjust='qfq', refresh=True)
+        self.assertEqual(refreshed['cached'], 2)
+        self.assertEqual(self.query(refreshed)['summary'], summary)
+
+    def test_daytime_local_factors_skip_freshness_checks_for_market_and_selected_stocks(self):
+        self.build(adjust='qfq')
+        self.clock += dt.timedelta(days=1)
+        self.clock = self.clock.replace(hour=17, minute=59)
+        self.manager.factor_fetcher = Mock(side_effect=AssertionError('daytime network'))
+        with patch('indicator_stats.updated_today', side_effect=AssertionError('daytime freshness check')), \
+                patch.object(self.provider, 'factors', side_effect=AssertionError('cached stock network')):
+            for codes in (None, ['000001']):
+                with self.subTest(codes=codes):
+                    job = self.build(adjust='qfq', codes=codes, refresh=True)
+                    self.assertEqual(job['cached'], 2 if codes is None else 1)
+        self.manager.factor_fetcher.assert_not_called()
+
+    def test_evening_freshness_checks_reuse_shared_timestamps(self):
+        self.build(adjust='qfq')
+        self.manager.factor_fetcher = Mock(side_effect=AssertionError('already updated network'))
+        with patch('indicator_stats.updated_today', wraps=updated_today) as check:
+            self.build(adjust='qfq', refresh=True)
+        self.assertEqual(check.call_count, 1)
+        self.manager.factor_fetcher.assert_not_called()
 
     def test_adjusted_markers_use_local_factors_until_18_then_update_once_per_date(self):
         fetch = Mock(wraps=self.manager.factor_fetcher)

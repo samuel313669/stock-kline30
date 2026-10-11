@@ -225,6 +225,35 @@ class PeriodStatisticsTests(unittest.TestCase):
         self.assertEqual(self.build(refresh=True)['warnings'], [])
         self.assertEqual(len(self.calls), 4)
 
+    def test_factor_date_index_migrates_existing_database_without_changing_values(self):
+        self.build()
+        db = self.manager._connect()
+        try:
+            before = db.execute('SELECT * FROM factors ORDER BY code,date').fetchall()
+            db.execute('DROP INDEX factors_date')
+            for _ in range(2):
+                self.manager._schema(db, self.now.year)
+                self.assertEqual(db.execute('SELECT * FROM factors ORDER BY code,date').fetchall(), before)
+                for sql in ('SELECT 1 FROM factors WHERE date=? LIMIT 1', 'DELETE FROM factors WHERE date=?'):
+                    plan = db.execute('EXPLAIN QUERY PLAN ' + sql, (self.days[0],)).fetchall()
+                    self.assertTrue(any('SEARCH' in row[3] and 'factors_date' in row[3] for row in plan), [tuple(row) for row in plan])
+        finally:
+            db.close()
+
+    def test_day_snapshot_replacement_invalidates_import_metadata(self):
+        self.provider.cache_dir.mkdir()
+        path = self.provider.cache_dir / '000001.SZ-2026.json'
+        path.write_text(json.dumps({'source': 'Tushare', 'code': '000001.SZ', 'fetchedAt': '2026-01-07T18:00:00+08:00',
+                                   'factors': dict.fromkeys(self.days, 1.)}), encoding='utf-8')
+        self.build()
+        db = self.manager._connect()
+        try:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM factor_imports').fetchone()[0], 0)
+            self.manager._import_factors(db, self.stocks, self.now.year)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM factor_imports').fetchone()[0], 1)
+        finally:
+            db.close()
+
     def test_invalid_requests_and_no_query_network(self):
         self.build()
         for payload in ({'ranges': []}, {'ranges': [None]}, {'sort': 'count'}, {'codes': '000001'}, {'start': '2025-12-31'}, {'pageSize': 0}):

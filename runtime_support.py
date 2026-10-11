@@ -12,6 +12,33 @@ import time
 request_context = threading.local()
 
 
+def file_fingerprints(paths):
+    """Read requested file metadata once per directory, including missing files."""
+    directories, result = {}, {}
+    for value in paths:
+        key = os.fspath(value)
+        directory, name = os.path.split(key)
+        result[key] = None
+        directories.setdefault(directory or ".", {}).setdefault(os.path.normcase(name), []).append(key)
+    for directory, names in directories.items():
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    keys = names.get(os.path.normcase(entry.name))
+                    if keys is None:
+                        continue
+                    try:
+                        stat = entry.stat()
+                        fingerprint = [stat.st_size, stat.st_mtime_ns]
+                    except FileNotFoundError:
+                        fingerprint = None
+                    for key in keys:
+                        result[key] = fingerprint
+        except FileNotFoundError:
+            pass
+    return result
+
+
 def redact(value):
     message = str(value)
     for name in ("TUSHARE_TOKEN", "TS_TOKEN"):

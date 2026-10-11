@@ -2483,6 +2483,7 @@
       document.getElementById("market-counts").textContent = `沪 ${catalog.meta?.counts?.sh ?? "—"} · 深 ${catalog.meta?.counts?.sz ?? "—"} · 北 ${catalog.meta?.counts?.bj ?? "—"}`;
       const initial = stocks.some(s => s.key === activeKey) ? activeKey : stocks.some(s => s.key === "002407") ? "002407" : stocks[0].key;
       page = Math.max(0, Math.floor(filteredStocks().findIndex(s => s.key === initial) / PAGE_SIZE));
+      if (activeView === "trading") showView("trading", { runAll: true });
       await selectStock(initial, false, false);
       showView(activeView);
       stockList.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
@@ -2683,6 +2684,7 @@
     }
     if (event.shiftKey && !["?", "+"].includes(key) && !(isChartView() && ["ArrowLeft", "ArrowRight", "PageUp", "PageDown", "m", "i", "c", "b", "p", ..."12345678"].includes(key))) return;
     if (event.repeat && (["/", "?", "F1", "r", "a", "h", "v", "f", "m", "i", "c", "d", "t", "e", "b", "p", ..."12345678"].includes(key) ||
+        (activeView === "trading" && ["j", "k"].includes(key)) ||
         (!event.shiftKey && ["PageUp", "PageDown"].includes(key)) ||
         (activeView === "statistics" && ["b", "c", "x", "g", "[", "]"].includes(key)))) {
       event.preventDefault();
@@ -2708,6 +2710,8 @@
       if (key === "r" && activeKey) {
         event.preventDefault();
         selectStock(activeKey, true);
+      } else if (activeView === "trading" && ["j", "k"].includes(key)) {
+        if (tradingSystem?.stepChartStrategy(key === "j" ? -1 : 1)) event.preventDefault();
       } else if (["m", "i", "c"].includes(key) && activeKey) {
         event.preventDefault(); cycleChartSetting(key, event.shiftKey ? -1 : 1);
       } else if (key === "e" && activeKey) {

@@ -6,12 +6,9 @@ Network synchronization happens only in a worker, never in a query request.
 from collections import OrderedDict
 import copy
 import datetime as dt
-import json
 import logging
-import math
 from pathlib import Path
 import os
-import re
 import sqlite3
 import threading
 from runtime_support import SnapshotReader, NetworkGate
@@ -23,6 +20,7 @@ from market_data import DataError, ROOT
 from market_stats import StatsNotReady, date_range, stock_scope
 from period_metrics import period_metrics, stock_summary, difference, SUMMARY_FIELDS
 from factor_sync import cached_day_factors, day_cache_signature, fetch_day_factors
+from factor_cache import import_factor_files
 from factor_policy import next_update, updated_today, updates_allowed
 from search_utils import normalize_search, matches_stock
 
@@ -75,6 +73,8 @@ class PeriodStats(SnapshotReader):
             CREATE INDEX IF NOT EXISTS daily_date ON daily(date,code);
             CREATE TABLE IF NOT EXISTS factors (code TEXT, date TEXT, value REAL, fetched TEXT,
                 PRIMARY KEY(code,date)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS factors_date ON factors(date);
+            CREATE TABLE IF NOT EXISTS factor_imports (path TEXT PRIMARY KEY, signature TEXT, dates TEXT);
             CREATE TABLE IF NOT EXISTS factor_days (date TEXT PRIMARY KEY, fetched TEXT);
             CREATE TABLE IF NOT EXISTS factor_sources (date TEXT PRIMARY KEY, signature TEXT);
         """)
@@ -135,26 +135,10 @@ class PeriodStats(SnapshotReader):
         directory = getattr(self.provider, "cache_dir", None)
         if directory is None:
             return
-        for stock in stocks:
-            for cache_year in (year - 1, year):
-                path = Path(directory) / f"{stock['code']}-{cache_year}.json"
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
-                    if data.get("source") != "Tushare" or data.get("code") != stock["code"]:
-                        continue
-                    factors = data.get("factors", {})
-                    stamp = data.get("fetchedAt") or data.get("fetchedDate", "")
-                    if not isinstance(factors, dict) or not isinstance(stamp, str):
-                        continue
-                    values = [(stock["code"], day, value, stamp) for day, value in factors.items()
-                              if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
-                              and type(value) in (int, float) and math.isfinite(value) and value > 0]
-                    with db:
-                        db.executemany("""INSERT INTO factors VALUES (?,?,?,?) ON CONFLICT(code,date)
-                            DO UPDATE SET value=excluded.value,fetched=excluded.fetched
-                            WHERE excluded.fetched > factors.fetched""", values)
-                except (OSError, ValueError, TypeError, AttributeError):
-                    continue
+        directory = Path(directory).absolute()
+        requests = {directory / f"{stock['code']}-{cache_year}.json": (stock['code'], None)
+                    for stock in stocks for cache_year in (year - 1, year)}
+        import_factor_files(db, requests)
 
     def _build(self, job_id, stocks, context, as_of):
         # A replacement task must not publish while an older task can still write.
@@ -229,6 +213,7 @@ class PeriodStats(SnapshotReader):
                         self._check(job_id, context["version"])
                         with db:
                             # A successful snapshot replaces that date, including delisted/missing codes.
+                            db.execute("DELETE FROM factor_imports")
                             db.execute("DELETE FROM factors WHERE date=?", (day,))
                             db.executemany("INSERT INTO factors VALUES (?,?,?,?)", ((code, day, value, meta["factorFetchedAt"]) for code, value in factors.items()))
                             db.execute("INSERT OR REPLACE INTO factor_days VALUES (?,?)", (day, meta["factorFetchedAt"]))

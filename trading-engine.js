@@ -566,6 +566,15 @@
       firstIndex: first.index, lastIndex: last.index, count: rows.length, startEquity: first.openingEquity, endEquity: last.equity,
       returnPct: (last.equity / first.openingEquity - 1) * 100 };
   }
+  function windowTradeCount(result, range = null) {
+    const rows = windowRows(result, range);
+    if (!rows.length || !Array.isArray(result?.trades)) return null;
+    const points = new Map(rows.map(row => [row.index, row]));
+    return result.trades.filter(trade => {
+      const point = points.get(trade.sellIndex);
+      return trade.status === "closed" && point && point.date === trade.sellDate && point.time === trade.sellTime;
+    }).length;
+  }
   function windowBenchmark(result, bars, range = null) {
     const rows = windowRows(result, range);
     if (!rows.length) return null;
@@ -855,7 +864,7 @@
     do { step = iterator.next(); } while (!step.done);
     return step.value;
   }
-  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, reverseStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest, windowBenchmark, windowPerformance, withoutExitControls, groupPeriod, higherPeriod, resolveStrategyParameters, referenceRequirements, referenceIssue,
+  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, reverseStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest, windowBenchmark, windowPerformance, windowTradeCount, withoutExitControls, groupPeriod, higherPeriod, resolveStrategyParameters, referenceRequirements, referenceIssue,
     searchObjectives, searchDefaults, normalizeSearch, normalizeRiskOptimization, riskGrid, searchCandidates, searchScore, searchStrategies, runSearch, batchStrategies, runBatch, compareStrategies, runComparison };
   globalThis.KlineTradingEngine = api;
   if (typeof module !== "undefined") module.exports = api;

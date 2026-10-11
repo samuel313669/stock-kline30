@@ -968,6 +968,7 @@
       validate(value) { if (value?.version !== 1) throw new Error("交易方案版本无效。"); engine.normalizeStrategy(value.draft); if (value.search !== undefined) engine.normalizeSearch(value.search); if (value.range && (!/^\d{4}-\d{2}-\d{2}$/.test(value.range.start) || !/^\d{4}-\d{2}-\d{2}$/.test(value.range.end) || value.range.start > value.range.end)) throw new Error("交易方案日期无效。"); },
       restore(value) { this.validate(value); clearComparison(); draft = engine.normalizeStrategy(value.draft); selectedId = ""; if (value.search !== undefined) searchOptions = engine.normalizeSearch(value.search); if (value.range && contextKey) ranges[contextKey] = clone(value.range); renderFields(); renderSearchFields(); updateRange(); changed(); },
       getSnapshot: () => result,
+      stepChartStrategy: direction => chartReview.step(direction),
       syncDateWindow() { chartReview.syncWindow(); if (comparisonRows.length) renderComparisonCurve(); },
       syncReferenceMarkers() { if (comparisonRows.length) renderComparisonCurve(); },
       syncMarkerStyle() { chartReview.syncMarkerStyle(); if (comparisonRows.length) renderComparisonCurve(); },

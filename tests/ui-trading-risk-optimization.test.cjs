@@ -22,6 +22,15 @@ test('paired graph results switch fills, window metrics, snapshot, CSV and compa
   assert.equal(card.querySelector('[data-risk-variant="optimized"] b').textContent, signed(pair.summary.totalReturn));
   $('.range-preset[data-days="20"]').click(); await waitFor(() => $('.zoom-size').textContent === '20 / 120 天');
   const viewport = $('.stock-view').getDateWindow(), saved = window.localStorage.getItem('kline30.trading-system.v1'), requests = ui.requests.length;
+  const riskFilter = $('.trading-chart-review .trading-risk-filter'), matches = pair.summary.totalReturn > baseline.summary.totalReturn ? 'better' : 'notBetter';
+  riskFilter.value = matches === 'better' ? 'notBetter' : 'better'; riskFilter.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(window.document.querySelectorAll('.trading-chart-strategy-card').length, 0);
+  assert.match($('.trading-type-note').textContent, /不在当前止盈止损效果筛选内/);
+  assert.equal($('.trading-viewed-name').textContent.includes('使用最优止盈止损'), true);
+  assert.deepEqual($('.stock-view').getDateWindow(), viewport);
+  assert.equal(window.localStorage.getItem('kline30.trading-system.v1'), saved); assert.equal(workers.length, 1); assert.equal(ui.requests.length, requests);
+  riskFilter.value = matches; riskFilter.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(window.document.querySelectorAll('.trading-chart-strategy-card').length, 1);
   $('.trading-add-comparison').click();
   $('[data-risk-variant="without"]').click();
   await waitFor(() => $('.trading-viewed-name').textContent.includes('不使用止盈止损'));
