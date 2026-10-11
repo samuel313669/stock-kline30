@@ -16,9 +16,11 @@
     amount: "通达信原始成交额及可编辑均额线，单位为元；分钟、周、月线按周期累计，不随价格复权。缺失时留空。",
     rsi: "可同时比较1—4个RSI周期，范围0—100，参考30/50/70；状态使用最短周期。", cci: "典型价偏离程度，参考线−100/0/100。", wr: "1—4个周期的威廉值，范围−100—0，参考−80/−50/−20；状态使用最短周期。", obv: "按相邻收盘涨跌累计成交量，附可编辑SMA均线，单位为股。",
     atr: "真实波幅的Wilder平滑值，曲线单位为元；游标另列ATR/收盘百分比。", bias: "收盘价相对各组MA的偏离百分比，并显示各周期方向是否一致。",
-    rangeReturn: "当日涨跌按当前收盘与昨收比较，柱线统一红色；分钟图截至当前K线，周月线取期末交易日。同柱叠加四组区间涨幅，依次使用白、黄、紫、绿，宽度相同，短周期覆盖长周期。上涨空心、下跌实心，平盘为横线。单位为%，缺少昨收或历史不足时留空。参考虚横线为±10%、±20%、±30%、±40%、±50%，保留零轴；纵轴至少覆盖−50%～50%，超出时随数据扩展，可通过“参考线”开关显示或隐藏。",
+    rangeReturn: "当日涨跌按当前收盘与昨收比较，柱线统一红色；分钟图截至当前K线，周月线取期末交易日。同柱叠加四组区间涨幅，依次使用白、黄、紫、绿，宽度相同，短周期覆盖长周期。上涨空心、下跌实心，平盘为横线。Top按当前窗口及已显示时段，各区间与当日涨跌分别独立选取涨跌前X%，数量向上取整，边界并列全部保留；游标保留原始值。单位为%，缺少昨收或历史不足时留空。参考虚横线为±10%、±20%、±30%、±40%、±50%，保留零轴；纵轴至少覆盖−50%～50%，超出时随数据扩展，可通过“参考线”开关显示或隐藏。",
     dmi: "+DI、−DI、ADX与ADXR；Wilder平滑，ADXR按所设间隔比较。", roc: "收盘相对所设周期前的变动百分比及MA信号线。", mtm: "收盘减去所设周期前收盘价及MA信号线，单位为元。",
     trix: "三重EMA的单根变动百分比及EMA信号线。", mfi: "价格与成交量加权资金流，范围0—100。", cmf: "资金流量与成交量之比；零成交量窗口留空。", psy: "所设次数收盘变化中上涨的比例及MA信号线，范围0—100。" };
+  Object.assign(subNames, { industryChange: "行业涨跌占比", industryAmplitude: "行业振幅占比" });
+  for (const kind of ["industryChange", "industryAmplitude"]) subDescriptions[kind] = "统计当前标准行业全部成员，包含当前股票，历史使用当前成员。跟随K线周期与涨跌幅副图的价格基准；缺行情、基准或因子时剔除。0、3、5、7、10%为严格累计阈值；五层柱从零点覆盖叠加，涨跌幅与振幅使用独立有效分母。";
   const colorNames = { previousClose: "全部与昨日收盘比较", previousLow: "全部与昨日最低价比较", previousHigh: "全部与昨日最高价比较", previousOpen: "全部与昨日开盘价比较", todayOpen: "全部与今日开盘价比较",
     firstHigh: "首根比昨收，其余比首根最高价", firstLow: "首根比昨收，其余比首根最低价" };
   const recordTypes = { high: { label: "新高", color: "#f16c89" }, low: { label: "新低", color: "#42c7ad" },
@@ -26,12 +28,21 @@
   const recordOpacities = { 3: .02, 5: .04, 10: .07, 20: .10, 30: .14, 60: .18, 120: .24, 240: .30 };
   const dayTimes = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
   const colors = ["#f5f5f5", "#ffd000", "#da48d6", "#23dc87", "#ff4d4f", "#2997ff", "#ff9f43", "#80dfdd"];
+  const commonReferenceIndices = [
+    { label: "上证指数", ids: ["sh:000001"], mark: "上" },
+    { label: "深证成指", ids: ["sz:399001"], mark: "深" },
+    { label: "创业板", ids: ["sz:399006"], mark: "创" },
+    { label: "科创板", ids: ["sh:000680", "sh:000688"], mark: "科" },
+    { label: "北交所", ids: ["bj:899050"], mark: "北" }
+  ];
+  const commonIndexMarker = boardId => commonReferenceIndices.find(index => index.ids.includes(boardId)) || null;
   const priceRangeDefaults = () => ({ high: { min: 3, max: 480 }, low: { min: 3, max: 480 } });
   const recordRangeMax = 2400;
   const volumeRangeDefaults = (min = 3, max = 480) => ({ volumeHigh: { min, max }, volumeLow: { min, max } });
   const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes), priceRanges: priceRangeDefaults(), volumeRanges: volumeRangeDefaults() });
   const chipLines = { cost5: "5%成本", cost50: "50%成本", cost95: "95%成本", average: "平均成本" };
   const subUnits = { volume: "股", amount: "元", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%", changeAmplitude: "%" };
+  Object.assign(subUnits, { industryChange: "%", industryAmplitude: "%" });
   const eventTypes = { high: "新高", low: "新低", volumeHigh: "天量", volumeLow: "地量", golden: "金叉", dead: "死叉", overbought: "超买", oversold: "超卖" };
   const eventDefaults = () => ({ enabled: false, metric: "record:20", lookbacks: [5, 20, 60], types: Object.keys(eventTypes) });
   const markerKinds = { index: "参考指数", industry: "行业", indicator: "指标事件", signal: "回测收盘信号", trade: "成交买卖点",
@@ -84,8 +95,8 @@
   const subPaneOrder = ["amount", "changeAmplitude", "rangeReturn", "volume", "macd", "kdj", "rsi", "cci", "obv"];
   const defaultSubPanes = () => subPaneOrder.map((subIndicator, index) => ({ subIndicator, visible: index === 0,
     dailyParameters: parameters.defaults(), periodOverrides: {}, subDisplay: { references: true, states: true },
-    changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 } }));
-  const defaults = () => ({ version: 4, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+    changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 } }));
+  const defaults = () => ({ version: 4, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
   function normalizeSubPane(value) {
     if (!value || !Object.hasOwn(subNames, value.subIndicator) || typeof value.visible !== "boolean") throw new Error("副图指标或显隐设置无效。");
     const subDisplay = value.subDisplay ?? { references: true, states: true };
@@ -94,21 +105,22 @@
     if (!filter || Array.isArray(filter) || Object.keys(filter).some(key => !["change", "amplitude"].includes(key))
       || ["change", "amplitude"].some(key => !Number.isFinite(filter[key]) || filter[key] < 0)) throw new Error("涨跌幅及振幅阈值须为非负有限数，单位为%。");
     return { subIndicator: value.subIndicator, visible: value.visible, ...parameters.migrate({ ...value, version: value.version ?? 3 }),
-      subDisplay: { ...subDisplay }, changeAmplitudeFilter: { ...filter }, changeAmplitudeTop: normalizeChangeAmplitudeTop(value.changeAmplitudeTop) };
+      subDisplay: { ...subDisplay }, changeAmplitudeFilter: { ...filter }, changeAmplitudeTop: normalizeTopFilter(value.changeAmplitudeTop),
+      rangeReturnTop: normalizeTopFilter(value.rangeReturnTop) };
   }
   // Top-level fields remain available to single-pane callers and older research schemes.
   function activateSubPane(settings, number = settings.activeSubPane) {
     if (!Number.isInteger(number) || number < 1 || number > 9) throw new Error("副图编辑编号须为1—9。");
     const pane = settings.subPanes[number - 1];
     return { ...settings, activeSubPane: number, subIndicator: pane.subIndicator, subDisplay: pane.subDisplay,
-      changeAmplitudeFilter: pane.changeAmplitudeFilter, changeAmplitudeTop: pane.changeAmplitudeTop };
+      changeAmplitudeFilter: pane.changeAmplitudeFilter, changeAmplitudeTop: pane.changeAmplitudeTop, rangeReturnTop: pane.rangeReturnTop };
   }
   function updateSubPane(settings, number, patch) {
     if (!Number.isInteger(number) || number < 1 || number > 9) throw new Error("副图编号须为1—9。");
     const subPanes = settings.subPanes.map((pane, index) => index === number - 1 ? normalizeSubPane({ ...pane, ...patch }) : pane);
     return activateSubPane({ ...settings, subPanes });
   }
-  function normalizeChangeAmplitudeTop(value = { mode: "off", percent: 10 }) {
+  function normalizeTopFilter(value = { mode: "off", percent: 10 }) {
     if (!value || typeof value !== "object" || Array.isArray(value)
       || Object.keys(value).some(key => !["mode", "percent"].includes(key))
       || !["off", "up", "down", "both"].includes(value.mode)
@@ -117,7 +129,48 @@
     }
     return { mode: value.mode, percent: value.percent };
   }
-  function summarizeChangeAmplitude(values, visibleIndices) {
+  const breadthThresholds = [0, 3, 5, 7, 10];
+  function resolveIndustry(groups, key) {
+    const priority = group => group.section === "行业" ? 0 : group.section === "细分行业" ? 1 : 2;
+    return groups.filter(group => group.id !== "industry:unknown" && group.name !== "未分类"
+      && (group.members?.has(key) || group.codes?.includes(key)))
+      .sort((a, b) => priority(a) - priority(b) || b.id.length - a.id.length || a.id.localeCompare(b.id))[0] || null;
+  }
+  function rankReferenceMarkers(markers, percent) {
+    if (!Number.isFinite(percent) || percent <= 0 || percent > 100) throw new Error("参考标记Top百分比须大于0且不超过100。");
+    const samples = new Map(), retained = new Map();
+    for (const marker of markers) for (const source of marker.sources) for (const reason of source.reasons) {
+      const value = reason === "amplitude" ? source.amplitude : reason === "down" ? -source.change : source.change;
+      if (!Number.isFinite(value) || value <= 0) continue;
+      const key = source.boardId + ":" + reason;
+      if (!samples.has(key)) samples.set(key, []);
+      samples.get(key).push({ date: marker.date, value });
+    }
+    for (const [key, rows] of samples) {
+      rows.sort((a, b) => b.value - a.value);
+      const target = Math.ceil(rows.length * percent / 100), cutoff = rows[target - 1].value;
+      const dates = new Set(rows.filter(row => row.value >= cutoff).map(row => row.date));
+      retained.set(key, { dates, total: rows.length, retained: dates.size, cutoff });
+    }
+    return markers.map(marker => ({ ...marker, sources: marker.sources.flatMap(source => {
+      const reasons = source.reasons.filter(reason => retained.get(source.boardId + ":" + reason)?.dates.has(marker.date));
+      if (!reasons.length) return [];
+      const rankings = Object.fromEntries(reasons.map(reason => {
+        const { dates, ...stats } = retained.get(source.boardId + ":" + reason);
+        return [reason, stats];
+      }));
+      return [{ ...source, reasons, top: { percent, rankings } }];
+    }) })).filter(marker => marker.sources.length);
+  }
+  function summarizeSamples(samples, total) {
+    samples.sort((a, b) => Math.abs(a) - Math.abs(b));
+    const middle = Math.floor(samples.length / 2);
+    return { count: samples.length, rate: total ? samples.length / total * 100 : null,
+      minimum: samples[0] ?? null, maximum: samples.at(-1) ?? null,
+      average: samples.length ? samples.reduce((sum, value) => sum + value, 0) / samples.length : null,
+      median: samples.length ? samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2 : null };
+  }
+  function summarizeChangeAmplitude(values, visibleIndices, includeSegments = false) {
     const indices = new Set(visibleIndices);
     const groups = { up: [], down: [], flat: [] };
     let count = 0;
@@ -128,35 +181,81 @@
       groups[direction].push(value); count++;
     }
     return { total: indices.size, count, missing: indices.size - count,
-      ...Object.fromEntries(Object.entries(groups).map(([direction, samples]) => {
-        samples.sort((a, b) => Math.abs(a) - Math.abs(b));
-        const middle = Math.floor(samples.length / 2);
-        return [direction, { count: samples.length, rate: count ? samples.length / count * 100 : null,
-          minimum: samples[0] ?? null, maximum: samples.at(-1) ?? null,
-          average: samples.length ? samples.reduce((sum, value) => sum + value, 0) / samples.length : null,
-          median: samples.length ? samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2 : null }];
-      })) };
+      ...Object.fromEntries(Object.entries(groups).map(([direction, samples]) => [direction, summarizeSamples(samples, count)])),
+      ...(includeSegments ? { segments: Object.fromEntries(["up", "down"].map(direction => [direction,
+        breadthThresholds.map((lower, i) => {
+          const upper = breadthThresholds[i + 1] ?? Infinity;
+          return { lower, upper: Number.isFinite(upper) ? upper : null,
+            label: i === 0 ? "(0,3)" : `[${lower},${Number.isFinite(upper) ? upper : "+∞"})`,
+            ...summarizeSamples(groups[direction].filter(value => Math.abs(value) >= lower && Math.abs(value) < upper), count) };
+        })
+      ])) } : {}) };
   }
-  // Window ranking uses raw returns before absolute thresholds and never changes the cached series.
-  function filterChangeAmplitudeTop(sub, rawTop, visibleIndices) {
-    const top = normalizeChangeAmplitudeTop(rawTop);
-    const indices = new Set(visibleIndices), values = sub.rawValues.change;
-    const windowSummary = summarizeChangeAmplitude(values, indices);
-    if (top.mode === "off") return { ...sub, windowSummary, topSummary: null, topStatistics: null };
+  // Rank raw returns before thresholds without changing cached values.
+  function rankTopReturns(values, drawnValues, top, indices) {
+    if (top.mode === "off") return { values: drawnValues, topSummary: null, topStatistics: null };
     const groups = Object.fromEntries(["up", "down"].map(direction => {
       const samples = [...indices].map(index => values[index]).filter(value => Number.isFinite(value)
         && (direction === "up" ? value > 0 : value < 0)).map(Math.abs).sort((a, b) => b - a);
       const count = samples.length ? Math.max(1, Math.ceil(samples.length * top.percent / 100)) : 0;
       return [direction, { total: samples.length, cutoff: count ? samples[count - 1] : null, displayed: 0 }];
     }));
-    const histogram = sub.histogram.map((value, index) => {
+    const histogram = drawnValues.map((value, index) => {
       const raw = values[index], direction = raw > 0 ? "up" : raw < 0 ? "down" : null;
       if (!indices.has(index) || !Number.isFinite(value) || !direction
         || top.mode !== "both" && top.mode !== direction || Math.abs(raw) < groups[direction].cutoff) return null;
       groups[direction].displayed++;
       return value;
     });
-    return { ...sub, histogram, windowSummary, topSummary: { ...top, ...groups }, topStatistics: summarizeChangeAmplitude(histogram, indices) };
+    return { values: histogram, topSummary: { ...top, ...groups }, topStatistics: summarizeChangeAmplitude(histogram, indices, true) };
+  }
+  function filterChangeAmplitudeTop(sub, rawTop, visibleIndices) {
+    const top = normalizeTopFilter(rawTop), indices = new Set(visibleIndices);
+    const { values, ...summary } = rankTopReturns(sub.rawValues.change, sub.histogram, top, indices);
+    return { ...sub, histogram: values, windowSummary: summarizeChangeAmplitude(sub.rawValues.change, indices), ...summary };
+  }
+  function filterRangeReturnTop(sub, rawTop, visibleIndices) {
+    const top = normalizeTopFilter(rawTop), indices = new Set(visibleIndices);
+    const filter = series => {
+      const rawValues = series.rawValues || series.values;
+      return { ...series, rawValues, ...rankTopReturns(rawValues, rawValues, top, indices) };
+    };
+    return { ...sub, dailyHistogram: sub.dailyHistogram ? filter(sub.dailyHistogram) : null, histograms: sub.histograms.map(filter) };
+  }
+  function annotateTopSignals(bars, rawSub, filteredSub, selectedTimes, context = {}) {
+    const series = rawSub.id === "changeAmplitude" ? [{ raw: rawSub.rawValues.change, drawn: rawSub.histogram,
+      visible: filteredSub.histogram, top: filteredSub.topSummary }]
+      : rawSub.id === "rangeReturn" ? [rawSub.dailyHistogram, ...rawSub.histograms].filter(Boolean).map((item, index) => {
+        const filtered = [filteredSub.dailyHistogram, ...filteredSub.histograms].filter(Boolean)[index];
+        return { raw: item.rawValues || item.values, drawn: item.values, visible: filtered.values, top: filtered.topSummary };
+      }) : [];
+    if (!series.some(item => item.top)) return { ...filteredSub, signalAnnotations: [] };
+    const times = new Set(selectedTimes);
+    const dates = [...new Set([...(context.dates || []), ...bars.map(bar => bar.date)])].sort();
+    const positions = new Map(dates.map((date, i) => [date, i]));
+    const signals = Array(bars.length).fill(null);
+    let previousIndex = null;
+    for (let index = 0; index < bars.length; index++) {
+      const bar = bars[index];
+      if (!times.has(bar.time)) continue;
+      const matches = series.some(item => {
+        const value = item.raw[index], direction = value > 0 ? "up" : value < 0 ? "down" : null;
+        const cutoff = direction && item.top?.[direction].cutoff;
+        return Number.isFinite(value) && Number.isFinite(item.drawn[index]) && direction && Number.isFinite(cutoff)
+          && (item.top.mode === "both" || item.top.mode === direction) && Math.abs(value) >= cutoff;
+      });
+      if (!matches) continue;
+      if (series.some(item => Number.isFinite(item.visible[index]) && item.visible[index] !== 0)) {
+        const prior = context.priorFiveReturns?.[bar.date];
+        signals[index] = { previousIndex,
+          gapDays: previousIndex === null ? null : positions.get(bar.date) - positions.get(bars[previousIndex].date),
+          gapReason: previousIndex === null ? "已加载历史中无此前信号" : null,
+          priorFiveReturn: Number.isFinite(prior?.returnPct) ? prior.returnPct : null,
+          priorFiveReason: Number.isFinite(prior?.returnPct) ? null : prior?.reason || "缺少前5日累计涨跌幅的日线辅助数据" };
+      }
+      previousIndex = index;
+    }
+    return { ...filteredSub, signalAnnotations: signals };
   }
   function signedMarkerSpan(value, { top, bottom, zeroHeight = 0 }) {
     if (!Number.isFinite(value) || value === 0 && zeroHeight === 0) return null;
@@ -166,7 +265,7 @@
       : paneHeight * heightRatio;
     return { top: value > 0 ? bottom - height : top, bottom: value > 0 ? bottom : top + height };
   }
-  function referenceEventShape(style, { sourceType, panelBottom, change, ...options }) {
+  function referenceEventShape(style, { sourceType, panelBottom, change, boardId, ...options }) {
     const industry = sourceType === "industry";
     if (style === "arrow" && Number.isFinite(change) && change !== 0) options = { ...options, up: change > 0 };
     if (style === "bar") {
@@ -191,6 +290,12 @@
     if (style === "line") {
       shape.attrs["stroke-width"] = industry ? 2 : 1.25;
       if (industry) shape.attrs["stroke-opacity"] = .5;
+      const index = !industry && commonIndexMarker(boardId);
+      if (index) shape.rootMark = { tag: "text", text: index.mark, attrs: {
+        x: options.x, y: options.bottom - 4, fill: options.color, "font-size": 11, "font-weight": 700,
+        "text-anchor": "middle", stroke: "var(--panel)", "stroke-width": 3, "stroke-linejoin": "round", "paint-order": "stroke",
+        "pointer-events": "none", "data-reference-root-board": boardId, "aria-label": index.label + "竖线根部标记：" + index.mark
+      } };
     }
     return shape;
   }
@@ -264,7 +369,7 @@
       subIndicator: value.subIndicator, colorMode: value.colorMode,
       subDisplay: { references: subDisplay.references, states: subDisplay.states },
       changeAmplitudeFilter: { change: filter.change, amplitude: filter.amplitude },
-      changeAmplitudeTop: normalizeChangeAmplitudeTop(value.changeAmplitudeTop),
+      changeAmplitudeTop: normalizeTopFilter(value.changeAmplitudeTop), rangeReturnTop: normalizeTopFilter(value.rangeReturnTop),
       records: normalizeRecords(value.records === undefined ? recordDefaults() : value.records), markerStyle, markerStyles,
       events: normalizeEvents(value.events === undefined ? eventDefaults() : value.events) };
   }
@@ -897,6 +1002,8 @@
       sub.histogram = change.map(value => finite(value) && Math.abs(value) >= settings.changeAmplitudeFilter.change ? value : null);
       sub.lines = [series("amplitude", "振幅", amplitude.map(value => finite(value) && value >= settings.changeAmplitudeFilter.amplitude ? value : null), colors[1])];
       sub.references = [0];
+    } else if (sub.id === "industryChange" || sub.id === "industryAmplitude") {
+      sub.references = [0]; sub.bounds = sub.id === "industryChange" ? [-100, 100] : [0, 100];
     } else if (sub.id === "rangeReturn") {
       const unit = { day: "日", week: "周", month: "月" }[period] || "根";
       sub.histograms = unique(p.rangeReturn.periods).map((lookback, i) => ({
@@ -929,7 +1036,7 @@
   const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
     subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub,
     calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
-    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, summarizeChangeAmplitude, filterChangeAmplitudeTop, calculate };
+    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

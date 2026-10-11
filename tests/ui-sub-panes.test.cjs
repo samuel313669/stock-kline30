@@ -39,7 +39,7 @@ test('fresh chart shows only amount; nine toggles preserve numbering, geometry, 
   assert.equal(Number(ui.$('.chart-svg').getAttribute('viewBox').split(' ')[3]), singleHeight + 8 * (42 + Number(ui.$('.chart-svg').dataset.subHeight)));
   assert.equal(settingsOf(ui).activeSubPane, 1);
   assert.ok([...ui.window.document.querySelectorAll('.sub-indicator-legend')].every(node => node.dataset.readingIndex === '30'));
-  assert.match(ui.$('.tooltip').textContent, /副图 1.*副图 2.*副图 9/s);
+  assert.match(ui.$('.sub-information-groups').textContent, /副图 1.*副图 2.*副图 9/s);
   const warmed = calculations.sub;
   for (let number = 1; number <= 9; number++) toggle(ui, number);
   await waitFor(() => panes(ui).length === 0);

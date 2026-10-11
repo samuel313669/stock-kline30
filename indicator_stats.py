@@ -80,6 +80,8 @@ class IndicatorStats:
         self.stock_match_cache = OrderedDict()
         self.processes = {}
         self.workers = []
+        from industry_breadth import IndustryBreadth
+        self.industry_breadth = IndustryBreadth(self)
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
                                       ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js")])
 
@@ -282,6 +284,8 @@ class IndicatorStats:
     def start(self, payload):
         if not isinstance(payload, dict):
             raise DataError("统计参数必须为JSON对象。")
+        if payload.get("consumer") == "industry-breadth":
+            return self.industry_breadth.start(payload)
         clock = self.clock()
         period, adjustment = str(payload.get("period", "day")), payload.get("adjust", "qfq")
         consumer = payload.get("consumer", "statistics")
@@ -366,7 +370,7 @@ class IndicatorStats:
     def status(self, job_id):
         with self.lock:
             job = self.jobs[job_id]
-            return copy.deepcopy({key: value for key, value in job.items() if key not in ("identity", "spec", "finalized")})
+            return copy.deepcopy({key: value for key, value in job.items() if key not in ("identity", "spec", "finalized", "sourceSignature")})
 
     def close(self):
         with self.lock:
@@ -975,6 +979,9 @@ class IndicatorStats:
                 "rates": {state: counts[state] / denominators[state] * 100 if denominators[state] else None for state in counts}}
 
     def query(self, payload):
+        if isinstance(payload, dict) and (payload.get("consumer") == "industry-breadth"
+                or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "industry-breadth"):
+            return self.industry_breadth.query(payload)
         snapshot = self._snapshot(payload)
         thresholds = self._daily_thresholds(payload["dailyThresholds"]) if "dailyThresholds" in payload else None
         include_daily = payload.get("dailyBreadth", False)

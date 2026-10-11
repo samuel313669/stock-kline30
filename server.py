@@ -34,6 +34,7 @@ class LocalHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 STATIC = {"/exports.js": ("exports.js", "text/javascript"),
+          "/industry-breadth.js": ("industry-breadth.js", "text/javascript"),
           "/stock-event-markers.js": ("stock-event-markers.js", "text/javascript"),
           "/stock-comparison.js": ("stock-comparison.js", "text/javascript"),
           "/indicator-stats-core.js": ("indicator-stats-core.js", "text/javascript"),

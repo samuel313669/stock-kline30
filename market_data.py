@@ -405,14 +405,15 @@ class MarketData:
         since_date = dt.date(int(since) // 10000, int(since) // 100 % 100, int(since) % 100)
         return parse_daily(tail, cutoff, since=since_date)[-history_days - 1:]
 
-    def _daily_rows(self, stock, as_of, history_days=None, *, all_history=False):
+    def _daily_rows(self, stock, as_of, history_days=None, *, all_history=False, since=None):
         from board_indices import parse_daily
         path = self.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{stock['key']}.day"
         before = path.stat()
         cutoff = as_of.date() - dt.timedelta(days=as_of.hour < 15)
         try:
             blob = path.read_bytes()
-            daily = self._parse_daily_history(blob, cutoff, history_days) if history_days is not None else parse_daily(blob, cutoff, since=None if all_history else dt.date(as_of.year, 1, 1))
+            daily = self._parse_daily_history(blob, cutoff, history_days) if history_days is not None else parse_daily(
+                blob, cutoff, since=since if since is not None else None if all_history else dt.date(as_of.year, 1, 1))
         except DataError as exc:
             raise DataError(str(exc).replace("指数", "个股")) from None
         after = path.stat()
@@ -447,7 +448,7 @@ class MarketData:
             previous = day
         return result
 
-    def _adjust_with_baselines(self, stock, bars, previous_closes, year, adjustment, refresh, *, fill_missing=False):
+    def _adjust_with_baselines(self, stock, bars, previous_closes, year, adjustment, refresh, *, fill_missing=False, factor_values=None):
         if adjustment == "none":
             return bars, {}
         bar_dates = {bar[0] for bar in bars}
@@ -462,11 +463,66 @@ class MarketData:
                     raise
                 factors, factor_meta = self.factors(stock["code"], year, bar_dates, refresh=False)
         anchor = factors[bars[-1][0]] if adjustment == "qfq" else 1
+        if factor_values is not None:
+            factor_values.update(factors)
         for value in previous_closes.values():
             factor = factors.get(value["date"])
             for field in ("open", "high", "low", "close"):
                 value[field] = round(value[field] * factor / anchor, 6) if value[field] is not None and factor is not None else None
         return adjust_bars(bars, factors, adjustment), {**factor_meta, "factorAnchorDate": bars[-1][0]}
+
+    def _signal_context(self, stock, bars, year, adjustment, *, daily=None, factors=None, fill_missing=False):
+        """Completed daily returns before each signal; auxiliary failures keep candles usable."""
+        if not bars:
+            return {"dates": [], "priorFiveReturns": {}}
+        signal_dates = {bar[0] for bar in bars}
+        issue = None
+        if daily is None:
+            try:
+                daily, _ = self._daily_rows(stock, now(), all_history=True)
+            except (OSError, DataError) as exc:
+                daily = []
+                issue = redact(str(exc)) if isinstance(exc, DataError) else "缺少通达信个股日线，无法计算前5日累计涨跌幅。"
+        # Six earlier closes are needed: five completed returns plus their baseline.
+        start, last = min(signal_dates), max(signal_dates)
+        daily = [row for row in daily if row["date"] <= last]
+        first = next((i for i, row in enumerate(daily) if row["date"] >= start), len(daily))
+        daily = daily[max(0, first - 6):]
+        dates = sorted(signal_dates | {row["date"] for row in daily})
+        positions = {day: i for i, day in enumerate(dates)}
+        closes = {row["date"]: row["close"] for row in daily}
+        pairs = {day: (dates[positions[day] - 6], dates[positions[day] - 1])
+                 for day in signal_dates if positions[day] >= 6}
+        needed = {date for pair in pairs.values() for date in pair if date in closes}
+        factors = dict(factors or {})
+        factor_issue = None
+        if adjustment != "none" and any(not valid_factor(day, factors.get(day)) for day in needed):
+            try:
+                if fill_missing:
+                    fetched, _ = self.factors(stock["code"], year, needed, fill_missing=True)
+                else:
+                    fetched, _ = self.factors(stock["code"], year, needed)
+                factors.update(fetched)
+            except (OSError, DataError) as exc:
+                factor_issue = redact(str(exc))
+        returns = {}
+        for day in sorted(signal_dates):
+            pair = pairs.get(day)
+            reason = issue
+            value = None
+            if not reason and pair is None:
+                reason = "历史样本不足，前5日累计涨跌幅需要此前6个行情日的收盘。"
+            elif not reason and any(date not in closes for date in pair):
+                reason = "前5日累计涨跌幅所需日线收盘缺失。"
+            elif not reason and adjustment != "none" and any(not valid_factor(date, factors.get(date)) for date in pair):
+                reason = "前5日累计涨跌幅所需复权因子缺失。" + (factor_issue or "")
+            elif not reason:
+                before, after = (closes[date] * (factors[date] if adjustment != "none" else 1) for date in pair)
+                value = (after / before - 1) * 100
+                if not math.isfinite(value):
+                    value, reason = None, "前5日累计涨跌幅计算结果无效。"
+            returns[day] = {"returnPct": value, "reason": reason}
+        return {"dates": dates, "priorFiveReturns": returns}
 
     def _daily_stock(self, stock, year, adjustment, refresh, period, meta, *, fill_missing=False, history_days=480):
         try:
@@ -482,8 +538,9 @@ class MarketData:
             meta.update(loadedDays=len(bars), historyNotice=f"已载入本地全部已收盘日线，共{len(bars)}个交易日")
         meta["localUpdatedAt"] = dt.datetime.fromtimestamp(path.stat().st_mtime, TZ).isoformat(timespec="seconds")
         previous_closes = self._previous_closes(stock, bars, now(), daily)
+        factor_values = {}
         if bars:
-            bars, details = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh, fill_missing=fill_missing)
+            bars, details = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh, fill_missing=fill_missing, factor_values=factor_values)
             meta.update(details)
             meta["dataStart"], meta["dataEnd"] = bars[0][0], bars[-1][0] + " 15:00"
         else:
@@ -503,7 +560,10 @@ class MarketData:
                 bars.append([end, "15:00", rows[0][2], max(row[3] for row in rows), min(row[4] for row in rows), rows[-1][5],
                              sum(row[6] for row in rows), sum(row[7] for row in rows) if all(row[7] is not None for row in rows) else None])
             meta["periodNotice"] = "周/月线汇总已收盘日线，当前周期随每日收盘更新。日背景显示周期末交易日信号，配色使用上一周期对应价格或本周期开盘价。"
-        return {**stock, "bars": bars, "dailyBars": daily_bars, "periodStarts": starts, "previousCloses": previous_closes, "meta": meta}
+        context = self._signal_context(stock, bars, year, adjustment, daily=daily if period != "day" else None,
+                                       factors=factor_values, fill_missing=fill_missing)
+        return {**stock, "bars": bars, "dailyBars": daily_bars, "periodStarts": starts, "previousCloses": previous_closes,
+                "signalContext": context, "meta": meta}
 
     def stock(self, key, year=None, adjustment="qfq", refresh=False, period="30", *, fill_missing=False, history_days=None):
         year = year or now().year
@@ -535,11 +595,13 @@ class MarketData:
             raise DataError("分钟文件正在更新，请稍后重试。")
         meta["localUpdatedAt"] = dt.datetime.fromtimestamp(path.stat().st_mtime, TZ).isoformat(timespec="seconds")
         meta["incompleteBars"] = incomplete
+        factor_values = {}
         if bars:
             meta["dataStart"], meta["dataEnd"] = bars[0][0], bars[-1][0] + " " + bars[-1][1]
             previous_closes = self._previous_closes(stock, bars, now())
-            bars, factor_meta = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh, fill_missing=fill_missing)
+            bars, factor_meta = self._adjust_with_baselines(stock, bars, previous_closes, year, adjustment, refresh, fill_missing=fill_missing, factor_values=factor_values)
             meta.update(factor_meta)
         else:
             meta["notice"] = f"本地分钟文件暂无{year}年的完整{period}分钟K线，请在通达信补充下载。"
-        return {**stock, "bars": bars, "previousCloses": previous_closes if bars else {}, "meta": meta}
+        context = self._signal_context(stock, bars, year, adjustment, factors=factor_values, fill_missing=fill_missing)
+        return {**stock, "bars": bars, "previousCloses": previous_closes if bars else {}, "signalContext": context, "meta": meta}

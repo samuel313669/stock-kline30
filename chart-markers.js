@@ -7,15 +7,19 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   const defaultThresholds = () => ({ up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: true, value: 7 } });
   const copyThresholds = conditions => Object.fromEntries(Object.keys(labels).map(key => [key, { ...conditions[key] }]));
   let settings = { enabled: true, visibility: { indices: true, industries: true }, thresholds: defaultThresholds(), boardIds: null,
-    boardThresholds: {}, categoryThresholds: Object.fromEntries(thresholdCategories.map(category => [category, defaultThresholds()])) };
+    top: { enabled: false, percent: 10 }, boardThresholds: {}, categoryThresholds: Object.fromEntries(thresholdCategories.map(category => [category, defaultThresholds()])) };
   let boards = [], markers = [], controller = null, generation = 0, timer = null, ready = false;
   let markerResult = null, loadingMarkers = false;
+  let invalidTop = false;
+  const candidateCache = new Map();
   let stockContext = null, automaticSources = true;
   let dateRange = null;
   let storageAvailable = true;
   function normalizeSettings(value) {
     if (!value || typeof value.enabled !== "boolean" || !Array.isArray(value.boardIds)
       || value.boardIds.length > 1000 || value.boardIds.some(id => typeof id !== "string")) throw new Error("竖线设置无效。");
+    const top = value.top ?? { enabled: false, percent: 10 };
+    if (!top || typeof top.enabled !== "boolean" || !Number.isFinite(top.percent) || top.percent <= 0 || top.percent > 100) throw new Error("参考标记Top百分比须大于0且不超过100。");
     let thresholds = value.thresholds;
     if (thresholds === undefined) {
       if (!Number.isFinite(value.threshold) || value.threshold < 0) throw new Error("竖线设置无效。");
@@ -38,6 +42,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     const visibility = value.visibility ? { indices: value.visibility.indices, industries: value.visibility.industries }
       : { indices: value.enabled, industries: value.enabled };
     return { enabled: visibility.indices || visibility.industries, visibility, boardIds: [...new Set(value.boardIds)],
+      top: { enabled: top.enabled, percent: top.percent },
       thresholds, boardThresholds: Object.fromEntries(Object.entries(boardThresholds).map(([id, conditions]) => [id, checkedThresholds(conditions)])),
       categoryThresholds: Object.fromEntries(thresholdCategories.map(category => [category, checkedThresholds(categoryThresholds[category] ?? thresholds)])) };
   }
@@ -54,6 +59,8 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     <div class="marker-style-settings">${[["index", "参考指数"], ["industry", "行业"]].map(([kind, label]) => `<label class="indicator-picker">${label}样式<select class="reference-marker-style" data-marker-kind="${kind}" aria-label="${label}事件标记样式">${window.KlineIndicators.markerStyleOptions()}</select></label>`).join("")}</div>
     <p class="section-note">八类标记可分别选择三角、竖线、圆点、菱形、方块、箭头或短柱。行业实心形状按涨跌上下分区；指数为空心形状，竖线贯穿主副图。行业竖线与指数、行业短柱按涨跌幅绝对值对数映射，上涨贴底、下跌贴顶，10%及以上占主图50%；零涨跌或缺失涨跌幅不画短柱。行业竖线及短柱50%半透明，位于K线下层。重叠时两类分别绘制，行业叠加在指数上，提示保留全部来源及各类依据。</p>
     <p class="marker-source-summary section-note" aria-live="polite"></p>
+    <div class="marker-top-controls"><label><input class="marker-top-enabled" type="checkbox"> 全部参考来源 Top</label><label>X <input class="marker-top-percent" type="number" min="0" max="100" step="any" required value="10" aria-label="参考标记Top百分比"> %</label></div>
+    <p class="section-note">开启Top后，各来源在当前日期窗口内分别保留上涨、下跌、振幅前X%；数量向上取整，边界并列全部保留。条件开关继续生效，关闭后恢复已保存的固定阈值。</p>
     <div class="marker-controls"><details class="marker-quick-indices"><summary>常用指数</summary><div class="marker-main-indices"></div></details>
     <details class="marker-index-picker"><summary>更多指数 <span class="marker-index-count">0</span> 个已选</summary>
       <div class="marker-index-filters"><label>指数分类 <select class="marker-index-category" aria-label="竖线指数分类"><option value="all">全部指数</option><option value="沪市指数">沪市指数</option><option value="深市指数">深市指数</option><option value="北证指数">北交所指数</option><option value="行业">行业指数</option><option value="概念">概念指数</option><option value="风格">风格指数</option><option value="地域">地域指数</option></select></label>
@@ -65,13 +72,13 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
       <div class="marker-conditions">${Object.entries(labels).map(([key, label]) => `<div><label><input class="marker-trigger-${key}" type="checkbox" aria-label="统一启用${label}筛选"> ${label}超过</label><input class="marker-threshold-${key}" type="number" min="0" step="any" required aria-label="统一${label}阈值百分比"><span>%</span></div>`).join("")}</div></details>
     <button class="btn marker-reset-thresholds" type="button">恢复默认阈值（5% / 5% / 7%）</button>
     <p class="marker-status section-note" role="status"></p><details class="marker-issues" hidden><summary>查看日线缺失及异常</summary><ul></ul></details>
-    <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。同日或同一周/月周期，指数和行业各保留一个代表标记，每类优先涨跌幅达标来源，再取对应绝对幅度最大者，相同时按指数ID排序。行业在指数上叠加，悬浮K线分别查看两类依据与全部来源。触发日仍按日期计数，区间结束日包含触发日。</p></details>`;
+    <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。颜色区分触发条件：涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。常用指数竖线根部用“上、深、创、科、北”分别表示上证、深证、创业板、科创板、北交所，标记沿用竖线颜色。同日或同一周/月周期，指数和行业各保留一个代表标记，根部显示代表指数；每类优先涨跌幅达标来源，再取对应绝对幅度最大者，相同时按指数ID排序。行业在指数上叠加，悬浮K线分别查看两类依据与全部来源。触发日仍按日期计数，区间结束日包含触发日。</p></details>`;
   const el = name => root.querySelector(".marker-" + name);
   const normalize = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
   const chosen = () => new Set(settings.boardIds || []);
   const boardCategory = board => board.category?.startsWith("行业") ? "行业" : board.category;
   const thresholdsFor = board => board ? settings.boardThresholds[board.id] || settings.categoryThresholds[boardCategory(board)] || settings.thresholds : settings.thresholds;
-  const numericThresholds = conditions => Object.fromEntries(Object.entries(conditions).map(([key, condition]) => [key, condition.enabled ? condition.value : null]));
+  const numericThresholds = conditions => Object.fromEntries(Object.entries(conditions).map(([key, condition]) => [key, condition.enabled ? settings.top.enabled ? 0 : condition.value : null]));
   function thresholdFields(conditions, label, attribute, identity) {
     return `<div class="marker-independent-conditions" ${attribute}="${esc(identity)}">${Object.entries(labels).map(([key, name]) =>
       `<div class="marker-threshold-cell"><label><input type="checkbox" data-marker-trigger="${key}" aria-label="启用${esc(label)}${name}筛选" ${conditions[key].enabled ? "checked" : ""}>${name}</label>
@@ -90,6 +97,8 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     catch { storageAvailable = false; }
   }
   function publish(next) {
+    if (invalidTop) next = [];
+    else if (settings.top.enabled) next = window.KlineIndicators.rankReferenceMarkers(next, settings.top.percent);
     const industries = new Set(boards.filter(board => board.category?.startsWith("行业")).map(board => board.id));
     markers = next.map(marker => ({ ...marker, sources: marker.sources.map(source => ({ ...source,
       sourceType: industries.has(source.boardId) ? "industry" : "index" }))
@@ -97,13 +106,16 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     onChange(markers);
   }
   function renderConditions() {
+    el("top-enabled").checked = settings.top.enabled;
+    if (!invalidTop && document.activeElement !== el("top-percent")) el("top-percent").value = settings.top.percent;
+    el("top-percent").disabled = !settings.top.enabled;
     el("enabled").checked = settings.enabled;
     el("enabled").indeterminate = settings.enabled && !(settings.visibility.indices && settings.visibility.industries);
     for (const [key, condition] of Object.entries(settings.thresholds)) {
       el("trigger-" + key).checked = condition.enabled;
       const input = el("threshold-" + key);
       if (document.activeElement !== input) input.value = condition.value;
-      input.disabled = !condition.enabled;
+      input.disabled = settings.top.enabled || !condition.enabled;
     }
     for (const group of root.querySelectorAll(".marker-independent-conditions")) {
       const conditions = group.dataset.markerThresholdCategory ? settings.categoryThresholds[group.dataset.markerThresholdCategory]
@@ -112,7 +124,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
         group.querySelector(`[data-marker-trigger="${key}"]`).checked = condition.enabled;
         const input = group.querySelector(`[data-marker-value="${key}"]`);
         if (document.activeElement !== input) input.value = condition.value;
-        input.disabled = !condition.enabled;
+        input.disabled = settings.top.enabled || !condition.enabled;
       }
     }
   }
@@ -124,11 +136,14 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     el("source-summary").textContent = (stockContext ? stockContext.stock.name + " · " : "")
       + (automaticSources ? "默认来源：" : "当前来源：") + (sourceNames.join("、") || "未选择")
       + (stockContext && automaticSources && !hasIndustry ? " · 未匹配到行业指数" : "");
-    const star = boards.find(board => board.id === "sh:000680") || boards.find(board => board.id === "sh:000688");
-    const main = [["上证指数", boards.find(board => board.id === "sh:000001")], ["深证成指", boards.find(board => board.id === "sz:399001")],
-      ["创业板", boards.find(board => board.id === "sz:399006")], ["科创板", star], ["北交所", boards.find(board => board.id === "bj:899050")]];
+    const main = window.KlineIndicators.commonReferenceIndices.map(index => [index.label,
+      index.ids.map(id => boards.find(board => board.id === id)).find(Boolean)]);
+    const indexSymbol = board => {
+      const index = window.KlineIndicators.commonIndexMarker(board.id);
+      return index ? `<b class="marker-index-symbol" data-marker-index-symbol="${esc(board.id)}" title="${esc(index.label)}竖线根部标记" aria-hidden="true">${index.mark}</b>` : "";
+    };
     el("main-indices").innerHTML = main.map(([label, board]) => board
-      ? `<div class="marker-index-entry"><label title="${esc(board.name)} ${esc(board.code)}"><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}>${label === board.name ? esc(board.name) : label + " · " + esc(board.name)}${board.hasDailyData ? "" : "（缺日线）"}</label>${thresholdFields(thresholdsFor(board), board.name, "data-marker-threshold-board", board.id)}</div>`
+      ? `<div class="marker-index-entry"><label title="${esc(board.name)} ${esc(board.code)}"><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}>${indexSymbol(board)}${label === board.name ? esc(board.name) : label + " · " + esc(board.name)}${board.hasDailyData ? "" : "（缺日线）"}</label>${thresholdFields(thresholdsFor(board), board.name, "data-marker-threshold-board", board.id)}</div>`
       : `<span class="section-note">${label}：目录未找到</span>`).join("");
     const categoryDetails = [...el("category-groups").querySelectorAll("details")];
     const openCategories = categoryDetails.length ? new Set(categoryDetails.filter(detail => detail.open).map(detail => detail.dataset.markerCategory)) : new Set(thresholdCategories);
@@ -140,7 +155,8 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     el("selected-thresholds").querySelector("div").innerHTML = extra.map(board => `<div class="marker-index-entry"><p>${esc(board.name)}</p>
       ${thresholdFields(thresholdsFor(board), board.name, "data-marker-threshold-board", board.id)}</div>`).join("");
     el("index-count").textContent = selected.size;
-    el("index-list").innerHTML = matchingBoards().map(board => `<label><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}><span>${esc(board.name)} <small>${esc(board.code)} · ${esc(board.category)}${board.hasDailyData ? "" : " · 缺日线"}</small></span></label>`).join("") || '<p class="section-note">没有匹配的参考指数。</p>';
+    el("index-list").innerHTML = matchingBoards().map(board => `<label><input type="checkbox" data-marker-board="${esc(board.id)}" ${selected.has(board.id) ? "checked" : ""}>${indexSymbol(board)}<span>${esc(board.name)} <small>${esc(board.code)} · ${esc(board.category)}${board.hasDailyData ? "" : " · 缺日线"}</small></span></label>`).join("") || '<p class="section-note">没有匹配的参考指数。</p>';
+    renderConditions();
   }
   function invalidate() {
     generation++; controller?.abort(); clearTimeout(timer); timer = null;
@@ -148,9 +164,10 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     publish([]); el("issues").hidden = true;
   }
   function readThresholds() {
+    if (settings.top.enabled && invalidTop) throw new Error("参考标记Top百分比须大于0且不超过100。");
     for (const [key, condition] of Object.entries(settings.thresholds)) {
       const input = el("threshold-" + key);
-      if (condition.enabled && (!input.checkValidity() || !Number.isFinite(input.valueAsNumber))) throw new Error(`请填写非负有限的${labels[key]}阈值。`);
+      if (!settings.top.enabled && condition.enabled && (!input.checkValidity() || !Number.isFinite(input.valueAsNumber))) throw new Error(`请填写非负有限的${labels[key]}阈值。`);
     }
     for (const input of root.querySelectorAll("[data-marker-value]")) if (!input.disabled && (!input.checkValidity() || !Number.isFinite(input.valueAsNumber))) {
       throw new Error(`请填写非负有限的${labels[input.dataset.markerValue]}阈值。`);
@@ -164,12 +181,13 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
       categoryThresholds: Object.fromEntries(Object.entries(settings.categoryThresholds).map(([category, conditions]) => [category, numericThresholds(conditions)])) };
   }
   function renderMarkerStatus() {
+    if (invalidTop) { el("status").textContent = "参考标记Top百分比须大于0且不超过100。"; return; }
     if (!settings.enabled) { el("status").textContent = "竖线已关闭。"; return; }
     if (!markerResult) return;
     const ends = (markerResult.boards || []).filter(board => board.dataEnd).map(board => board.dataEnd).sort();
     const selected = boards.filter(board => chosen().has(board.id));
     const unique = new Set(selected.map(board => JSON.stringify(numericThresholds(thresholdsFor(board)))));
-    const conditions = unique.size > 1 ? "按指数 / 分类独立阈值" : Object.entries(selected.length ? thresholdsFor(selected[0]) : settings.thresholds)
+    const conditions = settings.top.enabled ? `各来源独立 Top ${settings.top.percent}% · 边界并列全部保留` : unique.size > 1 ? "按指数 / 分类独立阈值" : Object.entries(selected.length ? thresholdsFor(selected[0]) : settings.thresholds)
       .filter(([, condition]) => condition.enabled).map(([key, condition]) => `${labels[key]} > ${condition.value}%`).join(" / ");
     el("status").textContent = `${dateRange.start} — ${dateRange.end} · 共 ${markers.length} 个触发日 · ${conditions}${ends.length ? " · 日线截至 " + ends[0] + (ends.at(-1) !== ends[0] ? "—" + ends.at(-1) : "") : ""}${markerResult.issues?.length ? " · " + markerResult.issues.length + " 项日线缺失或异常" : ""}${storageAvailable ? " · 设置已保存" : " · 设置仅在本次打开页面内保留"}`;
   }
@@ -186,9 +204,12 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     loadingMarkers = true;
     el("status").textContent = "正在读取参考指数日线…";
     try {
-      const result = await request("/api/board-indices/markers", { method: "POST", body: { year: Number(year), ...dateRange, boardIds: settings.boardIds, ...thresholds }, signal: controller.signal });
+      const body = { year: Number(year), ...dateRange, boardIds: settings.boardIds, ...thresholds }, key = JSON.stringify(body);
+      const result = candidateCache.get(key) || await request("/api/board-indices/markers", { method: "POST", body, signal: controller.signal });
       if (version !== generation) return;
       if (!Array.isArray(result.markers) || result.markers.some(marker => !/^\d{4}-\d{2}-\d{2}$/.test(marker.date) || !Array.isArray(marker.sources))) throw new Error("竖线日期数据无效。");
+      candidateCache.set(key, result);
+      while (candidateCache.size > 12) candidateCache.delete(candidateCache.keys().next().value);
       markerResult = result; publish(result.markers); renderMarkerStatus();
       el("issues").hidden = !result.issues?.length;
       el("issues").querySelector("ul").innerHTML = (result.issues || []).map(issue => `<li>${esc(issue.boardName)}${issue.date ? " · " + esc(issue.date) : ""}：${esc(issue.reason)}</li>`).join("");
@@ -196,6 +217,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     finally { if (version === generation) loadingMarkers = false; }
   }
   async function loadCatalog() {
+    candidateCache.clear();
     invalidate(); ready = false;
     el("status").textContent = "正在读取竖线参考指数…";
     el("refresh").disabled = true;
@@ -243,6 +265,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   function setDateRange(range) {
     const next = range?.start && range?.end ? { start: range.labelStart || range.start, end: range.end } : null;
     if (next?.start === dateRange?.start && next?.end === dateRange?.end) return;
+    candidateCache.clear();
     dateRange = next;
     invalidate();
     el("status").textContent = !settings.enabled ? "竖线已关闭。" : next ? "正在更新窗口内标记…" : "等待图表时间范围…";
@@ -271,6 +294,17 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   el("style").addEventListener("change", () => onMarkerStyle(el("style").value));
   root.querySelectorAll(".reference-marker-style").forEach(select => select.addEventListener("change", () => onMarkerStyle(select.value, select.dataset.markerKind)));
   el("enabled").addEventListener("change", () => setEnabled(el("enabled").checked));
+  el("top-enabled").addEventListener("change", () => {
+    settings.top.enabled = el("top-enabled").checked;
+    invalidTop = false; el("top-percent").value = settings.top.percent;
+    save(); renderConditions(); load();
+  });
+  el("top-percent").addEventListener("input", () => {
+    const input = el("top-percent"), value = input.valueAsNumber;
+    invalidTop = !Number.isFinite(value) || value <= 0 || value > 100;
+    if (!invalidTop) { settings.top.percent = value; save(); }
+    publish(markerResult?.markers || []); renderMarkerStatus();
+  });
   function updateUniformCondition(key, field, value) {
     for (const conditions of [settings.thresholds, ...Object.values(settings.boardThresholds), ...Object.values(settings.categoryThresholds)]) conditions[key][field] = value;
   }
@@ -323,7 +357,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   return { getSettings: () => normalizeSettings({ ...settings, boardIds: settings.boardIds || [] }), validateSettings: validate, setStockContext, setDateRange, setVisibility,
     syncMarkerStyle,
     async restoreSettings(value) {
-      validate(value); settings = normalizeSettings(value); automaticSources = false; save();
+      validate(value); settings = normalizeSettings(value); invalidTop = false; automaticSources = false; save();
       for (const [key, condition] of Object.entries(settings.thresholds)) el("threshold-" + key).value = condition.value;
       renderChoices(); await load();
     } };

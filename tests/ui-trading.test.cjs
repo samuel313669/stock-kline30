@@ -1154,6 +1154,12 @@ test('comparison index lines reuse main-chart colors and thresholds and update o
     const main = $(`#app [data-reference-marker-date="${line.dataset.comparisonReferenceDate}"]`); assert.ok(main);
     assert.equal(line.querySelector('line').getAttribute('stroke'), main.getAttribute('stroke'));
     assert.equal(line.querySelector('title').textContent, main.querySelector('title').textContent);
+    const root = line.querySelector('[data-reference-root-board]');
+    if (line.dataset.comparisonReferenceType === 'index') {
+      assert.ok(root);
+      assert.equal(root.textContent, $(`#app [data-reference-root-date="${line.dataset.comparisonReferenceDate}"]`).textContent);
+      assert.equal(root.getAttribute('fill'), main.getAttribute('stroke'));
+    } else assert.equal(root, null);
   }
   const expected = lines().length, path = $('[data-comparison-curve]').getAttribute('d'), calls = ui.requests.length;
   $('[data-comparison-references]').click(); assert.equal(lines().length, 0);

@@ -67,8 +67,8 @@ test('range return subchart overlays equal-width signed columns with short perio
   assert.equal(row[1].compareDocumentPosition(row[0]) & window.Node.DOCUMENT_POSITION_FOLLOWING, window.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal(row[0].compareDocumentPosition(today) & window.Node.DOCUMENT_POSITION_FOLLOWING, window.Node.DOCUMENT_POSITION_FOLLOWING);
   $('[data-bar-index="21"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  assert.match($('.tooltip').textContent, /5日涨幅 [-+−]?[\d.]+%.*9日涨幅 [-+−]?[\d.]+%.*20日涨幅 [-+−]?[\d.]+%/);
-  assert.match($('.tooltip').textContent, /当日涨跌 [-+−]?[\d.]+%/);
+  assert.match($('.sub-information-groups').textContent, /5日涨幅 [-+−]?[\d.]+%.*9日涨幅 [-+−]?[\d.]+%.*20日涨幅 [-+−]?[\d.]+%/);
+  assert.match($('.sub-information-groups').textContent, /当日涨跌 [-+−]?[\d.]+%/);
   const last = $('[data-sub-histogram-series="rangeReturn20"][data-sub-histogram-index="44"]');
   const value = last.dataset.subReturnValue;
   $('.range-preset[data-days="5"]').click();
@@ -172,13 +172,13 @@ test('daily return columns show before lookbacks warm up, scale correctly and le
   assert.equal($('[data-sub-empty]'), null);
   assert.ok([...window.document.querySelectorAll('.axis-text')].some(node => node.textContent === '20.00'));
   $('[data-bar-index="0"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  assert.match($('.tooltip').textContent, /当日涨跌 \+20.00%.*5日涨幅 —.*9日涨幅 —.*20日涨幅 —/);
+  assert.match($('.sub-information-groups').textContent, /当日涨跌 \+20.00%.*5日涨幅 —.*9日涨幅 —.*20日涨幅 —/);
   const missing = setup(t, fixture(null), null, preferences);
   await waitFor(() => missing.$('[data-sub-empty="rangeReturn"]'));
   assert.equal(missing.window.document.querySelectorAll('[data-sub-histogram-series]').length, 0);
   assert.match(missing.$('[data-sub-empty]').textContent, /昨收缺失/);
   missing.$('[data-bar-index="0"]').dispatchEvent(new missing.window.MouseEvent('click', { bubbles: true }));
-  assert.match(missing.$('.tooltip').textContent, /当日涨跌 —（昨收缺失）/);
+  assert.match(missing.$('.sub-information-groups').textContent, /当日涨跌 —（昨收缺失）/);
   assert.deepEqual(ui.errors, []); assert.deepEqual(missing.errors, []);
 });
 
@@ -799,7 +799,7 @@ test('subchart readouts track visible candles and pinned cursors while display t
   await waitFor(() => $('.zoom-size').textContent === '1 / 10 天');
   $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
   assert.equal($('.sub-indicator-legend').dataset.readingIndex, '74');
-  assert.match($('.tooltip').textContent, /RSI6.*RSI12.*RSI24/);
+  assert.match($('.sub-information-groups').textContent, /RSI6.*RSI12.*RSI24/);
   $('.tooltip-close').click(); assert.equal($('.sub-indicator-legend').dataset.readingIndex, '79');
   window.document.querySelectorAll('.slot-toggle')[7].click();
   await waitFor(() => $('.sub-indicator-legend').dataset.readingIndex === '78');
@@ -999,7 +999,7 @@ test('categorized selectors apply every added indicator, synchronize shortcuts a
     select.value = value; select.dispatchEvent(new window.Event('change', { bubbles: true }));
   };
   assert.equal(window.document.querySelectorAll('.main-indicator-select optgroup').length, 4);
-  assert.equal(window.document.querySelectorAll('.sub-indicator-select optgroup').length, 3);
+  assert.equal(window.document.querySelectorAll('.sub-indicator-select optgroup').length, 4);
   assert.equal(window.document.querySelectorAll('.sub-indicator-select option').length, Object.keys(indicators.subNames).length);
   $('[data-bar-index="79"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 }));
   for (const [kind, count] of [['bbi', 1], ['hma', 4], ['dema', 4], ['tema', 4], ['donchian', 3]]) {

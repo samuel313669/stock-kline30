@@ -12,7 +12,9 @@
       const style = getMarkerStyle(reference ? options.sourceType === "industry" ? "industry" : "index" : "trade");
       const shape = (reference ? window.KlineIndicators.referenceEventShape : window.KlineIndicators.eventShape)(style, options);
       if (!shape) return "";
-      return `<${shape.tag} data-event-style="${style}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`;
+      const root = shape.rootMark;
+      return `<${shape.tag} data-event-style="${style}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`
+        + (root ? `<${root.tag} ${Object.entries(root.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}>${esc(root.text)}</${root.tag}>` : "");
     };
     let draft = engine.template(), records = [], selectedId = "", ranges = {}, context = null, contextKey = "", result = null, active = false;
     let worker = null, runId = 0, running = false, timer = null, resultPage = 0, storageAvailable = true, resultStock = null, pendingSelectionRun = false, pendingBatchRun = false, marketLoading = false;
@@ -678,7 +680,7 @@
         (marker.sourceType === "industry" ? "industry" : "index") === sourceType).map(marker => {
         const position = dates.get(marker.date); if (position === undefined) return "";
         const px = x(position + 1);
-        const shape = eventMarkup({ x: px, y: 19, top: 12, bottom: height - 32, panelBottom: height - 32, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.sourceType, slotWidth: Math.abs(x(2) - x(1)) },
+        const shape = eventMarkup({ x: px, y: 19, top: 12, bottom: height - 32, panelBottom: height - 32, boardId: marker.boardId, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.sourceType, slotWidth: Math.abs(x(2) - x(1)) },
           marker.sourceType === "industry" && ["line", "bar"].includes(getMarkerStyle("industry")) ? "" : 'stroke-opacity=".75"', true);
         if (!shape) return "";
         return `<g data-comparison-reference-date="${esc(marker.date)}" data-comparison-reference-type="${esc(marker.sourceType)}">${shape}<line x1="${px}" x2="${px}" y1="12" y2="${height - 32}" stroke="transparent" stroke-width="10"><title>${esc(marker.title)}</title></line></g>`;

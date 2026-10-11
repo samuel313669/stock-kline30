@@ -377,6 +377,9 @@ test('reference markers retain independent styles and show cursor details withou
   $('[data-view="comparison"]').click();
   await waitFor(() => $('.comparison-markers [data-comparison-marker-kind="index"]'));
   assert.ok($('.comparison-markers [data-comparison-marker-kind="industry"]'));
+  const root = $('.comparison-markers [data-reference-root-board="sz:399006"]');
+  assert.equal(root.textContent, '创');
+  assert.equal(root.getAttribute('fill'), $('.comparison-markers [data-comparison-marker-kind="index"]').getAttribute('stroke'));
   assert.equal($('#tool-tab-references').disabled, false);
   $('[data-comparison-markers]').click();
   assert.equal($('#chart-reference-markers').hidden, false); assert.equal($('#tool-tab-information').disabled, false);
@@ -393,6 +396,7 @@ test('reference markers retain independent styles and show cursor details withou
   assert.match($('[data-comparison-marker-reading]').textContent, /指数标记/);
   $('.marker-enabled').click();
   await waitFor(() => !$('.comparison-markers [data-comparison-marker-kind]'));
+  assert.equal($('.comparison-markers [data-reference-root-board]'), null);
   assert.equal(requests(), before); assert.deepEqual(ui.errors, []);
 });
 

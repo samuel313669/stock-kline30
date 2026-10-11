@@ -66,6 +66,7 @@
   let referenceMarkers = new Map();
   const indicators = window.KlineIndicators;
   const indicatorParameters = window.KlineIndicatorParameters;
+  if (!window.KlineIndustryBreadth?.create) throw new Error("行业占比脚本未加载，请重启本机行情服务后重新加载页面。");
   const INDICATORS_KEY = "kline30.chart-indicators.v3";
   let chartSettings = indicators.normalizeSettings(indicators.defaults());
   for (const key of [INDICATORS_KEY, "kline30.chart-indicators.v2", "kline30.chart-indicators.v1"]) {
@@ -291,6 +292,12 @@
   let favorites = new Set();
   let favoritesInitialized = false;
   let groupsVersion = 0;
+  function industryForStock(key) { return indicators.resolveIndustry(groups.industry, key); }
+  function industryStatus(key) {
+    if (groupsState === "loading") return "所属行业：加载中…";
+    if (groupsState === "error" || groupWarnings.industry?.length) return "所属行业：读取失败";
+    return "所属行业：" + (industryForStock(key)?.name || "未分类");
+  }
   const PAGE_PREFERENCES_KEY = "kline30.page-preferences.v1";
   let preferencesReady = false;
   let preferenceSaveQueued = false;
@@ -371,7 +378,9 @@
   const markerSourceText = source => source.name + " " + signed(source.change) + "%"
     + (Number.isFinite(source.amplitude) ? " · 振幅 " + source.amplitude.toFixed(2) + "%" : "")
     + (source.reasons?.length ? "（" + source.reasons.map(key => ({ up: "上涨", down: "下跌", amplitude: "振幅" })[key]).join("、") + "触发）" : "")
-    + (source.thresholds ? " · 阈值：" + Object.entries(source.thresholds).filter(([, value]) => value !== null)
+    + (source.top ? ` · Top ${source.top.percent}%：` + Object.entries(source.top.rankings).map(([key, stats]) =>
+      `${({ up: "上涨", down: "下跌", amplitude: "振幅" })[key]} 保留${stats.retained}/${stats.total} · 截止${stats.cutoff.toFixed(2)}%`).join(" / ")
+      : source.thresholds ? " · 阈值：" + Object.entries(source.thresholds).filter(([, value]) => value !== null)
       .map(([key, value]) => ({ up: "上涨", down: "下跌", amplitude: "振幅" })[key] + " > " + value + "%").join(" / ") : "");
   const percent = value => value === null ? "—" : value.toFixed(2) + "%";
   const normalizeSearch = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
@@ -437,7 +446,7 @@
   function referenceMarkersForDates(stock, period, dates) {
     return [...new Set(dates)].flatMap(date => {
       const marker = referenceMarkerForDate(date, period, stock.periodStarts); if (!marker) return [];
-      return referenceMarkerLayers(marker).map(layer => ({ date, sourceType: layer.sourceType, change: layer.source?.change, up: layer.source?.change > 0,
+      return referenceMarkerLayers(marker).map(layer => ({ date, boardId: layer.source?.boardId, sourceType: layer.sourceType, change: layer.source?.change, up: layer.source?.change > 0,
         color: markerSourceColor(layer.source), title: date + " · " + marker.sources.map(markerSourceText).join("；") + " · " + referenceLayerBasis(layer) }));
     });
   }
@@ -474,7 +483,7 @@
       x: options.x + (marker.up ? -1 : 1) * Math.min(4, options.slotWidth * .2),
       y: marker.up ? options.bottom - 12 : options.top + 12, size: 6, up: marker.up, color: marker.color });
     if (["index", "industry"].includes(marker.kind)) return indicators.referenceEventShape(marker.style, { ...options,
-      change: marker.change, color: marker.color, up: marker.up, sourceType: marker.kind });
+      boardId: marker.boardId, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.kind });
     const layout = chartStatisticsMarkers.markerLayout(marker, marker.style, options.slotWidth);
     const x = options.x + layout.offset;
     if (marker.style === "line") {
@@ -545,8 +554,15 @@
           bar.previousPeriodCloseDate = bars[i - 1].date;
         }
       });
+      const context = stock.signalContext;
+      const contextDates = Array.isArray(context?.dates) ? context.dates : Array.isArray(stock.dailyBars) ? stock.dailyBars.map(bar => bar[0]) : [];
+      const priorFiveReturns = context?.priorFiveReturns && typeof context.priorFiveReturns === "object" && !Array.isArray(context.priorFiveReturns)
+        ? Object.fromEntries(Object.entries(context.priorFiveReturns).filter(([date]) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= TODAY)
+          .map(([date, value]) => [date, { returnPct: Number.isFinite(value?.returnPct) ? value.returnPct : null,
+            reason: typeof value?.reason === "string" ? value.reason : null }])) : {};
       return { key, name: stock.name, code: stock.code, bars, meta: stock.meta,
-        dailyBars: Array.isArray(stock.dailyBars) ? readBars(stock.dailyBars, ["15:00"]) : null, periodStarts: stock.periodStarts || {} };
+        dailyBars: Array.isArray(stock.dailyBars) ? readBars(stock.dailyBars, ["15:00"]) : null, periodStarts: stock.periodStarts || {},
+        signalContext: { dates: contextDates.filter(date => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= TODAY), priorFiveReturns } };
     }).sort((a, b) => a.code.localeCompare(b.code));
   }
 
@@ -755,6 +771,7 @@
   async function loadGroups() {
     const version = ++groupsVersion;
     groupsState = "loading";
+    for (const view of views.values()) view.syncIndustry?.();
     renderGroupControls();
     try {
       const payload = await requestData("/api/groups");
@@ -791,6 +808,7 @@
         renderGroupControls();
         const stock = stocks.find(item => item.key === activeKey);
         if (stock) chartMarkers.setStockContext(stock, groups.industry.filter(group => group.members.has(stock.key)));
+        for (const view of views.values()) view.syncIndustry?.();
       }
     }
   }
@@ -1056,8 +1074,9 @@
     if (!bars.length) {
       card.innerHTML = `<section class="state-panel"><h2>${escapeHTML(stock.name)}暂无${period === "day" ? "日线" : YEAR + "年K线"}数据</h2><p>${escapeHTML(stock.meta?.notice || "请更新行情数据，或从左侧选择其他股票。")}</p></section>`;
       const information = document.createElement("div"); information.className = "chart-information-content";
-      information.innerHTML = `<h3>${escapeHTML(stock.name)} · ${periodLabel}</h3><p class="section-note chart-information-empty">当前股票暂无${periodLabel}行情，无法显示K线与统计详情。</p><p class="section-note">${escapeHTML(stock.meta?.notice || "请更新行情数据，或从左侧选择其他股票。")}</p>`;
-      card.syncVisibility = () => { if (activeView !== "comparison") document.getElementById("chart-information").replaceChildren(information); };
+      information.innerHTML = `<h3>${escapeHTML(stock.name)} · ${periodLabel}</h3><p class="section-note" data-stock-industry></p><p class="section-note chart-information-empty">当前股票暂无${periodLabel}行情，无法显示K线与统计详情。</p><p class="section-note">${escapeHTML(stock.meta?.notice || "请更新行情数据，或从左侧选择其他股票。")}</p>`;
+      card.syncIndustry = () => { information.querySelector("[data-stock-industry]").textContent = industryStatus(stock.key); };
+      card.syncVisibility = () => { card.syncIndustry(); if (activeView !== "comparison") document.getElementById("chart-information").replaceChildren(information); };
       card.dispose = () => information.remove();
       return card;
     }
@@ -1200,19 +1219,37 @@
     const candleMetrics = card.querySelector(".candle-metrics");
     const candleMetricNodes = new Map(candleMetricFields.map(([key]) => [key, candleMetrics.querySelector(`[data-candle-metric="${key}"]`)]));
     const information = document.createElement("div"); information.className = "chart-information-content";
-    information.innerHTML = `<h3>${escapeHTML(stock.name)} · ${periodLabel}</h3><p class="section-note chart-statistics-status" data-chart-statistics-status role="status" aria-live="polite" hidden></p>`;
+    information.innerHTML = `<h3>${escapeHTML(stock.name)} · ${periodLabel}</h3><p class="section-note" data-stock-industry></p><p class="section-note chart-statistics-status" data-chart-statistics-status role="status" aria-live="polite" hidden></p>`;
     const statisticsNote = information.querySelector("[data-chart-statistics-status]");
     const informationHint = document.createElement("p"); informationHint.className = "section-note chart-information-empty";
     informationHint.textContent = "将鼠标移到K线上查看详情；点击K线或使用方向键可固定信息，按Esc取消。";
     tip.setAttribute("aria-label", "当前K线详情");
-    information.append(statisticsSummary, informationHint, tip);
+    const subInformation = document.createElement("div"); subInformation.className = "sub-information-groups";
+    information.append(statisticsSummary, informationHint, tip, subInformation);
+    const wholeStatistics = new Map();
+    let industryPaused = true;
+    const industryBreadth = window.KlineIndustryBreadth.create({ request: requestData, onChange: () => {
+      if (app.querySelector(".stock-view") === card) scheduleRender();
+    } });
+    function syncIndustry(refreshIndustry = false) {
+      information.querySelector("[data-stock-industry]").textContent = industryStatus(stock.key);
+      const visible = chartSettings.subPanes.some(pane => pane.visible && pane.subIndicator.startsWith("industry"));
+      const group = groupsState === "ready" && !groupWarnings.industry?.length ? industryForStock(stock.key) : null;
+      const active = !industryPaused && app.querySelector(".stock-view") === card;
+      const context = visible && group && active ? { stock: stock.key, period, adjust: stock.meta.adjustmentKey || cacheKey.split(":")[1],
+        start: bars[0].date + " " + bars[0].time, end: bars.at(-1).date + " " + bars.at(-1).time,
+        industry: group.id, industryName: group.name, members: group.codes } : null;
+      industryBreadth.sync(context, visible ? industryStatus(stock.key) : "", refreshIndustry);
+    }
+    card.syncIndustry = () => syncIndustry();
     function mountInformation() {
+      information.querySelector("[data-stock-industry]").textContent = industryStatus(stock.key);
       if (activeView === "comparison") return;
       if (document.fullscreenElement === chartPanel) chartPanel.append(information);
       else document.getElementById("chart-information").replaceChildren(information);
     }
     function syncReferenceControls() {
-      const { visibility } = chartMarkers.getSettings();
+      const { visibility, boardIds } = chartMarkers.getSettings();
       const legend = card.querySelector(".chart-legend");
       let sourceKey = legend.querySelector(".reference-source-key");
       if (!sourceKey) {
@@ -1221,6 +1258,16 @@
         legend.prepend(sourceKey);
         legend.querySelector(".reference-marker-dot").parentElement.lastChild.textContent = "涨跌触发 · 红涨绿跌";
       }
+      let indexSymbols = legend.querySelector(".reference-index-symbols");
+      if (!indexSymbols) {
+        indexSymbols = document.createElement("span"); indexSymbols.className = "reference-index-symbols";
+        sourceKey.after(indexSymbols);
+      }
+      indexSymbols.innerHTML = indicators.commonReferenceIndices.flatMap(index => {
+        const boardId = index.ids.find(id => boardIds.includes(id));
+        return boardId ? [`<span data-reference-index-symbol="${boardId}" title="${index.label}竖线根部标记；颜色表示涨跌幅或振幅触发"><b>${index.mark}</b>${index.label}</span>`] : [];
+      }).join("");
+      indexSymbols.hidden = !visibility.indices || indicators.markerStyleFor(chartSettings, "index") !== "line" || !indexSymbols.childElementCount;
       sourceKey.title = "行业与指数可分别选择三角、竖线、圆点、菱形、方块、箭头或短柱：指数空心，行业实心；行业竖线和两类短柱按涨跌幅对数映射，上涨贴底、下跌贴顶，10%封顶主图50%。行业竖线及短柱50%半透明，位于K线下层；重叠时行业叠加在指数上，指数完整保留";
       for (const key of sourceKey.querySelectorAll("[data-reference-kind-key]")) {
         const shape = indicators.referenceEventShape(indicators.markerStyleFor(chartSettings, key.dataset.referenceKindKey), { x: 7, y: 6, top: 1, bottom: 11, size: 4, change: 10, color: "currentColor", sourceType: key.dataset.referenceKindKey, dash: true });
@@ -1390,6 +1437,7 @@
       if (!Number.isFinite(value)) return "—";
       if (unit === "股") return (value < 0 ? "−" : "") + fmtVol(Math.abs(value)) + "股";
       if (unit === "元" && kind === "amount") return fmtAmount(value) + "元";
+      if (unit === "日") return value + "日";
       return (unit === "%" && !unsigned ? signed(value) : value.toFixed(2)) + unit;
     }
     function coloredSubSummary(text, direction) {
@@ -1403,24 +1451,47 @@
         return `<span class="change-amplitude-direction-statistics ${stats.count ? key : "flat"}" data-sub-direction-statistics="${key}">${escapeHTML(`${label}统计：次数 ${stats.count} · ` + readings.join(" · "))}</span>`;
       }).join("");
     }
+    function signalReadings(bar, sub) {
+      const signal = sub.signalAnnotations?.[bar.i];
+      return signal ? [{ key: "priorFiveReturn", label: "前5日累计涨跌幅", value: signal.priorFiveReturn, unit: "%",
+        color: signal.priorFiveReturn > 0 ? "var(--up)" : signal.priorFiveReturn < 0 ? "var(--down)" : "var(--muted)",
+        missing: signal.priorFiveReason ? "（" + signal.priorFiveReason + "）" : "" },
+      { key: "previousSignalGap", label: "距上次信号", value: signal.gapDays, unit: "日", color: "var(--accent)",
+        missing: signal.gapReason ? "（" + signal.gapReason + "）" : "" }] : [];
+    }
     function subReadings(bar, sub) {
-      if (sub.id === "changeAmplitude") return ["change", "amplitude"].map(key => {
+      if (sub.id.startsWith("industry")) {
+        const point = sub.industryPoints?.[bar.i], kind = sub.id === "industryChange" ? "change" : "amplitude";
+        if (!point) return [{ key: "industryMissing", label: "行业样本缺失 · " + (sub.industryMessage || ""), value: null }];
+        const stats = point[kind];
+        return Object.entries(stats.rates).flatMap(([direction, rates]) => rates.map((value, i) => ({
+          key: direction + i, label: `${direction === "up" ? "涨幅 >" : direction === "down" ? "跌幅 < −" : "振幅 >"} ${indicators.breadthThresholds[i]}% · ${stats.counts[direction][i]} / ${stats.eligible}只`,
+          value, unit: "%", unsigned: true, color: direction === "up" ? "var(--up)" : direction === "down" ? "var(--down)" : "#ffd000"
+        })));
+      }
+      if (sub.id === "changeAmplitude") return [...["change", "amplitude"].map(key => {
         const value = sub.rawValues[key][bar.i], drawn = key === "change" ? sub.histogram[bar.i] : sub.lines[0].values[bar.i];
         return { key, label: key === "change" ? "涨跌幅" : "振幅", value, unit: "%", unsigned: key === "amplitude",
           color: key === "amplitude" ? sub.lines[0].color : value > 0 ? "var(--up)" : value < 0 ? "var(--down)" : "var(--muted)",
           missing: !Number.isFinite(value) ? "（前收或行情缺失）" : !Number.isFinite(drawn) ? "（已过滤）" : "" };
-      });
+      }), ...signalReadings(bar, sub)];
       const readings = sub.lines.map(line => ({ ...line, value: line.values[bar.i], unit: sub.unit }));
       if (sub.id === "volume") readings.unshift({ key: "volume", label: "成交量", value: bar.v, color: "var(--text)", unit: "股" });
       if (sub.id === "amount") readings.unshift({ key: "amount", label: "成交额", value: bar.amount, color: "var(--text)", unit: "元" });
       if (sub.histogram) readings.push({ key: "macdColumn", label: "MACD柱", value: sub.histogram[bar.i], color: "var(--text)", unit: sub.unit });
-      for (const series of [sub.dailyHistogram, ...sub.histograms].filter(Boolean)) readings.push({ ...series, value: series.values[bar.i], unit: "%",
-        missing: series === sub.dailyHistogram && !Number.isFinite(series.values[bar.i]) ? "（昨收缺失）" : "" });
+      for (const series of [sub.dailyHistogram, ...sub.histograms].filter(Boolean)) {
+        const value = (series.rawValues || series.values)[bar.i];
+        readings.push({ ...series, value, unit: "%", missing: !Number.isFinite(value)
+          ? series === sub.dailyHistogram ? "（昨收缺失）" : "（历史样本不足或行情缺失）"
+          : !Number.isFinite(series.values[bar.i]) ? "（已过滤）" : "" });
+      }
       for (const metric of sub.states[bar.i].metrics) readings.push({ ...metric, color: "var(--muted)" });
+      readings.push(...signalReadings(bar, sub));
       return readings;
     }
     function updateSubLegend(bar = windowBars.findLast(row => selected.has(row.time))) {
       if (!indicatorData) return;
+      updateSubInformation(bar);
       for (const { number, pane, sub } of displaySubs) {
         let subLegend = subLegends.querySelector(`[data-sub-pane="${number}"]`);
         if (!subLegend) {
@@ -1432,7 +1503,8 @@
         subLegend.querySelector(".sub-legend-date").textContent = bar ? bar.date + " " + bar.time : "无可见K线";
         subLegend.querySelector(".sub-legend-values").innerHTML = (bar ? subReadings(bar, sub) : []).map(reading =>
           `<span style="color:${reading.color}" data-sub-reading="${reading.key}">${escapeHTML(reading.label)} <b>${escapeHTML(formatSubValue(reading.value, reading.unit, reading.unsigned, sub.id) + (reading.missing || ""))}</b></span>`).join("")
-          + (sub.id === "rangeReturn" ? '<span class="indicator-tip">同柱叠加 · 涨空心 / 跌实心</span>' : "");
+          + (sub.id === "rangeReturn" ? '<span class="indicator-tip">同柱叠加 · 涨空心 / 跌实心</span>' : "")
+          + (sub.id.startsWith("industry") ? `<span class="indicator-tip">${escapeHTML(sub.industryMessage)} · 累计阈值 0 / 3 / 5 / 7 / 10%，高阈值覆盖低阈值</span>` : "");
         if (sub.windowSummary) {
           const summary = sub.windowSummary;
           const counts = [["up", "上涨"], ["down", "下跌"], ["flat", "平盘"]].map(([key, label]) =>
@@ -1457,6 +1529,23 @@
             + `<span class="indicator-tip change-amplitude-top-summary" data-sub-top-summary>${summaries.join("；") + " · 并列全部保留"}</span>`
             + (count ? "" : '<span class="indicator-tip" data-sub-top-empty>当前窗口无符合Top筛选及阈值的涨跌柱，振幅仍独立过滤。</span>'));
         }
+        if (sub.id === "rangeReturn") for (const series of [sub.dailyHistogram, ...sub.histograms].filter(Boolean)) {
+          const top = series.topSummary;
+          if (!top) continue;
+          const count = top.up.displayed + top.down.displayed;
+          const counts = [["up", "上涨"], ["down", "下跌"]].map(([key, label]) =>
+            coloredSubSummary(`${label} ${top[key].displayed} 根（${percent(count ? top[key].displayed / count * 100 : null)}）`, count ? key : "flat"));
+          const summaries = ["up", "down"].filter(direction => top.mode === "both" || top.mode === direction).map(direction => {
+            const group = top[direction], label = direction === "up" ? "上涨" : "下跌";
+            const cutoff = group.cutoff === null ? "—" : formatSubValue(direction === "up" ? group.cutoff : -group.cutoff, "%");
+            return coloredSubSummary(`${label}Top ${top.percent}%：显示 ${group.displayed} / ${group.total} 根 · 边界 ${cutoff}`, group.cutoff === null ? "flat" : direction);
+          });
+          subLegend.querySelector(".sub-legend-values").insertAdjacentHTML("beforeend",
+            `<span class="indicator-tip change-amplitude-summary range-return-top-group" data-range-return-top-series="${escapeHTML(series.key)}">`
+            + `<span style="color:${series.color}">${escapeHTML(series.label)}</span> · <span data-sub-top-summary>${summaries.join("；")} · 并列全部保留</span>`
+            + `<span class="change-amplitude-summary" data-sub-top-statistics title="占比以本组通过Top过滤的实际涨跌柱为分母，边界并列全部计入，不计平盘和缺失值。">${escapeHTML(`Top ${top.percent}% 涨跌统计：`) + counts.join(" · ") + escapeHTML(` · 合计 ${count} 根`) + directionSubStatistics(series.topStatistics)}</span>`
+            + (count ? "" : '<span class="change-amplitude-summary" data-sub-top-empty>当前窗口本组无符合Top筛选的涨跌柱。</span>') + "</span>");
+        }
         const state = subLegend.querySelector(".sub-legend-states");
         state.hidden = !pane.subDisplay.states || !bar || !sub.states[bar.i].labels.length;
         state.textContent = bar ? sub.states[bar.i].labels.join(" · ") : "";
@@ -1471,6 +1560,55 @@
       displaySubs.forEach((row, index) => {
         const legend = subLegends.querySelector(`[data-sub-pane="${row.number}"]`);
         if (subLegends.children[index] !== legend) subLegends.insertBefore(legend, subLegends.children[index] || null);
+      });
+    }
+    function summaryInformation(summary, label) {
+      const magnitude = stats => [["maximum", "最大"], ["minimum", "最小"], ["average", "平均"], ["median", "中位"]]
+        .map(([field, title]) => title + " " + formatSubValue(stats[field], "%")).join(" · ");
+      return `<section data-change-summary="${label}"><h5>${label}统计</h5>`
+        + [["up", "上涨"], ["down", "下跌"], ["flat", "平盘"]].map(([direction, title]) => {
+          const stats = summary[direction];
+          return `<div class="change-summary-direction ${direction}"><p>${title} ${stats.count}根 · 占比 ${percent(stats.rate)}</p>`
+            + (direction !== "flat" ? `<p>${escapeHTML(magnitude(stats))}</p>` : "")
+            + (summary.segments?.[direction] || []).map(segment => `<div class="change-summary-segment" data-change-segment="${direction}:${segment.lower}"><p>${escapeHTML(segment.label)}% · ${segment.count}根 · ${percent(segment.rate)}</p><p>${escapeHTML(magnitude(segment))}</p></div>`).join("") + "</div>";
+        }).join("") + "</section>";
+    }
+    function updateSubInformation(bar) {
+      for (const { number, pane, sub } of displaySubs) {
+        let group = subInformation.querySelector(`[data-tooltip-sub-pane="${number}"]`);
+        if (!group) {
+          group = document.createElement("section"); group.className = "tooltip-sub-group";
+          group.dataset.tooltipSubPane = number;
+          group.innerHTML = "<h4></h4><div data-sub-current></div><div data-sub-persistent></div>";
+          subInformation.append(group);
+        }
+        group.querySelector("h4").textContent = `副图 ${number} · ${sub.name}`;
+        group.querySelector("[data-sub-current]").innerHTML = (bar ? `<p class="section-note">${bar.date} ${bar.time}</p>`
+          + subReadings(bar, sub).map(reading => `<div class="tooltip-sub-reading" style="color:${reading.color || "var(--muted)"}"><span>${escapeHTML(reading.label)}</span> <b>${escapeHTML(formatSubValue(reading.value, reading.unit, reading.unsigned, sub.id) + (reading.missing || ""))}</b></div>`).join("")
+          + (pane.subDisplay.states && sub.states[bar.i].labels.length ? `<p class="tooltip-sub-states">${escapeHTML(sub.states[bar.i].labels.join(" · "))}</p>` : "") : '<p class="section-note">无可见K线</p>');
+        const persistent = group.querySelector("[data-sub-persistent]");
+        if (group.summarySub === sub && !sub.id.startsWith("industry")) continue;
+        group.summarySub = sub;
+        if (sub.id === "changeAmplitude") {
+          const summary = sub.overallStatistics;
+          const history = sub.historyRange;
+          const top = sub.topSummary;
+          const directions = { up: "上涨", down: "下跌", both: "涨跌双向" };
+          persistent.innerHTML = `<p class="section-note">历史 ${escapeHTML(history.start || "—")} — ${escapeHTML(history.end || "—")} · 已显示时段 · 有效 ${summary.count}根 · 缺失 ${summary.missing}根 · 原始值，含平盘</p>`
+            + summaryInformation(summary, "整体")
+            + (top ? `<p class="section-note">窗口 ${windowDates[0]} — ${windowDates.at(-1)} · ${directions[top.mode]} · Top ${top.percent}% · 绝对涨跌幅 ≥ ${pane.changeAmplitudeFilter.change}%</p>`
+              + ["up", "down"].filter(direction => top.mode === "both" || top.mode === direction).map(direction => `<p class="section-note">${directions[direction]}排名样本 ${top[direction].total} · 保留 ${top[direction].displayed} · 截止幅度 ${formatSubValue(top[direction].cutoff === null ? null : (direction === "up" ? 1 : -1) * top[direction].cutoff, "%")}</p>`).join("")
+              + summaryInformation(sub.topStatistics, "Top") : '<p class="section-note" data-top-disabled>Top 未开启</p>');
+        } else if (sub.id.startsWith("industry")) {
+          const point = bar && sub.industryPoints?.[bar.i], stats = point?.[sub.id === "industryChange" ? "change" : "amplitude"];
+          persistent.innerHTML = `<p class="section-note">${escapeHTML(sub.industryMessage)}</p>`
+            + (stats ? `<p class="section-note">覆盖 ${stats.eligible} / ${stats.total}只 · 缺失 ${stats.missing}只 · 分母为本组有效股票数</p>` : "");
+        } else persistent.replaceChildren();
+      }
+      for (const group of [...subInformation.children]) if (!displaySubs.some(row => row.number === Number(group.dataset.tooltipSubPane))) group.remove();
+      displaySubs.forEach(({ number }, index) => {
+        const group = subInformation.querySelector(`[data-tooltip-sub-pane="${number}"]`);
+        if (subInformation.children[index] !== group) subInformation.insertBefore(group, subInformation.children[index] || null);
       });
     }
     function hideChartCursor(clearKeyboard = true) {
@@ -1605,12 +1743,15 @@
     plot.addEventListener("click", event => {
       if (suppressClick) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = false; }
     }, true);
-    let wheelPixels = 0, wheelZoomPixels = 0, lastWheelTime = 0;
+    let wheelPixels = 0, wheelZoomPixels = 0, lastWheelTime = 0, lastWheelMode = "";
     plot.addEventListener("wheel", event => {
-      if (event.timeStamp - lastWheelTime > 200) { wheelPixels = 0; wheelZoomPixels = 0; }
-      lastWheelTime = event.timeStamp;
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? plot.clientWidth : 1;
       const horizontal = !event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY));
+      const mode = horizontal ? event.shiftKey ? "shift-pan" : "pan" : event.ctrlKey ? "zoom" : "scroll";
+      if (event.timeStamp - lastWheelTime > 200 || mode !== lastWheelMode) { wheelPixels = 0; wheelZoomPixels = 0; }
+      lastWheelTime = event.timeStamp;
+      lastWheelMode = mode;
+      const width = plot.clientWidth || plot.getBoundingClientRect().width;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width : 1;
       if (horizontal) {
         const delta = event.shiftKey ? event.deltaY || event.deltaX : event.deltaX;
         if (!maxStart || !delta) return;
@@ -1618,9 +1759,10 @@
         tip.style.display = "none";
         wheelZoomPixels = 0;
         wheelPixels += delta * unit;
-        const dayWidth = Math.max(1, (plot.clientWidth - 78) / windowDays);
-        const steps = Math.trunc(wheelPixels / dayWidth);
-        if (steps) { wheelPixels -= steps * dayWidth; moveWindow(windowStart + steps); }
+        // Shift-wheel moves observed dates even when one candle fills the chart.
+        const stepPixels = event.shiftKey ? 40 : Math.max(1, (width - 78) / windowDays);
+        const steps = Math.trunc(wheelPixels / stepPixels);
+        if (steps) { wheelPixels -= steps * stepPixels; moveWindow(windowStart + steps); }
       } else if (event.ctrlKey && event.deltaY && dates.length > 1) {
         event.preventDefault();
         tip.style.display = "none";
@@ -1832,8 +1974,9 @@
     }
 
     function drawChart(visible) {
+      syncIndustry();
       const costs = chartCosts.getSnapshot();
-      const { subPanes, activeSubPane, subIndicator, subDisplay, changeAmplitudeFilter, changeAmplitudeTop,
+      const { subPanes, activeSubPane, subIndicator, subDisplay, changeAmplitudeFilter, changeAmplitudeTop, rangeReturnTop,
         markerStyle, markerStyles, events, ...calculationSettings } = chartSettings;
       const mainGroups = new Set(chartSettings.overlays.map(indicatorParameters.groupFor).filter(Boolean));
       calculationSettings.dailyParameters = Object.fromEntries(Object.entries(chartSettings.dailyParameters).filter(([group]) => mainGroups.has(group)));
@@ -1850,8 +1993,35 @@
         const cacheId = index + ":" + pane.subIndicator, cached = subCache.get(cacheId);
         let sub = cached?.key === key ? cached.sub : null;
         if (!sub) { sub = indicators.calculateSub(bars, pane, { times: TIMES, period }); subCache.set(cacheId, { key, sub }); }
-        return [{ number: index + 1, pane, sub: sub.id === "changeAmplitude"
-          ? indicators.filterChangeAmplitudeTop(sub, pane.changeAmplitudeTop, visible.map(bar => bar.i)) : sub }];
+        if (sub.id.startsWith("industry")) {
+          const { result, message } = industryBreadth.snapshot();
+          sub = { ...sub, industryMessage: message,
+            industryPoints: bars.map(bar => result?.points.get(window.KlineIndustryBreadth.pointKey(bar.date, bar.time, period)) || null) };
+          const kind = sub.id === "industryChange" ? "change" : "amplitude";
+          sub.histograms = (kind === "change" ? ["up", "down"] : ["amplitude"]).flatMap(direction => indicators.breadthThresholds.map((threshold, i) => ({
+            key: direction + i, label: `${direction === "up" ? "涨幅 >" : direction === "down" ? "跌幅 < −" : "振幅 >"} ${threshold}%`,
+            color: { up: ["#72323a", "#a9434c", "#d75260", "#fa6b79", "#ffacb6"], down: ["#1c5046", "#23755f", "#2da77b", "#40d39a", "#92ffd0"], amplitude: ["#665615", "#9a7a13", "#c6a418", "#f3cf35", "#fff39a"] }[direction][i],
+            values: sub.industryPoints.map(point => Number.isFinite(point?.[kind].rates[direction][i]) ? (direction === "down" ? -1 : 1) * point[kind].rates[direction][i] : null),
+            industryDirection: direction, threshold
+          })));
+        }
+        const visibleIndices = visible.map(bar => bar.i);
+        const filtered = sub.id === "changeAmplitude"
+          ? indicators.filterChangeAmplitudeTop(sub, pane.changeAmplitudeTop, visibleIndices)
+          : sub.id === "rangeReturn" ? indicators.filterRangeReturnTop(sub, pane.rangeReturnTop, visibleIndices) : sub;
+        if (sub.id === "changeAmplitude") {
+          const timeKey = [...selected].sort().join(",");
+          if (!wholeStatistics.has(timeKey)) {
+            const indices = bars.filter(bar => selected.has(bar.time)).map(bar => bar.i);
+            wholeStatistics.set(timeKey, { summary: indicators.summarizeChangeAmplitude(sub.rawValues.change, indices, true),
+              start: indices.length ? bars[indices[0]].date + " " + bars[indices[0]].time : null,
+              end: indices.length ? bars[indices.at(-1)].date + " " + bars[indices.at(-1)].time : null });
+            while (wholeStatistics.size > 16) wholeStatistics.delete(wholeStatistics.keys().next().value);
+          }
+          const overall = wholeStatistics.get(timeKey);
+          filtered.overallStatistics = overall.summary; filtered.historyRange = overall;
+        }
+        return [{ number: index + 1, pane, sub: indicators.annotateTopSignals(bars, sub, filtered, selected, stock.signalContext) }];
       });
       renderSubPaneControls(card);
       const legend = card.querySelector(".indicator-legend");
@@ -1888,7 +2058,7 @@
       card.querySelector(".previous-close-dot").parentElement.lastChild.nodeValue = standardColor || longPeriod && chartSettings.colorMode.startsWith("first")
         ? (longPeriod ? closeLabel : "每日昨收") : closeLabel + " / "
           + (chartSettings.colorMode.startsWith("first") ? "首根基准" : colorLabels[chartSettings.colorMode].replace(/价$/, ""));
-      card.querySelector(".chart-help").textContent = "←/→游标 · Ctrl/⌘+←/→快移10根（加Shift为50根） · [/]同一时段跨日 · ↑/↓缩放 · PgUp/PgDn切股 · 1–8周期 · Alt+1～9副图显隐 · Esc关闭 · ?帮助";
+      card.querySelector(".chart-help").textContent = "←/→游标 · Ctrl/⌘+←/→快移10根（加Shift为50根） · [/]同一时段跨日 · Shift+滚轮横移 · Ctrl+滚轮缩放 · ↑/↓缩放 · PgUp/PgDn切股 · 1–8周期 · Alt+1～9副图显隐 · Esc关闭 · ?帮助";
       let nodeCursor = 0;
       const keep = new Set();
       const compact = activeView === "trading" && !tradingChartExpanded, full = document.fullscreenElement === chartPanel;
@@ -2004,6 +2174,7 @@
         el("text", { x: Math.min(W - PR - 20, gx + 4), y: Math.max(PT + 11, top - 4), fill: color, "font-size": 10, "font-weight": active ? 700 : 500, "pointer-events": "none" }, "#" + gap.rank);
       }
       const referenceGroup = el("g", { "pointer-events": "none", "aria-label": "参考指数与行业事件标记" }, undefined, "reference:lines");
+      const referenceRootGroup = el("g", { "pointer-events": "none", "aria-label": "常用指数竖线根部标记" }, undefined, "reference:roots");
       const referenceLayers = Object.fromEntries(["index", "industry"].map(sourceType => [sourceType,
         el("g", { "data-reference-marker-layer": sourceType }, undefined, "reference:layer:" + sourceType, referenceGroup)]));
       for (const day of windowDates) {
@@ -2013,11 +2184,13 @@
         for (const layer of referenceMarkerLayers(marker)) {
           const { source, sourceType } = layer;
           const markerStyle = indicators.markerStyleFor(chartSettings, sourceType);
-          const shape = indicators.referenceEventShape(markerStyle, { x: gx, y: PT + 7, top: PT, bottom: H - PB, panelBottom: PT + priceH, change: source?.change, color: markerSourceColor(source), up: source?.change > 0, sourceType, slotWidth: slot });
+          const shape = indicators.referenceEventShape(markerStyle, { x: gx, y: PT + 7, top: PT, bottom: H - PB, panelBottom: PT + priceH, boardId: source?.boardId, change: source?.change, color: markerSourceColor(source), up: source?.change > 0, sourceType, slotWidth: slot });
           if (!shape) continue;
           const identity = day + ":" + sourceType + ":" + markerStyle;
           const line = el(shape.tag, { ...shape.attrs, "pointer-events": "none", "data-reference-marker-date": day, "data-reference-marker-type": sourceType, "data-event-style": markerStyle }, undefined, "reference:marker:" + identity, referenceLayers[sourceType]);
           el("title", {}, day + " · " + marker.sources.map(markerSourceText).join("；") + " · " + referenceLayerBasis(layer), "reference-marker-title:" + identity, line);
+          if (shape.rootMark) el(shape.rootMark.tag, { ...shape.rootMark.attrs, "data-reference-root-date": day }, shape.rootMark.text,
+            "reference:root:" + identity, referenceRootGroup);
         }
       }
       const statisticsGroup = el("g", { "aria-label": "统计信息标记" }, undefined, "statistics:group");
@@ -2236,7 +2409,8 @@
           const subLow = sub.bounds?.[0] ?? (sub.id === "obv" && subValues.length ? Math.min(...subValues) : Math.min(0, ...subValues, ...sub.references));
           const subHigh = sub.bounds?.[1] ?? (sub.id === "obv" && subValues.length ? Math.max(...subValues) : Math.max(1e-6, ...subValues, ...sub.references));
           const subPad = sub.bounds ? 0 : (subHigh - subLow) * .08 || Math.max(Math.abs(subHigh) * .01, 1e-6);
-          const sy = value => volTop + volH - (value - subLow + subPad) / (subHigh - subLow + 2 * subPad) * volH;
+          const signalBand = sub.signalAnnotations?.some(Boolean) ? 20 : 0;
+          const sy = value => volTop + volH - signalBand - (value - subLow + subPad) / (subHigh - subLow + 2 * subPad) * (volH - signalBand * 2);
           const subFormat = value => sub.unit === "股" || sub.id === "amount" ? (value < 0 ? "−" : "") + fmtVol(Math.abs(value)) : value.toFixed(2);
           const title = (number === chartSettings.activeSubPane ? "正在编辑副图 " : "副图 ") + number + " · "
             + (sub.id === "changeAmplitude" ? indicators.subNames[sub.id] : subLabels[sub.id] || indicators.subNames[sub.id]) + (sub.unit ? " / " + sub.unit : "");
@@ -2244,7 +2418,7 @@
             "aria-label": title + (turnover ? "（阳线空心 · 阴线实心）" : "") }, title);
           if (turnover) el("text", { x: PL - 10, y: volTop + 8, "text-anchor": "end", class: "axis-text" }, fmtVol(volumeMax));
           else {
-            for (const value of [subHigh, ["rangeReturn", "changeAmplitude"].includes(sub.id) ? 0 : (subHigh + subLow) / 2, subLow]) {
+            for (const value of [subHigh, ["rangeReturn", "changeAmplitude", "industryChange"].includes(sub.id) ? 0 : (subHigh + subLow) / 2, subLow]) {
               el("text", { x: PL - 10, y: sy(value) + 3, "text-anchor": "end", class: "axis-text" }, subFormat(value));
             }
             for (const value of pane.subDisplay.references ? sub.references : []) {
@@ -2256,6 +2430,45 @@
             }
           }
           el("line", { x1: PL, y1: volTop, x2: W - PR, y2: volTop, class: "grid-line" });
+          if (sub.id.startsWith("industry")) for (const series of subColumns) for (const bar of visible) {
+            const value = series.values[bar.i];
+            if (!Number.isFinite(value) || value === 0) continue;
+            const top = Math.min(sy(value), sy(0)), height = Math.abs(sy(value) - sy(0));
+            el("rect", { x: x(bar.i) - bw / 2, y: top, width: bw, height, fill: series.color,
+              "data-industry-bar-index": bar.i, "data-industry-direction": series.industryDirection, "data-industry-threshold": series.threshold }, undefined, "industry:" + series.key + ":" + bar.i);
+          }
+          if (sub.id.startsWith("industry")) for (const series of subColumns) for (const bar of visible) {
+            const value = series.values[bar.i];
+            if (!Number.isFinite(value) || value === 0) continue;
+            const next = subColumns.find(row => row.industryDirection === series.industryDirection && row.threshold > series.threshold);
+            const inner = next?.values[bar.i] ?? 0;
+            const top = Math.min(sy(value), sy(inner)), height = Math.abs(sy(value) - sy(inner));
+            const text = Math.abs(value).toFixed(2);
+            if (height < 14 || bw < text.length * 6 + 4) continue;
+            el("text", { x: x(bar.i), y: top + height / 2 + 3, "text-anchor": "middle", "font-size": 10, fill: "#fff", stroke: "#09111d", "stroke-width": 1.5,
+              "paint-order": "stroke", "data-industry-label": series.key }, text, "industry-label:" + series.key + ":" + bar.i);
+          }
+          if (signalBand) for (const bar of visible) {
+            const signal = sub.signalAnnotations[bar.i];
+            if (!signal) continue;
+            const width = slot * .94, left = x(bar.i) - width / 2;
+            const priorText = formatSubValue(signal.priorFiveReturn, "%"), gapText = formatSubValue(signal.gapDays, "日");
+            const priorNumber = Number.isFinite(signal.priorFiveReturn) ? signal.priorFiveReturn.toFixed(2) : "—";
+            const gapNumber = Number.isFinite(signal.gapDays) ? String(signal.gapDays) : "—";
+            const group = el("g", { "data-sub-signal-index": bar.i, "pointer-events": "none",
+              "aria-label": `${bar.date} ${bar.time} · 前5日累计涨跌幅 ${priorText} · 距上次信号 ${gapText}` }, undefined, "signal:" + bar.i);
+            el("title", {}, `前5日累计涨跌幅 ${priorText}${signal.priorFiveReason ? " · " + signal.priorFiveReason : ""}；距上次信号 ${gapText}${signal.gapReason ? " · " + signal.gapReason : ""}`, "signal:title:" + bar.i, group);
+            for (const [kind, top, text, color] of [["prior-five", volTop, priorNumber,
+              signal.priorFiveReturn > 0 ? "var(--up)" : signal.priorFiveReturn < 0 ? "var(--down)" : "var(--muted)"],
+            ["gap", volTop + volH - signalBand, gapNumber, "var(--accent)"]]) {
+              el("rect", { x: left, y: top + 1, width, height: signalBand - 2, rx: Math.min(2, width / 4),
+                fill: color, "fill-opacity": .24, "data-sub-signal-band": kind }, undefined, "signal:bg:" + kind + ":" + bar.i, group);
+              const label = el("text", { x: x(bar.i), y: top + 13, fill: color, "font-size": 10, "text-anchor": "middle",
+                "data-sub-signal-label": kind }, text, "signal:label:" + kind + ":" + bar.i, group);
+              const textWidth = label.getComputedTextLength?.() || text.length * 6;
+              label.setAttribute("display", textWidth + 4 <= width ? "inline" : "none");
+            }
+          }
           for (const b of windowBars) {
             const colorReference = indicatorData.references[b.i].value;
             const color = colorReference === null || b.c === colorReference ? "#91a1b8" : returnColor((b.c / colorReference - 1) * 100);
@@ -2280,7 +2493,7 @@
               fill: value >= 0 ? "var(--up)" : "var(--down)", "pointer-events": "none", "data-sub-histogram-index": bar.i,
               ...(sub.id === "changeAmplitude" ? { "data-sub-change-value": value } : {}) }, undefined, "sub-histogram:" + bar.i);
           }
-          if (subColumns.length) {
+          if (subColumns.length && !sub.id.startsWith("industry")) {
             const columnWidth = Math.min(16, slot * .94);
             const zeroY = sy(0);
             const columnBounds = value => value === 0 ? [zeroY - .5, zeroY + .5] : [Math.min(zeroY, sy(value)), Math.max(zeroY, sy(value))];
@@ -2328,11 +2541,37 @@
             el("circle", { cx: x(bar.i), cy: sy(value), r: Math.min(1.8, slot * .25), fill: sub.lines[0].color,
               "pointer-events": "none", "data-sub-amplitude-index": bar.i, "data-sub-amplitude-value": value }, undefined, "sub-amplitude:" + bar.i);
           }
+          if (sub.id === "changeAmplitude") {
+            const labels = el("g", { "pointer-events": "none" }, undefined, "sub-change-labels");
+            for (const bar of windowBars) {
+              const change = sub.histogram[bar.i];
+              if (!selected.has(bar.time) || !Number.isFinite(change) || change === 0) continue;
+              const amplitude = sub.rawValues.amplitude[bar.i];
+              const top = Math.min(sy(change), sy(0)), height = Math.max(.5, Math.abs(sy(change) - sy(0)));
+              const group = el("g", { "data-sub-column-index": bar.i,
+                "aria-label": `${bar.date} ${bar.time} · 振幅 ${formatSubValue(amplitude, "%", true)} · 涨跌幅 ${formatSubValue(change, "%")}` },
+                undefined, "sub-change-labels:" + bar.i, labels);
+              let fits = height >= 28;
+              for (const [kind, value, y] of [["amplitude", amplitude, top + 12], ["change", change, top + height - 4]]) {
+                const text = Number.isFinite(value) ? value.toFixed(2) : "—";
+                const label = el("text", { x: x(bar.i), y, fill: "#f5f8ff", stroke: "#09111d", "stroke-width": 1.5,
+                  "paint-order": "stroke", "font-size": 10, "text-anchor": "middle", "data-sub-column-label": kind },
+                  text, "sub-change-label:" + kind + ":" + bar.i, group);
+                const textWidth = label.getComputedTextLength?.() || text.length * 6;
+                fits = fits && textWidth + 4 <= bw;
+              }
+              group.setAttribute("display", fits ? "inline" : "none");
+            }
+            paneGroup.appendChild(labels);
+          }
           if (!subValues.length && !(["amount", "volume"].includes(sub.id) && windowBars.some(bar => Number.isFinite(sub.id === "amount" ? bar.amount : bar.v)))) {
             const message = "副图 " + number + " · " + sub.name
             + (sub.id === "changeAmplitude" ? windowBars.some(bar => Object.values(sub.rawValues).some(values => Number.isFinite(values[bar.i])))
               ? sub.topSummary ? " · 当前窗口无符合Top筛选及阈值的数据，可调整条件或清除过滤" : " · 当前窗口数据均未达到阈值，可降低阈值或清除过滤" : " · 前收或行情缺失，无法计算涨跌幅及振幅"
-              : sub.id === "amount" ? " · 成交额数据缺失，请刷新行情或补充本地数据" : sub.id === "rangeReturn" ? " · 昨收缺失或历史样本不足" : " · 样本不足，等待更多有效K线");
+              : sub.id.startsWith("industry") ? " · " + sub.industryMessage + " · 当前窗口无有效行业样本" : sub.id === "amount" ? " · 成交额数据缺失，请刷新行情或补充本地数据" : sub.id === "rangeReturn"
+                ? [sub.dailyHistogram, ...sub.histograms].filter(Boolean).some(series => visible.some(bar => Number.isFinite((series.rawValues || series.values)[bar.i])))
+                  ? " · 当前窗口无符合Top筛选的数据，可调整条件或清除过滤" : " · 昨收缺失或历史样本不足"
+                : " · 样本不足，等待更多有效K线");
             const lines = [""]; let length = 0;
             for (const char of message) {
               const width = char.charCodeAt(0) > 255 ? 1 : .6;
@@ -2384,6 +2623,7 @@
       svg.appendChild(statisticsGroup);
       for (const marker of svg.querySelectorAll(".trading-candle-marker")) svg.appendChild(marker);
       svg.appendChild(recordLabelGroup);
+      svg.appendChild(referenceRootGroup);
       svg.appendChild(dateCursor);
       if (cursorKeyboard) showChartCursor(bars[cursorBarIndex]);
     }
@@ -2443,10 +2683,6 @@
           if (kind === "chipCost") indicatorRows.push((chartSettings.chipSource === "local" ? "本地估算 · " + chartSettings.chipLookback + "交易日 · " : "") + "筹码日期 " + (indicatorData.chipDates[bar.i] || "无对应数据") + (values ? " · " + values : " · 全部隐藏"));
           else indicatorRows.push(values);
         }
-      }
-      for (const { number, pane, sub } of displaySubs) {
-        indicatorRows.push("副图 " + number + " · " + sub.name + "：" + subReadings(bar, sub).map(reading => reading.label + " " + formatSubValue(reading.value, reading.unit, reading.unsigned, sub.id) + (reading.missing || "")).join(" · "));
-        if (pane.subDisplay.states && sub.states[bar.i].labels.length) indicatorRows.push("副图 " + number + "状态：" + sub.states[bar.i].labels.join(" · "));
       }
       if (tradingResult) {
         indicatorRows.push("策略数值：" + Object.entries(tradingResult.series).map(([key, values]) => tradingResult.seriesLabels[key] + " " + (Number.isFinite(values[bar.i]) ? values[bar.i].toFixed(2) : "—")).join(" · "));
@@ -2508,8 +2744,8 @@
     resizeObserver.observe(plot);
     card.captureState = () => ({ windowDays: sharedWindowDays, windowBars: sharedWindowBars ?? sharedWindowDays * TIMES.length, anchorStart: dates[windowStart], dailyComparison: dailyReturns.getComparison(),
       analysis: card.querySelector('.analysis-tab[aria-selected="true"]').dataset.analysis });
-    card.pause = () => { hideChartCursor(); dailyReturns.pause(); };
-    card.syncVisibility = () => { mountInformation(); zoomWindow(sharedWindowDays, 1, false); dailyReturns.resume(); scheduleRender(); };
+    card.pause = () => { industryPaused = true; industryBreadth.stop(); hideChartCursor(); dailyReturns.pause(); };
+    card.syncVisibility = () => { industryPaused = false; mountInformation(); zoomWindow(sharedWindowDays, 1, false); dailyReturns.resume(); scheduleRender(); };
     card.syncReferenceMarkers = () => { syncReferenceControls(); scheduleRender(); };
     card.syncStatisticsStatus = syncStatisticsStatus;
     card.setTradingResult = (value, display) => { if (value !== tradingResult) { tip.scrollTop = 0; cursorTradeIds = []; } tradingResult = value; if (display) tradingDisplay = { ...display }; scheduleRender(); };
@@ -2533,7 +2769,7 @@
       else chartSettingsRoot.querySelector(".indicator-status").textContent = `该股票在 ${at} 没有已加载K线，当前显示已有行情。`;
       return index >= 0;
     };
-    card.dispose = () => { information.remove(); dailyReturns.dispose(); resizeObserver.disconnect(); document.removeEventListener("fullscreenchange", onFullscreenChange); if (renderFrame !== null) cancelAnimationFrame(renderFrame); };
+    card.dispose = () => { industryBreadth.stop(); information.remove(); dailyReturns.dispose(); resizeObserver.disconnect(); document.removeEventListener("fullscreenchange", onFullscreenChange); if (renderFrame !== null) cancelAnimationFrame(renderFrame); };
     return card;
   }
 
@@ -2906,10 +3142,10 @@
   const mainLabels = { none: "纯K线", sma: "MA", ema: "EMA", wma: "WMA", gmma: "顾比均线", regression: "线性回归", boll: "布林带",
     bbi: "BBI", hma: "HMA", dema: "DEMA", tema: "TEMA", donchian: "唐奇安通道", chipCost: "筹码成本", vwma: "VWMA" };
   const subLabels = { volume: "成交量", amount: "成交额", macd: "MACD", kdj: "KDJ", rsi: "RSI", rangeReturn: "区间涨幅", changeAmplitude: "涨跌幅及振幅", cci: "CCI", wr: "W&R", obv: "OBV", atr: "ATR", bias: "BIAS",
-    dmi: "DMI", roc: "ROC", mtm: "MTM", trix: "TRIX", mfi: "MFI", cmf: "CMF", psy: "PSY" };
+    dmi: "DMI", roc: "ROC", mtm: "MTM", trix: "TRIX", mfi: "MFI", cmf: "CMF", psy: "PSY", industryChange: "行业涨跌占比", industryAmplitude: "行业振幅占比" };
   const indicatorOptions = (groups, names) => groups.map(([label, keys]) => `<optgroup label="${label}">${keys.map(key => `<option value="${key}">${escapeHTML(names[key])}</option>`).join("")}</optgroup>`).join("");
   const mainOptions = indicatorOptions([["均线", ["sma", "ema", "wma", "hma", "dema", "tema"]], ["综合趋势", ["gmma", "bbi", "regression"]], ["价格通道", ["boll", "donchian"]], ["筹码与成本", ["chipCost", "vwma"]]], indicators.overlayNames);
-  const subOptions = indicatorOptions([["价格动量", ["rangeReturn", "changeAmplitude", "macd", "kdj", "rsi", "cci", "wr", "bias", "roc", "mtm", "trix", "psy"]], ["趋势与波动", ["dmi", "atr"]], ["成交量与资金", ["volume", "amount", "obv", "mfi", "cmf"]]], indicators.subNames);
+  const subOptions = indicatorOptions([["价格动量", ["rangeReturn", "changeAmplitude", "macd", "kdj", "rsi", "cci", "wr", "bias", "roc", "mtm", "trix", "psy"]], ["行业占比", ["industryChange", "industryAmplitude"]], ["趋势与波动", ["dmi", "atr"]], ["成交量与资金", ["volume", "amount", "obv", "mfi", "cmf"]]], indicators.subNames);
   const colorLabels = indicators.colorLabelsForPeriod(timeframe);
   chartSettingsRoot.innerHTML = `<section class="panel indicator-preset-section"><div class="section-heading"><h3>指标设置</h3><button class="text-button indicator-reset" type="button" title="恢复默认指标、周期、K线配色和日背景">恢复默认</button></div><div class="chart-settings-body">
     <fieldset><legend>主图指标</legend><div class="indicator-options indicator-strip" role="group" aria-label="主图指标">${Object.keys(mainLabels).map(key =>
@@ -2928,6 +3164,12 @@
         <p class="section-note">按当前K线周期计算，两项独立过滤；≥阈值显示，0表示不过滤。</p>
         <p class="section-note" id="change-amplitude-top-note">Top按当前窗口及已显示时段分别取涨跌前X%，0＜X≤100；边界并列全部保留，再叠加涨跌阈值。振幅独立过滤。</p>
         <button type="button" class="btn change-amplitude-clear">清除过滤</button><p class="change-amplitude-status section-note" role="status" aria-live="polite"></p>
+      </div>
+      <div class="range-return-filter" role="group" aria-label="区间涨跌幅Top过滤" hidden>
+        <div class="change-amplitude-inputs"><label>Top筛选方向<select class="range-return-top-mode" aria-label="区间Top涨跌筛选方向"><option value="off">关闭Top筛选</option><option value="up">仅上涨</option><option value="down">仅下跌</option><option value="both">上涨和下跌</option></select></label>
+        <label>Top X（%）<input class="range-return-top-percent" type="number" min="0" max="100" step="any" required aria-label="区间Top涨跌百分比" aria-describedby="range-return-top-note"></label></div>
+        <p class="section-note" id="range-return-top-note">各区间与当日涨跌分别独立排名，按当前窗口及已显示时段取涨跌前X%，0＜X≤100；数量向上取整，边界并列全部保留。</p>
+        <button type="button" class="btn range-return-clear">清除过滤</button><p class="range-return-status section-note" role="status" aria-live="polite"></p>
       </div>
       <div class="sub-display-options"><label><input type="checkbox" class="sub-reference-enabled">参考线</label><label><input type="checkbox" class="sub-state-enabled">状态提示</label></div></fieldset>
     <button class="text-button parameter-edit" type="button" title="编辑当前周期的指标参数（E）" aria-keyshortcuts="E">设置指标参数</button>
@@ -2970,8 +3212,10 @@
       <p class="record-range-status section-note" role="status" aria-live="polite"></p>
       <p class="section-note">实际最长周期 · 周期越长，背景越高、颜色越深</p><details class="section-note"><summary>背景说明</summary><p>四种信号分别设置最小、最大范围，默认3—480，可设置1—${indicators.recordRangeMax}整数。新高用最高价、新低用最低价严格比较此前K线，日线按交易日，分钟线按根数，周线按周，月线按月。天量、地量用完整交易日成交量严格比较此前日量，所有图表均按交易日计数，分钟图须全天时段完整，周/月图取期末交易日信号。不含当前根或当日，相等不算突破。数字显示实际最长周期，低于下限不显示，达到上限则封顶；使用全部已加载历史，残缺数据切断连续历史，仅显示已验证周期。新高贴主图底部、新低贴顶部；天量、地量均贴副图顶部。价格背景高度按各自比较范围从20px线性增加到主图80%，量能背景仍从副图10%线性增加到50%；达到最大周期封顶，最小与最大周期相同则使用各自最大高度；颜色深度仍随实际周期变化，不透明度为2%—30%。缩放和时段显隐不改变计算。</p></details>
     </div></section>`;
-  let settingsMainSelection = null, settingsSubSelection = null;
+  let settingsMainSelection = null, settingsSubSelection = null, settingsEditedPane = null;
   function renderChartSettings(syncParameters = true) {
+    const changedEditor = settingsEditedPane !== chartSettings.activeSubPane || settingsSubSelection !== chartSettings.subIndicator;
+    settingsEditedPane = chartSettings.activeSubPane;
     renderSubPaneControls(chartSettingsRoot);
     chartSettingsRoot.querySelector(".active-sub-pane").value = chartSettings.activeSubPane;
     for (const heading of chartSettingsRoot.querySelectorAll(".sub-pane-editing, .sub-parameter-heading")) heading.textContent = "正在编辑副图 " + chartSettings.activeSubPane;
@@ -2984,6 +3228,11 @@
     chartSettingsRoot.querySelector(".change-amplitude-top-mode").value = chartSettings.changeAmplitudeTop.mode;
     const topPercent = chartSettingsRoot.querySelector(".change-amplitude-top-percent");
     if (document.activeElement !== topPercent || syncParameters) topPercent.value = chartSettings.changeAmplitudeTop.percent;
+    chartSettingsRoot.querySelector(".range-return-filter").hidden = chartSettings.subIndicator !== "rangeReturn";
+    chartSettingsRoot.querySelector(".range-return-top-mode").value = chartSettings.rangeReturnTop.mode;
+    const rangeTopPercent = chartSettingsRoot.querySelector(".range-return-top-percent");
+    if (document.activeElement !== rangeTopPercent || syncParameters || changedEditor) rangeTopPercent.value = chartSettings.rangeReturnTop.percent;
+    if (syncParameters || changedEditor) chartSettingsRoot.querySelector(".range-return-status").textContent = "";
     chartSettingsRoot.querySelector(".candle-color-select").value = chartSettings.colorMode;
     chartSettingsRoot.querySelector(".cost-settings > summary").textContent = "筹码与成本 · " + (chartSettings.chipSource === "local" ? "本地估算" : "Tushare");
     chartSettingsRoot.querySelector(".chip-source").value = chartSettings.chipSource;
@@ -3093,7 +3342,7 @@
       let candidate = value;
       if (value.subPanes === chartSettings.subPanes && value.activeSubPane === chartSettings.activeSubPane) {
         const patch = {};
-        for (const field of ["subIndicator", "subDisplay", "changeAmplitudeFilter", "changeAmplitudeTop"]) if (value[field] !== chartSettings[field]) patch[field] = value[field];
+        for (const field of ["subIndicator", "subDisplay", "changeAmplitudeFilter", "changeAmplitudeTop", "rangeReturnTop"]) if (value[field] !== chartSettings[field]) patch[field] = value[field];
         if (Object.keys(patch).length) {
           if (patch.subIndicator) patch.visible = true;
           candidate = indicators.updateSubPane(value, value.activeSubPane, patch);
@@ -3170,6 +3419,9 @@
     if (event.target.matches(".change-amplitude-top-mode")) {
       applyChartSettings({ ...chartSettings, changeAmplitudeTop: { ...chartSettings.changeAmplitudeTop, mode: event.target.value } });
     }
+    if (event.target.matches(".range-return-top-mode")) {
+      applyChartSettings({ ...chartSettings, rangeReturnTop: { ...chartSettings.rangeReturnTop, mode: event.target.value } });
+    }
     if (event.target.matches(".event-marker-style")) setMarkerStyle(event.target.value);
     if (event.target.matches(".marker-class-style")) setMarkerStyle(event.target.value, event.target.dataset.markerKind);
     if (event.target.matches(".indicator-event-enabled, .indicator-event-metric, .indicator-event-type, .indicator-event-lookback")) {
@@ -3216,6 +3468,15 @@
     return indicators.normalizeSettings({ ...chartSettings, records: { ...chartSettings.records, priceRanges, volumeRanges } });
   }
   chartSettingsRoot.addEventListener("input", event => {
+    if (event.target.matches(".range-return-top-percent")) {
+      const status = chartSettingsRoot.querySelector(".range-return-status"), percent = event.target.valueAsNumber;
+      if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
+        status.textContent = "Top百分比须为大于0且不超过100的有限数；保留上次有效过滤设置。";
+        return;
+      }
+      if (applyChartSettings({ ...chartSettings, rangeReturnTop: { ...chartSettings.rangeReturnTop, percent } })) status.textContent = "";
+      return;
+    }
     if (event.target.matches(".change-amplitude-top-percent")) {
       const status = chartSettingsRoot.querySelector(".change-amplitude-status"), percent = event.target.valueAsNumber;
       if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
@@ -3242,6 +3503,11 @@
   chartSettingsRoot.addEventListener("click", event => {
     const button = event.target.closest("button");
     if (button?.dataset.toggleSubPane) { toggleSubPane(Number(button.dataset.toggleSubPane)); return; }
+    if (button?.matches(".range-return-clear")) {
+      applyChartSettings({ ...chartSettings, rangeReturnTop: { mode: "off", percent: 10 } });
+      chartSettingsRoot.querySelector(".range-return-top-percent").value = "10";
+      chartSettingsRoot.querySelector(".range-return-status").textContent = "";
+    }
     if (button?.matches(".change-amplitude-clear")) {
       applyChartSettings({ ...chartSettings, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 } });
       for (const input of chartSettingsRoot.querySelectorAll("[data-change-amplitude-threshold]")) input.value = "0";

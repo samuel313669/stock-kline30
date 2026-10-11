@@ -509,6 +509,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       const element = node(shape.tag, { ...shape.attrs, "data-comparison-marker-kind": marker.kind,
         "data-comparison-marker-at": marker.at || marker.date, "data-event-style": marker.style }, layer);
       node("title", {}, element).textContent = marker.title;
+      if (shape.rootMark) node(shape.rootMark.tag, { ...shape.rootMark.attrs, "data-reference-root-date": marker.date }, layer).textContent = shape.rootMark.text;
       if (marker.kind === "stockEvent" && marker.events.length > 1) node("text", { x: options.x + 7,
         y: marker.up ? geo.bottom - 10 : geo.top + 16, fill: marker.color, "font-size": 10 }, layer).textContent = marker.events.length;
       markers.push(marker);

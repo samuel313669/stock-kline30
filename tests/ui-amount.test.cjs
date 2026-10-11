@@ -33,7 +33,7 @@ test('amount selection renders raw bars, synchronized controls, cursor values an
   hit(1).dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
   assert.match($('[data-sub-reading="amount"]').textContent, /成交额 —/);
   hit(3).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  assert.match($('.tooltip').textContent, /成交额 123\.25元/);
+  assert.match($('.sub-information-groups').textContent, /成交额 123\.25元/);
   assert.match($('[data-sub-reading="amount"]').textContent, /成交额 123\.25元/);
   assert.doesNotMatch($('.chart-svg').innerHTML, /NaN|Infinity/);
   $('[data-parameter-group="amount"]').value = '2,4';

@@ -5,6 +5,23 @@ const styles = ['triangle', 'line', 'circle', 'diamond', 'square', 'arrow', 'bar
 const options = { x: 30, y: 60, top: 20, bottom: 120, size: 4, color: '#123456' };
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
 
+test('common-index line roots identify their source and keep the trigger color across direction and 科创 fallback', () => {
+  const marks = { 'sh:000001': '上', 'sz:399001': '深', 'sz:399006': '创', 'sh:000680': '科', 'sh:000688': '科', 'bj:899050': '北' };
+  for (const [boardId, mark] of Object.entries(marks)) for (const change of [-7, 0, 7]) {
+    const shape = indicators.referenceEventShape('line', { ...options, boardId, change, sourceType: 'index' });
+    assert.equal(shape.rootMark.text, mark);
+    assert.equal(shape.rootMark.attrs['data-reference-root-board'], boardId);
+    assert.equal(shape.rootMark.attrs.fill, shape.attrs.stroke);
+    assert.equal(shape.rootMark.attrs.x, shape.attrs.x1);
+    assert.ok(shape.rootMark.attrs.y < shape.attrs.y2 && shape.rootMark.attrs.y > shape.attrs.y2 - 16);
+    for (const style of styles.filter(style => style !== 'line')) {
+      assert.equal(indicators.referenceEventShape(style, { ...options, boardId, change: 7, sourceType: 'index' }).rootMark, undefined);
+    }
+  }
+  assert.equal(indicators.referenceEventShape('line', { ...options, boardId: 'sh:881001', change: 7, sourceType: 'industry' }).rootMark, undefined);
+  assert.equal(indicators.referenceEventShape('line', { ...options, boardId: 'sh:000300', change: 7, sourceType: 'index' }).rootMark, undefined);
+});
+
 test('marker styles share one catalog and accept independent persisted styles without accepting invalid values', () => {
   assert.deepEqual(Object.keys(indicators.markerStyleNames), styles);
   const html = indicators.markerStyleOptions();

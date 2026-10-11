@@ -90,6 +90,14 @@ def group_paths(home):
     return paths + [custom / "blocknew.cfg", custom / "ZXG.blk"] + sorted(custom.glob("*.blk"))
 
 
+def resolve_standard_industry(groups, key):
+    """Prefer the standard industry level, then the deepest available fallback."""
+    matches = [group for group in groups if key in group.get("codes", ())
+               and group["id"] != "industry:unknown" and group["name"] != "未分类"]
+    return min(matches, key=lambda group: ({"行业": 0, "细分行业": 1}.get(group.get("section"), 2),
+                                          -len(group["id"]), group["id"]), default=None)
+
+
 def load_groups(home, stock_rows):
     stocks = {row["key"]: row for row in stock_rows}
     cache, custom = home / "T0002/hq_cache", home / "T0002/blocknew"

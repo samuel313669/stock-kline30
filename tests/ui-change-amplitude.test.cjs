@@ -50,7 +50,7 @@ test('combined indicator renders synchronized controls, directional columns, fla
   await threshold(ui, 'amplitude', 21);
   assert.equal($('[data-sub-amplitude-index="0"]'), null);
   assert.match($('[data-sub-reading="amplitude"]').textContent, /振幅 20\.00%（已过滤）/);
-  assert.match($('.tooltip').textContent, /振幅 20\.00%（已过滤）/);
+  assert.match($('.sub-information-groups').textContent, /振幅.*20\.00%（已过滤）/);
   const path = $('[data-sub-series="amplitude"]').getAttribute('d');
   assert.match(path, /^M/); assert.doesNotMatch(path, /L/, 'isolated hits must not be connected across filtered bars');
   assert.ok($('[data-sub-amplitude-index="3"]'), 'isolated amplitude hits remain visible as points');
@@ -186,7 +186,7 @@ test('top direction filters keep ties, independent amplitude and raw pinned read
   assert.match($('[data-sub-top-summary]').textContent, /上涨Top 10%：显示 20 \/ 30 根 · 边界 \+21\.21%/);
   assert.match($('[data-sub-top-summary]').textContent, /下跌Top 10%：显示 20 \/ 30 根 · 边界 -10\.00%/);
   assert.match($('[data-sub-reading="change"]').textContent, /\+10\.00%（已过滤）/);
-  assert.match($('.tooltip').textContent, /\+10\.00%（已过滤）/);
+  assert.match($('.sub-information-groups').textContent, /\+10\.00%（已过滤）/);
   assert.deepEqual(amplitudeValues(), amplitude);
   await topMode(ui, 'up');
   assert.ok(columns(ui).length && columns(ui).every(index => Number($(`[data-sub-histogram-index="${index}"]`).dataset.subChangeValue) > 0));

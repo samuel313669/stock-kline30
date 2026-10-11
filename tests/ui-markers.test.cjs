@@ -13,6 +13,7 @@ test('marker sources include main markets, concepts and styles with searchable c
   const ui = setup(t, referenceFixture), { $, window } = ui;
   await waitFor(() => $('.marker-status').textContent.includes('个触发日'));
   assert.equal(window.document.querySelectorAll('.marker-main-indices [data-marker-board]').length, 5);
+  assert.deepEqual([...window.document.querySelectorAll('.marker-main-indices [data-marker-index-symbol]')].map(node => node.textContent), ['上', '深', '创', '科', '北']);
   for (const id of ['sh:000001', 'sz:399001', 'bj:899050']) {
     const input = $(`.marker-main-indices [data-marker-board="${id}"]`);
     input.checked = true; input.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -629,6 +630,9 @@ test('merged marker color breaks magnitude ties by index ID and updates reused l
   await waitFor(() => line());
   assert.equal(line().getAttribute('stroke'), '#32ac73');
   assert.match(line().textContent, /线色依据：科创综指 -6.00%/);
+  const root = () => $(`[data-reference-root-date="${dates[2]}"]`);
+  assert.equal(root().textContent, '科'); assert.equal(root().getAttribute('fill'), line().getAttribute('stroke'));
+  assert.equal(root().getAttribute('x'), line().getAttribute('x1'));
   reverse = true;
   $('.marker-refresh').click();
   await waitFor(() => line()?.textContent.includes('科创综指 -6.00% · 振幅 8.00%；创业板指 +6.00%'));
@@ -639,6 +643,16 @@ test('merged marker color breaks magnitude ties by index ID and updates reused l
   await waitFor(() => line()?.getAttribute('stroke') === '#d74456');
   assert.equal(line(), sameLine);
   assert.match(line().textContent, /线色依据：创业板指 \+6.00%/);
+  assert.equal(root().textContent, '创'); assert.equal(root().dataset.referenceRootBoard, 'sz:399006');
+  assert.equal(root().getAttribute('fill'), line().getAttribute('stroke'));
+  $('[data-chart-references="indices"]').click();
+  await waitFor(() => root() === null);
+  assert.equal($('.reference-index-symbols').hidden, true);
+  $('[data-chart-references="indices"]').click(); await waitFor(() => root());
+  $('.reference-marker-style[data-marker-kind="index"]').value = 'triangle';
+  $('.reference-marker-style[data-marker-kind="index"]').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => line()?.tagName.toLowerCase() === 'path');
+  assert.equal(root(), null); assert.equal($('.reference-index-symbols').hidden, true);
   assert.doesNotMatch(line().textContent, /科创综指/);
   assert.deepEqual(ui.errors, []);
 });

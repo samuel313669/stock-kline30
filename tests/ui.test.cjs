@@ -908,7 +908,7 @@ test('daily indicator parameters, isolated timeframe drafts and overrides surviv
   assert.match($('.parameter-source').textContent, /自定义/);
   $('[data-bar-index="79"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.match($('.tooltip').textContent, /MA7/);
-  assert.match($('.tooltip').textContent, /MACD.*96.*208.*72/);
+  assert.match($('.sub-information-groups').textContent, /MACD.*96.*208.*72/);
   for (const [period, value] of [['5', '240,480,960,2880'], ['15', '80,160,320,960'], ['120', '10,20,40,120'], ['week', '1,2,4,12'], ['month', '1,1,1,3'], ['day', '5,10,20,60']]) {
     await switchPeriod(period);
     assert.equal($('.indicator-periods').value, value);

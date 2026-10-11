@@ -47,6 +47,10 @@ test('chart wheel zoom requires Ctrl, resets partial gestures and preserves hori
   wheel(60, { ctrlKey: true });
   await waitFor(() => $('.zoom-size').textContent === '20 / 45 天' && $('.date-slider').value === '10');
   assert.equal(wheel(120, { shiftKey: true }).defaultPrevented, true);
+  await waitFor(() => $('.date-slider').value === '13');
+  assert.equal(wheel(-120, { shiftKey: true }).defaultPrevented, true);
+  await waitFor(() => $('.date-slider').value === '10');
+  assert.equal(wheel(0, { deltaX: 120 }).defaultPrevented, true);
   await waitFor(() => $('.date-slider').value === '12');
   assert.equal(wheel(0, { deltaX: -120 }).defaultPrevented, true);
   await waitFor(() => $('.date-slider').value === '10');
