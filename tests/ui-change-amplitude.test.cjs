@@ -170,7 +170,9 @@ const columns = ui => [...ui.window.document.querySelectorAll('[data-sub-change-
 test('top direction filters keep ties, independent amplitude and raw pinned readings while reusing calculations', async t => {
   const ui = setup(t, fixture, null), { $, window } = ui;
   await waitFor(() => ready($)); await choose($);
-  const amplitudeValues = () => [...window.document.querySelectorAll('[data-sub-amplitude-value]')].map(node => Number(node.dataset.subAmplitudeValue));
+  const amplitudeValues = () => [...window.document.querySelectorAll('[data-sub-amplitude-value]')]
+    .sort((a, b) => Number(a.dataset.subAmplitudeIndex) - Number(b.dataset.subAmplitudeIndex))
+    .map(node => Number(node.dataset.subAmplitudeValue));
   const amplitude = amplitudeValues(), reads = ui.requests.length;
   const calculate = window.KlineIndicators.calculate;
   let calculations = 0;

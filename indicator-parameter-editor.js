@@ -1,37 +1,40 @@
-/* Parameter drafts belong to one indicator group and one target timeframe. */
+/* Parameter drafts belong to an editor context, indicator group and target timeframe. */
 (() => {
   "use strict";
-  window.createIndicatorParameterEditor = ({ root, getSettings, getPeriod, getGroups, getGroupPeriod, onApply, onStatus }) => {
+  window.createIndicatorParameterEditor = ({ root, getSettings, getPeriod, getGroups, getGroupPeriod, getContext = () => "", getLabel, onApply, onStatus }) => {
     const p = window.KlineIndicatorParameters, drafts = new Map();
     let target = "current", lastPeriod = getPeriod(), signature = "";
     const targetPeriod = () => target === "daily" ? "day" : getPeriod();
     const groups = () => getGroups ? getGroups() : [...new Set([...getSettings().overlays, getSettings().subIndicator].map(p.groupFor).filter(Boolean))];
     const editingPeriod = group => target === "daily" ? "day" : getGroupPeriod?.(group) || getPeriod();
-    const draftKey = group => editingPeriod(group) + ":" + group;
+    const draftKey = group => getContext() + ":" + editingPeriod(group) + ":" + group;
     const readDraft = group => Object.fromEntries([...root.querySelectorAll(`[data-parameter-group="${group}"]`)].map(input => [input.dataset.parameterField, input.value]));
     function forgetDrafts(period) {
-      for (const key of drafts.keys()) if (!period || key.startsWith(period + ":")) drafts.delete(key);
+      for (const key of drafts.keys()) if (key.startsWith(getContext() + ":") && (!period || key.startsWith(getContext() + ":" + period + ":"))) drafts.delete(key);
       signature = "";
     }
     function render() {
       const period = getPeriod();
       if (period !== lastPeriod) { target = "current"; lastPeriod = period; }
       const settings = getSettings(), selected = groups(), editing = targetPeriod(), daily = target === "daily" || (!getGroupPeriod && editing === "day");
+      if (!selected.length) {
+        root.innerHTML = '<p class="section-note parameter-empty">当前编辑区没有带周期参数的指标。</p>'; signature = ""; return;
+      }
       const values = Object.fromEntries(selected.map(group => [group, p.resolveParameters(settings, editingPeriod(group))[group]]));
       const hasOverrides = selected.some(group => settings.periodOverrides[editingPeriod(group)]?.[group]);
-      const next = JSON.stringify([period, target, selected, values, settings.periodOverrides]);
+      const next = JSON.stringify([getContext(), period, target, selected, values, settings.periodOverrides]);
       if (signature === next) return;
       signature = next;
       root.innerHTML = `<div class="parameter-targets" role="group" aria-label="参数编辑范围">
         <button type="button" class="btn" data-parameter-target="current" aria-pressed="${target === "current"}">当前周期 · ${p.periodNames[period]}</button>
         <button type="button" class="btn" data-parameter-target="daily" aria-pressed="${target === "daily"}" ${period === "day" && !selected.some(group => (getGroupPeriod?.(group) || period) !== "day") ? "hidden" : ""}>日线基准</button></div>
-        <p class="section-note indicator-timeframe-note">${daily ? "日线基准，单位为根。应用后清除所有周期的自定义参数，并重新换算全部主副图指标。" : getGroupPeriod ? "各组使用下方标注的实际周期，周期单位为根。应用后保留其他周期的自定义参数。" : p.periodNames[period] + "参数，单位为根。自定义值仅用于当前周期；其他周期继续使用各自的设置。"}</p>
+        <p class="section-note indicator-timeframe-note">${daily ? "日线基准，单位为根。应用后清除本编辑区的周期覆盖，并重新换算。" : getGroupPeriod ? "各组使用下方标注的实际周期，周期单位为根。应用后保留其他周期的自定义参数。" : p.periodNames[period] + "参数，单位为根。自定义值仅用于当前周期；其他周期继续使用各自的设置。"}</p>
         <div class="parameter-groups">${selected.map(group => {
           const definition = p.definitions[group], groupEditing = editingPeriod(group), custom = !!settings.periodOverrides[groupEditing]?.[group];
           return `<fieldset class="parameter-group" data-parameter-section="${group}"><legend>${definition.label}</legend>
             ${definition.note ? `<p class="section-note parameter-rule-note">${definition.note}</p>` : ""}
             ${group === p.groupFor(settings.subIndicator) ? '<button type="button" class="text-button parameter-preset" data-parameter-preset="' + group + '">填入常用组合</button>' : ""}
-            <p class="section-note parameter-source">${daily ? "日线基准" : (definition.reference ? "参考" : "主图") + p.periodNames[groupEditing] + " · " + (custom ? "自定义" : "自动按日线基准换算")}</p>
+            <p class="section-note parameter-source">${daily ? "日线基准" : (getLabel?.() || (definition.reference ? "参考" : "主图")) + p.periodNames[groupEditing] + " · " + (custom ? "自定义" : "自动按日线基准换算")}</p>
             <div class="indicator-parameters">${Object.entries(definition.fields).map(([key, info]) => `<label class="${Array.isArray(info.value) ? "parameter-array" : ""}">${info.label}
               <input class="${info.className || ""}" data-parameter-group="${group}" data-parameter-field="${key}"
                 type="${Array.isArray(info.value) ? "text" : "number"}" ${Array.isArray(info.value) ? 'inputmode="text"' : `min="${info.minimum}" max="${info.type === "number" ? info.maximum : groupEditing === "day" ? 250 : 12000}" step="${info.step || 1}"`}
@@ -107,6 +110,6 @@
         }
       }
     });
-    return { render, suspend() { root.replaceChildren(); signature = ""; }, discardDrafts() { forgetDrafts(); render(); }, editCurrent() { target = "current"; render(); } };
+    return { render, suspend() { root.replaceChildren(); signature = ""; }, discardDrafts() { drafts.clear(); signature = ""; render(); }, editCurrent() { target = "current"; render(); } };
   };
 })();

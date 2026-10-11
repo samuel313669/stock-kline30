@@ -42,7 +42,7 @@ test('amount selection renders raw bars, synchronized controls, cursor values an
   const preferences = savedPreferences(ui);
   const settings = JSON.parse(preferences['kline30.chart-indicators.v3']);
   assert.equal(settings.subIndicator, 'amount');
-  assert.deepEqual(settings.periodOverrides['30'].amount.periods, [2, 4]);
+  assert.deepEqual(settings.subPanes[settings.activeSubPane - 1].periodOverrides['30'].amount.periods, [2, 4]);
   assert.deepEqual(settings.periodOverrides['30'].volume.periods, [5, 10, 20]);
   assert.equal(ui.requests.length, reads);
   $('.scheme-name').value = '成交额方案';

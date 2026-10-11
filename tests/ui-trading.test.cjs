@@ -1106,7 +1106,12 @@ test('comparison zoom, wheel anchoring, drag, keyboard panning and reset preserv
   $('[data-comparison-zoom="in"]').click(); assert.equal(count(), 80); assert.match($('.trading-comparison-window').textContent, /80 \/ 120根/);
   svg.dispatchEvent(new window.MouseEvent('pointermove', { clientX: 900, clientY: 100, bubbles: true }));
   const dateBefore = $('.trading-comparison-reading').textContent;
-  const wheel = new window.WheelEvent('wheel', { deltaY: -160, clientX: 900, clientY: 100, bubbles: true, cancelable: true });
+  for (const deltaMode of [0, 1, 2]) {
+    const scroll = new window.WheelEvent('wheel', { deltaY: -160, deltaMode, clientX: 900, clientY: 100, bubbles: true, cancelable: true });
+    svg.dispatchEvent(scroll); assert.equal(scroll.defaultPrevented, false);
+  }
+  assert.equal(count(), 80); assert.equal($('.trading-comparison-reading').textContent, dateBefore);
+  const wheel = new window.WheelEvent('wheel', { ctrlKey: true, deltaY: -160, clientX: 900, clientY: 100, bubbles: true, cancelable: true });
   svg.dispatchEvent(wheel); assert.equal(wheel.defaultPrevented, true);
   await waitFor(() => count() < 80);
   assert.equal($('.trading-comparison-reading').textContent, dateBefore);

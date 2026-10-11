@@ -4,7 +4,12 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const indicators = require('../chart-indicators.js');
 const indicatorParameters = require('../indicator-parameters.js');
-const currentBarDefaults = () => ({ 'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(), periodOverrides: { '30': indicatorParameters.defaults() } }) });
+// Preserve the old single-volume fixture; multi-pane tests provide explicit v4 settings.
+const legacyChartDefaults = () => {
+  const { subPanes, activeSubPane, ...settings } = indicators.defaults();
+  return { ...settings, version: 3, subIndicator: 'volume' };
+};
+const currentBarDefaults = () => ({ 'kline30.chart-indicators.v3': JSON.stringify({ ...legacyChartDefaults(), periodOverrides: { '30': indicatorParameters.defaults() } }) });
 
 function allTimeframesFixture(req) {
   if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
@@ -43,7 +48,7 @@ async function waitFor(check, message = 'UI did not settle', timeout = 10000) {
 
 function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:399006', 'sh:000680'], thresholds: {
   up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 }
-} }, savedStorage = {}, { initialStrategyRun = false } = {}) {
+} }, savedStorage = {}, { initialStrategyRun = false, freshChart = false } = {}) {
   const dom = new JSDOM(fs.readFileSync(path.join(project, 'index.html'), 'utf8'), {
     url: 'http://127.0.0.1:8765', runScripts: 'outside-only', pretendToBeVisual: true
   });
@@ -52,6 +57,10 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
   window.innerWidth = 1440;
   // Existing chart tests isolate their own feature; event tests explicitly enable announcements.
   window.localStorage.setItem('kline30.stock-event-markers.v1', JSON.stringify({ enabled: false, up: true, down: true }));
+  // Most existing feature tests exercise an upgraded single-volume chart.
+  if (!freshChart && !Object.keys(savedStorage).some(key => key.startsWith('kline30.chart-indicators.'))) {
+    window.localStorage.setItem('kline30.chart-indicators.v3', JSON.stringify(legacyChartDefaults()));
+  }
   if (markerSettings) window.localStorage.setItem('kline30.chart-reference-markers.v1', JSON.stringify(markerSettings));
   for (const [key, value] of Object.entries(savedStorage)) window.localStorage.setItem(key, value);
   window.addEventListener('error', event => errors.push(event.error || event.message));

@@ -1,0 +1,62 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const indicators = require('../chart-indicators.js');
+const parameters = require('../indicator-parameters.js');
+
+test('nine defaults have stable numbers, independent objects and only amount visible', () => {
+  const settings = indicators.defaults();
+  assert.deepEqual(settings.subPanes.map(pane => pane.subIndicator),
+    ['amount', 'changeAmplitude', 'rangeReturn', 'volume', 'macd', 'kdj', 'rsi', 'cci', 'obv']);
+  assert.deepEqual(settings.subPanes.map(pane => pane.visible), [true, ...Array(8).fill(false)]);
+  assert.equal(settings.activeSubPane, 1);
+  settings.subPanes[0].dailyParameters.macd.fast = 3;
+  assert.equal(settings.subPanes[4].dailyParameters.macd.fast, 12);
+  assert.equal(settings.dailyParameters.macd.fast, 12);
+});
+
+test('legacy settings migrate to the matching number or nine and retain all applied configuration', () => {
+  for (const [kind, number] of [['volume', 4], ['rsi', 7], ['psy', 9]]) {
+    const old = { ...indicators.defaults(), version: 3, subIndicator: kind,
+      periodOverrides: { '30': { macd: { fast: 8, slow: 20, signal: 5 } } },
+      subDisplay: { references: false, states: true }, changeAmplitudeFilter: { change: 3, amplitude: 2 },
+      changeAmplitudeTop: { mode: 'both', percent: 15 } };
+    delete old.subPanes; delete old.activeSubPane;
+    const snapshot = JSON.stringify(old), settings = indicators.normalizeSettings(old);
+    assert.equal(settings.activeSubPane, number);
+    assert.equal(settings.subPanes[number - 1].subIndicator, kind);
+    assert.deepEqual(settings.subPanes[number - 1].periodOverrides, old.periodOverrides);
+    assert.deepEqual(settings.subPanes[number - 1].subDisplay, old.subDisplay);
+    assert.deepEqual(settings.subPanes[number - 1].changeAmplitudeFilter, old.changeAmplitudeFilter);
+    assert.deepEqual(settings.subPanes[number - 1].changeAmplitudeTop, old.changeAmplitudeTop);
+    assert.equal(settings.subPanes.filter(pane => pane.visible).length, 1);
+    assert.equal(JSON.stringify(old), snapshot);
+  }
+});
+
+test('all-hidden roundtrip preserves duplicate indicators, parameters and active editor', () => {
+  let settings = indicators.defaults();
+  settings = indicators.updateSubPane(settings, 6, { subIndicator: 'macd', dailyParameters:
+    { ...parameters.defaults(), macd: { fast: 3, slow: 8, signal: 4 } } });
+  settings = indicators.activateSubPane(settings, 6);
+  settings.subPanes.forEach(pane => { pane.visible = false; });
+  assert.deepEqual(indicators.normalizeSettings(JSON.parse(JSON.stringify(settings))), indicators.normalizeSettings(settings));
+  assert.throws(() => indicators.normalizeSettings({ ...settings, subPanes: settings.subPanes.slice(1) }), /固定9/);
+  assert.throws(() => indicators.normalizeSettings({ ...settings, activeSubPane: 10 }), /1—9/);
+});
+
+test('calculateSub isolates duplicate MACD periods, conversion and warmup while legacy calculate still works', () => {
+  const bars = Array.from({ length: 160 }, (_, i) => ({ c: 20 + Math.sin(i / 4) * 3 + i / 10,
+    h: 24 + i / 10, l: 16 + i / 10, o: 20 + i / 10, v: 100, date: '2026-01-01', time: '15:00' }));
+  const settings = indicators.defaults(), a = settings.subPanes[4];
+  const b = indicators.normalizeSubPane({ ...a, dailyParameters: { ...a.dailyParameters, macd: { fast: 3, slow: 8, signal: 4 } } });
+  const snapshot = JSON.stringify(a);
+  for (const period of ['day', '30', 'week', 'month']) {
+    const actual = indicators.calculateSub(bars, b, { period });
+    const expected = indicators.calculate(bars, { ...settings, ...b }, { period }).sub;
+    assert.deepEqual(actual, expected);
+    if (period !== 'month') assert.notDeepEqual(actual.lines[0].values, indicators.calculateSub(bars, a, { period }).lines[0].values);
+    assert.deepEqual(indicators.calculateSub(bars.slice(0, 90), b, { period }).lines[0].values, actual.lines[0].values.slice(0, 90));
+  }
+  assert.equal(JSON.stringify(a), snapshot);
+  assert.equal(indicators.calculateMain(bars, settings).sub, null);
+});

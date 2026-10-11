@@ -95,7 +95,7 @@ test('range return reference lines span every ten percent, expand for large retu
   const referenceValues = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50];
   const preferences = {
     'kline30.page-preferences.v1': JSON.stringify({ version: 1, year, stock: '000001', adjustment: 'none', period: 'day' }),
-    'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(), subIndicator: 'rangeReturn', records: { ...indicators.defaults().records, enabled: false } })
+    'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(), version: 3, subIndicator: 'rangeReturn', records: { ...indicators.defaults().records, enabled: false } })
   };
   const fixture = req => req.route === '/api/stocks/000001' ? jsonResponse({ ...stocks[0],
     bars: [10.5, 16.5, 2.5].map((close, i) => [dates[i], '15:00', close, close + .1, close - .1, close, 100]),
@@ -155,7 +155,7 @@ test('range return reference lines span every ten percent, expand for large retu
 test('daily return columns show before lookbacks warm up, scale correctly and leave absent yesterday closes empty', async t => {
   const preferences = {
     'kline30.page-preferences.v1': JSON.stringify({ version: 1, stock: '000001', adjustment: 'none', period: 'day' }),
-    'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(), subIndicator: 'rangeReturn' })
+    'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(), version: 3, subIndicator: 'rangeReturn' })
   };
   const fixture = baseline => req => req.route === '/api/stocks/000001' ? jsonResponse({ ...stocks[0],
     bars: [[dates[0], '15:00', 11, 13, 10, 12, 100]], previousCloses: baseline ? { [dates[0]]: { date: `${year}-01-02`, close: baseline } } : {},
@@ -198,7 +198,7 @@ test('range return periods and choice persist through timeframe overrides, schem
   $('.indicator-return-periods').value = '3,6,12,24'; $('.indicator-apply').click();
   await waitFor(() => $('[data-sub-histogram-series="rangeReturn12"]'));
   const current = () => JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3'));
-  assert.deepEqual(current().periodOverrides['30'].rangeReturn.periods, [3, 6, 12, 24]);
+  assert.deepEqual(current().subPanes[current().activeSubPane - 1].periodOverrides['30'].rangeReturn.periods, [3, 6, 12, 24]);
   await switchPeriod('day');
   assert.equal($('.indicator-return-periods').value, '5,9,20,30');
   await switchPeriod('week');
@@ -622,8 +622,8 @@ test('candles split at yesterday while volume colors follow prior close and holl
   const hits = [...window.document.querySelectorAll('.chart-svg [data-bar-index]')];
   const expected = ['#bd273c', '#238956', '#bd273c', '#bd273c', '#91a1b8', '#91a1b8', '#bd273c', '#91a1b8'];
   const hollow = new Set([1, 2, 5, 6, 7]);
-  const parts = hit => ({ volume: hit.previousElementSibling, body: hit.previousElementSibling.previousElementSibling,
-    wick: hit.previousElementSibling.previousElementSibling.previousElementSibling });
+  const parts = hit => ({ volume: $(`[data-volume-bar-index="${hit.dataset.barIndex}"]`), body: $(`[data-candle-body-index="${hit.dataset.barIndex}"]`),
+    wick: $(`[data-candle-wick-index="${hit.dataset.barIndex}"]`) });
   let gradient = $('.chart-svg linearGradient');
   assert.equal(gradient.getAttribute('gradientUnits'), 'userSpaceOnUse');
   const stops = [...gradient.children];
@@ -665,7 +665,7 @@ test('candles split at yesterday while volume colors follow prior close and holl
   await waitFor(() => $('.chart-svg').querySelectorAll('[data-bar-index]').length === 1);
   $('.first-window').click();
   await waitFor(() => $('.chart-svg').querySelectorAll('[data-bar-index]').length === 7);
-  assert.equal($('.chart-svg [data-bar-index]').previousElementSibling.getAttribute('fill'), expected[0]);
+  assert.equal($('[data-volume-bar-index="0"]').getAttribute('fill'), expected[0]);
   const gradientId = gradient.id;
   gradient = $('.chart-svg linearGradient');
   assert.equal(gradient.id, gradientId);
@@ -748,7 +748,7 @@ test('color depth increases with absolute return and stays fixed when zooming', 
   }))) : null);
   const { $, window } = ui;
   await waitFor(() => $('.chart-svg [data-bar-index]'));
-  const colors = () => [...window.document.querySelectorAll('.chart-svg [data-date="' + dates[1] + '"]')].map(hit => hit.previousElementSibling.getAttribute('fill'));
+  const colors = () => [...window.document.querySelectorAll('.chart-svg [data-date="' + dates[1] + '"]')].map(hit => $(`[data-volume-bar-index="${hit.dataset.barIndex}"]`).getAttribute('fill'));
   const before = colors();
   const colorStop = () => window.document.querySelector(`.chart-svg linearGradient[id$="${dates[1]}"] [data-return-pct="10"]`);
   const beforeOffset = colorStop().getAttribute('offset'), beforeStopColor = colorStop().getAttribute('stop-color');
@@ -820,9 +820,9 @@ test('legacy v2 oscillator settings migrate unchanged and common combinations ed
   const { $, window } = ui;
   await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('[data-sub-series="rsi23"]'));
   const settings = () => JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3'));
-  assert.equal(settings().version, 3);
+  assert.equal(settings().version, 4);
   assert.deepEqual(settings().dailyParameters.rsi.periods, [14]);
-  assert.deepEqual(settings().periodOverrides['30'].rsi.periods, [23]);
+  assert.deepEqual(settings().subPanes[6].periodOverrides['30'].rsi.periods, [23]);
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v2'), snapshot);
   $('.sub-parameter-edit').click(); assert.equal($('.indicator-advanced').open, true);
   $('.indicator-periods').value = '8,16'; $('.indicator-periods').dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -838,7 +838,10 @@ test('legacy v2 oscillator settings migrate unchanged and common combinations ed
   $('.sub-parameter-edit').click(); assert.equal(rsi().value, '48,96,192');
   rsi().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await waitFor(() => $('[data-sub-series="rsi48"]'));
-  assert.deepEqual(settings().periodOverrides['30'].rsi.periods, [48, 96, 192]);
+  assert.deepEqual(settings().subPanes[6].periodOverrides['30'].rsi.periods, [48, 96, 192]);
+  assert.equal(settings().periodOverrides['30'].ma, undefined);
+  assert.equal($('.indicator-periods').value, '8,16');
+  $('.main-parameter-editor .indicator-apply').click();
   assert.deepEqual(settings().periodOverrides['30'].ma.periods, [8, 16]);
   assert.deepEqual(settings().dailyParameters.rsi.periods, [14]);
   $('.chart-period-button[data-period="day"]').click();
@@ -977,12 +980,12 @@ test('indicator buttons handle keyboard focus without moving the stock or cursor
   $('.indicator-apply').click(); await waitFor(() => $('[data-main-indicator="wma3"]'));
   assert.equal(window.document.querySelectorAll('[data-main-indicator]').length, 2);
   $('.indicator-reset').click();
-  await waitFor(() => $('.indicator-legend').hidden && $('[data-sub-indicator]').dataset.subIndicator === 'volume');
+  await waitFor(() => $('.indicator-legend').hidden && $('[data-sub-indicator]').dataset.subIndicator === 'amount');
   assert.equal($('.main-indicator-button[aria-pressed="true"]').dataset.mainMode, 'none');
   assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'previousClose');
   assert.equal($('.indicator-periods'), null);
   assert.equal($('.parameter-empty').hidden, true);
-  assert.ok($('[data-parameter-group="volume"]'));
+  assert.ok($('[data-parameter-group="amount"]'));
   assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads);
   assert.deepEqual(ui.errors, []);
 });

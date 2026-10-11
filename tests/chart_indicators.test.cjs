@@ -115,7 +115,7 @@ test('daily return uses the exact yesterday close at every timeframe without war
 
 test('volume and OBV averages use observed values, include the current candle and warm up again after invalid data', () => {
   const bars = [candle(10, 10), candle(11, 20), candle(12, 30), candle(13, 40)];
-  const settings = indicators.defaults();
+  const settings = { ...indicators.defaults(), subIndicator: 'volume' };
   settings.dailyParameters.volume.periods = [2, 3]; settings.dailyParameters.obv.signal = 2;
   const volume = indicators.calculate(bars, settings, { period: 'day' }).sub;
   assert.deepEqual(volume.lines[0].values, [null, 15, 25, 35]);

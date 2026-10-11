@@ -96,7 +96,7 @@
           <div id="primary-tools" role="tabpanel" aria-labelledby="tool-tab-primary">
           <div class="data-toolbar"><div><label for="adjustment">复权</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 自选</button></div><button id="resume-chart-shortcuts" class="text-button" type="button" aria-controls="app" title="启用快捷键并返回图表">键盘控制：已开启</button></div>
           <section id="chart-indicators" class="chart-settings" aria-label="图表指标与配色"></section>
-          <section id="comparison-help" class="comparison-help" hidden><h3>列表股票同图对比</h3><p class="section-note">比较左侧筛选范围的全部股票，包含所有分页。全市场搜索只改变左侧结果；选中范围外股票后加入对比。清空搜索保留新增股票，切换分类、分组或市场筛选时清空新增股票。起点缺行情或复权因子不足会在覆盖明细中说明。</p><p class="section-note">周期和时间范围按钮与行情分析一致；拖动日期滑块或使用最早、前移、后移和最新窗口按钮调整日期。</p><p class="section-note">滚轮以鼠标位置为中心缩放；手机双指张开放大、捏合缩小。连续手势结束后同步行情窗口并更新统一0%起点。也可点击“放大／缩小”，双击图形或点击“全区间”恢复全部已载入行情。</p><p class="section-note">左右拖动平移；Shift＋左右键平移，上下键或＋／－键缩放。</p><p class="section-note">点击“标记设置”配置指数、行业和统计标记，竖线、箭头等样式与行情图同步。“图表信息”显示所选股票的开高低收、成交量和涨跌幅；悬停查看，点击或左右键固定时间点，Esc取消固定。</p></section>
+          <section id="comparison-help" class="comparison-help" hidden><h3>列表股票同图对比</h3><p class="section-note">比较左侧筛选范围的全部股票，包含所有分页。全市场搜索只改变左侧结果；选中范围外股票后加入对比。清空搜索保留新增股票，切换分类、分组或市场筛选时清空新增股票。起点缺行情或复权因子不足会在覆盖明细中说明。</p><p class="section-note">周期和时间范围按钮与行情分析一致；拖动日期滑块或使用最早、前移、后移和最新窗口按钮调整日期。</p><p class="section-note">按住Ctrl并滚动鼠标滚轮，以鼠标位置为中心缩放；普通滚轮滚动页面；手机双指张开放大、捏合缩小。连续手势结束后同步行情窗口并更新统一0%起点。也可点击“放大／缩小”，双击图形或点击“全区间”恢复全部已载入行情。</p><p class="section-note">左右拖动平移；Shift＋左右键平移，上下键或＋／－键缩放。</p><p class="section-note">点击“标记设置”配置指数、行业和统计标记，竖线、箭头等样式与行情图同步。“图表信息”显示所选股票的开高低收、成交量和涨跌幅；悬停查看，点击或左右键固定时间点，Esc取消固定。</p></section>
           <section id="trading-settings" class="panel" aria-label="交易策略配置" hidden></section>
           <details class="panel research-panel"><summary>研究方案</summary><section id="research-tools" class="research-toolbar" aria-label="研究方案"></section></details>
           <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
@@ -144,11 +144,12 @@
         <div><dt><kbd>/</kbd> / <kbd>R</kbd></dt><dd>搜索排名 / 刷新全市场统计</dd></div>
       </dl></section>
       <section><h3>个股图表 · 指标与显示</h3><dl class="shortcut-list">
-        <div><dt><kbd>M</kbd> / <kbd>I</kbd></dt><dd>循环主图单指标 / 副图指标</dd></div>
+        <div><dt><kbd>M</kbd> / <kbd>I</kbd></dt><dd>循环主图单指标 / 当前编辑副图指标</dd></div>
+        <div><dt><kbd>Alt</kbd> + <kbd>1</kbd>～<kbd>9</kbd></dt><dd>切换对应编号副图显隐；编号固定，允许全部隐藏，不改变编辑目标</dd></div>
         <div><dt><kbd>C</kbd></dt><dd>循环K线配色</dd></div>
         <div><dt><kbd>Shift</kbd> + <kbd>M</kbd> / <kbd>I</kbd> / <kbd>C</kbd></dt><dd>反向循环对应指标或配色</dd></div>
         <div><dt><kbd>E</kbd></dt><dd>展开右侧设置并编辑当前周期的指标参数；Enter应用，Esc退出编辑</dd></div>
-        <div><dt><kbd>B</kbd> / <kbd>Shift</kbd> + <kbd>B</kbd></dt><dd>副图切到区间涨幅 / 成交量，保留参数及主图叠加</dd></div>
+        <div><dt><kbd>B</kbd> / <kbd>Shift</kbd> + <kbd>B</kbd></dt><dd>当前编辑副图切到区间涨幅 / 成交量并显示，保留参数及主图叠加</dd></div>
         <div><dt><kbd>P</kbd> / <kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>向后 / 向前切换窗口分析：每日涨跌、价格缺口、时段统计</dd></div>
         <div><dt><kbd>D</kbd></dt><dd>显示 / 隐藏日背景</dd></div>
         <div><dt><kbd>F</kbd></dt><dd>加入 / 移出自选</dd></div>

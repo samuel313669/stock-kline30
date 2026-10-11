@@ -505,6 +505,14 @@ h1 { font-size: 21px; font-weight: 600; }
 .chart-settings-body details p { margin-top: 8px; }
 .indicator-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 20px 0; font: 11px "Consolas", "Microsoft YaHei", monospace; }
 .sub-indicator-legend { display: block; padding: 8px 20px 4px; color: var(--muted); }
+.sub-pane-switches { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+.chart-settings-body .sub-pane-switches { padding: 8px 0; }
+.sub-pane-switches .btn { padding: 5px 8px; font-size: 11px; }
+.sub-pane-switches .btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.sub-legend-title, [data-edit-sub-pane] { cursor: pointer; }
+[data-edit-sub-pane]:focus-visible { outline: 2px solid var(--accent); }
+.sub-indicator-legends .sub-indicator-legend { border-top: 1px solid var(--border); }
+@media (max-width: 620px) { .sub-pane-switches .btn { min-height: 44px; } }
 .sub-legend-heading, .sub-legend-values, .sub-display-options { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
 .sub-legend-title { color: var(--text); overflow-wrap: anywhere; }
 .sub-legend-date { font-size: 10px; }
@@ -1002,7 +1010,7 @@ body[data-workspace-view="trading"] .stock-view .chart-panel { margin-bottom: 0;
 .chart-key .chart-legend { position: absolute; top: 100%; right: 8px; z-index: 3; padding: 14px; width: min(420px, calc(100% - 16px)); border: 1px solid #426895; border-radius: 6px; background: var(--panel2); }
 .chart-main-shortcuts .text-button { font-size: 11px; padding: 5px; }
 .chart-wrap { margin-top: 6px; }
-.sub-chart-toolbar { position: absolute; left: 190px; right: 4px; z-index: 1; pointer-events: auto; }
+.sub-chart-toolbar { position: static; margin: 6px 0; z-index: 1; pointer-events: auto; }
 .sub-chart-toolbar > * { flex: none; }
 .sub-chart-toolbar .btn { min-height: 25px; padding: 3px 8px; font-size: 10px; background: var(--panel); white-space: nowrap; }
 .workspace-tools .indicator-options.indicator-strip .btn { min-width: auto; }

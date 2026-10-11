@@ -67,12 +67,12 @@
   const indicators = window.KlineIndicators;
   const indicatorParameters = window.KlineIndicatorParameters;
   const INDICATORS_KEY = "kline30.chart-indicators.v3";
-  let chartSettings = indicators.defaults();
+  let chartSettings = indicators.normalizeSettings(indicators.defaults());
   for (const key of [INDICATORS_KEY, "kline30.chart-indicators.v2", "kline30.chart-indicators.v1"]) {
     try {
       const savedIndicators = JSON.parse(localStorage.getItem(key));
       if (!savedIndicators) continue;
-      chartSettings = indicators.normalizeSettings(savedIndicators);
+      chartSettings = indicators.activateSubPane(indicators.normalizeSettings(savedIndicators));
       if (key !== INDICATORS_KEY) try { localStorage.setItem(INDICATORS_KEY, JSON.stringify(chartSettings)); } catch { /* Use the migrated settings in memory. */ }
       break;
     } catch { /* Try legacy preferences before using the standard chart. */ }
@@ -1070,7 +1070,8 @@
       if (bound) bound.end = index + 1; else dateBounds.set(bar.date, { start: index, end: index + 1 });
     });
     const chartNodes = new Map();
-    let indicatorKey = null, indicatorData = null, displaySub = null, eventKey = null, eventData = null;
+    let indicatorKey = null, indicatorData = null, displaySubs = [], eventKey = null, eventData = null;
+    const subCache = new Map();
     let tradingResult = null;
     let tradingDisplay = { points: true, returns: true };
     let lastWindowKey = null, windowSlotStats = new Map();
@@ -1110,7 +1111,7 @@
         <div class="indicator-legend" aria-label="叠加指标图例" hidden></div>
         <div class="record-legend" aria-label="新高新低与量能背景图例" hidden></div><p class="period-notice section-note" ${stock.meta?.periodNotice || stock.meta?.historyNotice || (period === "day" && dates.length < 480) ? "" : "hidden"}>${escapeHTML(stock.meta?.periodNotice || stock.meta?.historyNotice || (period === "day" && dates.length < 480 ? "本地历史不足480日，显示已有" + dates.length + "个交易日。" : ""))}</p>
         <div class="chart-statistics-summary" data-chart-statistics-summary aria-label="当前K线统计信息" hidden></div>
-        <div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="左右方向键移动K线游标，Ctrl或Command加左右键快移10根，再加Shift快移50根；Ctrl或Command加Home和End定位首末K线；方括号切换同一时段的前后交易日；Shift加左右键平移日期窗口" aria-keyshortcuts="ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight Meta+ArrowLeft Meta+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Control+Home Control+End Meta+Home Meta+End [ ] Shift+ArrowLeft Shift+ArrowRight Escape"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}${periodLabel}K线与成交量"></svg></div><div class="sub-chart-toolbar indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-sub="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div><div class="tooltip"></div></div>
+        <div class="sub-pane-switches" role="group" aria-label="副图显隐（Alt+1～9）"></div><div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="左右方向键移动K线游标，Ctrl或Command加左右键快移10根，再加Shift快移50根；Ctrl或Command加Home和End定位首末K线；方括号切换同一时段的前后交易日；Shift加左右键平移日期窗口" aria-keyshortcuts="ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight Meta+ArrowLeft Meta+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Control+Home Control+End Meta+Home Meta+End [ ] Shift+ArrowLeft Shift+ArrowRight Escape"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}${periodLabel}K线与成交量"></svg></div><div class="sub-chart-toolbar indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-sub="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div><div class="tooltip"></div></div>
         <div class="sub-indicator-legend indicator-legend" aria-label="副图指标图例">
           <div class="sub-legend-heading"><b class="sub-legend-title"></b><span class="sub-legend-date"></span><div class="sub-legend-actions">
             <button type="button" class="btn sub-parameter-edit" title="设置当前指标参数（E）">参数</button>
@@ -1325,12 +1326,15 @@
     const onFullscreenChange = () => { if (app.querySelector(".stock-view") === card) { mountInformation(); scheduleRender(); } };
     document.addEventListener("fullscreenchange", onFullscreenChange);
     card.addEventListener("click", event => {
+      const title = event.target.closest("[data-edit-sub-pane]");
+      if (title && app.getAttribute("aria-busy") !== "true") { selectSubPane(Number(title.dataset.editSubPane)); return; }
       const button = event.target.closest("button"); if (!button || app.getAttribute("aria-busy") === "true") return;
       if (button.dataset.chartOverlay) {
         const key = button.dataset.chartOverlay;
         applyChartSettings({ ...chartSettings, overlays: key === "none" ? [] : chartSettings.overlays.includes(key) ? chartSettings.overlays.filter(value => value !== key) : [...chartSettings.overlays, key] });
       }
-      if (button.dataset.chartSub) applyChartSettings({ ...chartSettings, subIndicator: button.dataset.chartSub });
+      if (button.dataset.toggleSubPane) { toggleSubPane(Number(button.dataset.toggleSubPane)); return; }
+      if (button.dataset.chartSub) setSubIndicator(button.dataset.chartSub);
       if (button.hasAttribute("data-chart-parameters")) openParameters();
       if (button.hasAttribute("data-chart-statistics")) chartStatisticsMarkers.setEnabled(!chartStatisticsMarkers.getSettings().enabled);
       if (button.hasAttribute("data-chart-references")) {
@@ -1343,6 +1347,11 @@
         change?.catch(() => { button.title = "浏览器暂未允许全屏，可收起侧栏扩大图表。"; });
       }
       if (event.detail > 0 && (button.dataset.chartOverlay || button.dataset.chartSub)) focusChart(button);
+    });
+    card.addEventListener("keydown", event => {
+      if (!event.target.matches("[data-edit-sub-pane]") || !["Enter", " "].includes(event.key)
+        || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || app.getAttribute("aria-busy") === "true") return;
+      event.preventDefault(); if (!event.repeat) selectSubPane(Number(event.target.dataset.editSubPane));
     });
     for (const group of card.querySelectorAll(".chart-main-shortcuts, .sub-chart-toolbar")) group.addEventListener("keydown", event => {
       if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.target.matches("select")) return;
@@ -1360,21 +1369,27 @@
     let dateCursor = null, cursorLine = null, cursorBackground = null, cursorLabel = null, chartGeometry = null;
     let cursorBarIndex = null, cursorKeyboard = false;
     let cursorTradeIds = [];
-    const subLegend = card.querySelector(".sub-indicator-legend");
-    subLegend.addEventListener("click", event => {
+    const subLegendTemplate = card.querySelector(".sub-indicator-legend");
+    const subLegends = document.createElement("div"); subLegends.className = "sub-indicator-legends";
+    subLegendTemplate.replaceWith(subLegends);
+    subLegends.addEventListener("click", event => {
       const button = event.target.closest("button");
       if (!button || app.getAttribute("aria-busy") === "true") return;
-      if (button.matches(".sub-parameter-edit")) { openParameters(); return; }
+      const number = Number(button.closest("[data-sub-pane]").dataset.subPane);
+      if (button.matches(".sub-legend-title, .sub-parameter-edit")) {
+        selectSubPane(number); if (button.matches(".sub-parameter-edit")) openParameters(false, true); return;
+      }
       const field = button.matches(".sub-reference-toggle") ? "references" : button.matches(".sub-state-toggle") ? "states" : null;
       if (field) {
-        applyChartSettings({ ...chartSettings, subDisplay: { ...chartSettings.subDisplay, [field]: !chartSettings.subDisplay[field] } });
+        const pane = chartSettings.subPanes[number - 1];
+        applyChartSettings(indicators.updateSubPane(chartSettings, number, { subDisplay: { ...pane.subDisplay, [field]: !pane.subDisplay[field] } }));
         if (event.detail > 0) focusChart(button);
       }
     });
-    function formatSubValue(value, unit = "", unsigned = false) {
+    function formatSubValue(value, unit = "", unsigned = false, kind = "") {
       if (!Number.isFinite(value)) return "—";
       if (unit === "股") return (value < 0 ? "−" : "") + fmtVol(Math.abs(value)) + "股";
-      if (unit === "元" && indicatorData.sub.id === "amount") return fmtAmount(value) + "元";
+      if (unit === "元" && kind === "amount") return fmtAmount(value) + "元";
       return (unit === "%" && !unsigned ? signed(value) : value.toFixed(2)) + unit;
     }
     function coloredSubSummary(text, direction) {
@@ -1388,8 +1403,7 @@
         return `<span class="change-amplitude-direction-statistics ${stats.count ? key : "flat"}" data-sub-direction-statistics="${key}">${escapeHTML(`${label}统计：次数 ${stats.count} · ` + readings.join(" · "))}</span>`;
       }).join("");
     }
-    function subReadings(bar) {
-      const sub = displaySub || indicatorData.sub;
+    function subReadings(bar, sub) {
       if (sub.id === "changeAmplitude") return ["change", "amplitude"].map(key => {
         const value = sub.rawValues[key][bar.i], drawn = key === "change" ? sub.histogram[bar.i] : sub.lines[0].values[bar.i];
         return { key, label: key === "change" ? "涨跌幅" : "振幅", value, unit: "%", unsigned: key === "amplitude",
@@ -1407,45 +1421,57 @@
     }
     function updateSubLegend(bar = windowBars.findLast(row => selected.has(row.time))) {
       if (!indicatorData) return;
-      const sub = displaySub || indicatorData.sub;
-      subLegend.querySelector(".sub-legend-title").textContent = sub.name + (sub.unit ? " / " + sub.unit : "");
-      subLegend.querySelector(".sub-legend-date").textContent = bar ? bar.date + " " + bar.time : "无可见K线";
-      subLegend.querySelector(".sub-legend-values").innerHTML = (bar ? subReadings(bar) : []).map(reading =>
-        `<span style="color:${reading.color}" data-sub-reading="${reading.key}">${escapeHTML(reading.label)} <b>${escapeHTML(formatSubValue(reading.value, reading.unit, reading.unsigned) + (reading.missing || ""))}</b></span>`).join("")
-        + (sub.id === "rangeReturn" ? '<span class="indicator-tip">同柱叠加 · 涨空心 / 跌实心</span>' : "");
-      if (sub.windowSummary) {
-        const summary = sub.windowSummary;
-        const counts = [["up", "上涨"], ["down", "下跌"], ["flat", "平盘"]].map(([key, label]) =>
-          coloredSubSummary(`${label} ${summary[key].count} 根（${percent(summary[key].rate)}）`, Number.isFinite(summary[key].rate) ? key : "flat"));
-        subLegend.querySelector(".sub-legend-values").insertAdjacentHTML("beforeend",
-          `<span class="indicator-tip change-amplitude-summary" data-sub-window-summary>窗口涨跌统计：${counts.join(" · ")}`
-            + escapeHTML(` · 有效 ${summary.count} / ${summary.total} 根 · 缺失 ${summary.missing} 根 · 原始值，含平盘占比`)
-            + directionSubStatistics(summary) + "</span>");
+      for (const { number, pane, sub } of displaySubs) {
+        let subLegend = subLegends.querySelector(`[data-sub-pane="${number}"]`);
+        if (!subLegend) {
+          subLegend = subLegendTemplate.cloneNode(true); subLegend.dataset.subPane = number;
+          const title = document.createElement("button"); title.type = "button"; title.className = "text-button sub-legend-title";
+          subLegend.querySelector(".sub-legend-title").replaceWith(title); subLegends.append(subLegend);
+        }
+        subLegend.querySelector(".sub-legend-title").textContent = "副图 " + number + " · " + sub.name + (sub.unit ? " / " + sub.unit : "") + (number === chartSettings.activeSubPane ? " · 正在编辑副图 " + number : "");
+        subLegend.querySelector(".sub-legend-date").textContent = bar ? bar.date + " " + bar.time : "无可见K线";
+        subLegend.querySelector(".sub-legend-values").innerHTML = (bar ? subReadings(bar, sub) : []).map(reading =>
+          `<span style="color:${reading.color}" data-sub-reading="${reading.key}">${escapeHTML(reading.label)} <b>${escapeHTML(formatSubValue(reading.value, reading.unit, reading.unsigned, sub.id) + (reading.missing || ""))}</b></span>`).join("")
+          + (sub.id === "rangeReturn" ? '<span class="indicator-tip">同柱叠加 · 涨空心 / 跌实心</span>' : "");
+        if (sub.windowSummary) {
+          const summary = sub.windowSummary;
+          const counts = [["up", "上涨"], ["down", "下跌"], ["flat", "平盘"]].map(([key, label]) =>
+            coloredSubSummary(`${label} ${summary[key].count} 根（${percent(summary[key].rate)}）`, Number.isFinite(summary[key].rate) ? key : "flat"));
+          subLegend.querySelector(".sub-legend-values").insertAdjacentHTML("beforeend",
+            `<span class="indicator-tip change-amplitude-summary" data-sub-window-summary>窗口涨跌统计：${counts.join(" · ")}`
+              + escapeHTML(` · 有效 ${summary.count} / ${summary.total} 根 · 缺失 ${summary.missing} 根 · 原始值，含平盘占比`)
+              + directionSubStatistics(summary) + "</span>");
+        }
+        if (sub.topSummary) {
+          const top = sub.topSummary;
+          const count = top.up.displayed + top.down.displayed;
+          const counts = [["up", "上涨"], ["down", "下跌"]].map(([key, label]) =>
+            coloredSubSummary(`${label} ${top[key].displayed} 根（${percent(count ? top[key].displayed / count * 100 : null)}）`, count ? key : "flat"));
+          const summaries = ["up", "down"].filter(direction => top.mode === "both" || top.mode === direction).map(direction => {
+            const group = top[direction], label = direction === "up" ? "上涨" : "下跌";
+            const cutoff = group.cutoff === null ? "—" : formatSubValue(direction === "up" ? group.cutoff : -group.cutoff, "%");
+            return coloredSubSummary(`${label}Top ${top.percent}%：显示 ${group.displayed} / ${group.total} 根 · 边界 ${cutoff}`, group.cutoff === null ? "flat" : direction);
+          });
+          subLegend.querySelector(".sub-legend-values").insertAdjacentHTML("beforeend",
+            `<span class="indicator-tip change-amplitude-summary" data-sub-top-statistics title="占比以当前窗口内通过Top和涨跌阈值过滤的实际涨跌柱为分母；边界并列全部计入，振幅不参与统计。">${escapeHTML(`Top ${top.percent}% 涨跌统计（叠加阈值后）：`) + counts.join(" · ") + escapeHTML(` · 合计 ${count} 根`) + directionSubStatistics(sub.topStatistics)}</span>`
+            + `<span class="indicator-tip change-amplitude-top-summary" data-sub-top-summary>${summaries.join("；") + " · 并列全部保留"}</span>`
+            + (count ? "" : '<span class="indicator-tip" data-sub-top-empty>当前窗口无符合Top筛选及阈值的涨跌柱，振幅仍独立过滤。</span>'));
+        }
+        const state = subLegend.querySelector(".sub-legend-states");
+        state.hidden = !pane.subDisplay.states || !bar || !sub.states[bar.i].labels.length;
+        state.textContent = bar ? sub.states[bar.i].labels.join(" · ") : "";
+        for (const [selector, field] of [[".sub-reference-toggle", "references"], [".sub-state-toggle", "states"]]) {
+          const button = subLegend.querySelector(selector);
+          button.setAttribute("aria-pressed", String(pane.subDisplay[field]));
+          button.title = (pane.subDisplay[field] ? "隐藏" : "显示") + button.textContent;
+        }
+        subLegend.dataset.readingIndex = bar?.i ?? "";
       }
-      if (sub.topSummary) {
-        const top = sub.topSummary;
-        const count = top.up.displayed + top.down.displayed;
-        const counts = [["up", "上涨"], ["down", "下跌"]].map(([key, label]) =>
-          coloredSubSummary(`${label} ${top[key].displayed} 根（${percent(count ? top[key].displayed / count * 100 : null)}）`, count ? key : "flat"));
-        const summaries = ["up", "down"].filter(direction => top.mode === "both" || top.mode === direction).map(direction => {
-          const group = top[direction], label = direction === "up" ? "上涨" : "下跌";
-          const cutoff = group.cutoff === null ? "—" : formatSubValue(direction === "up" ? group.cutoff : -group.cutoff, "%");
-          return coloredSubSummary(`${label}Top ${top.percent}%：显示 ${group.displayed} / ${group.total} 根 · 边界 ${cutoff}`, group.cutoff === null ? "flat" : direction);
-        });
-        subLegend.querySelector(".sub-legend-values").insertAdjacentHTML("beforeend",
-          `<span class="indicator-tip change-amplitude-summary" data-sub-top-statistics title="占比以当前窗口内通过Top和涨跌阈值过滤的实际涨跌柱为分母；边界并列全部计入，振幅不参与统计。">${escapeHTML(`Top ${top.percent}% 涨跌统计（叠加阈值后）：`) + counts.join(" · ") + escapeHTML(` · 合计 ${count} 根`) + directionSubStatistics(sub.topStatistics)}</span>`
-          + `<span class="indicator-tip change-amplitude-top-summary" data-sub-top-summary>${summaries.join("；") + " · 并列全部保留"}</span>`
-          + (count ? "" : '<span class="indicator-tip" data-sub-top-empty>当前窗口无符合Top筛选及阈值的涨跌柱，振幅仍独立过滤。</span>'));
-      }
-      const state = subLegend.querySelector(".sub-legend-states");
-      state.hidden = !chartSettings.subDisplay.states || !bar || !sub.states[bar.i].labels.length;
-      state.textContent = bar ? sub.states[bar.i].labels.join(" · ") : "";
-      for (const [selector, field] of [[".sub-reference-toggle", "references"], [".sub-state-toggle", "states"]]) {
-        const button = subLegend.querySelector(selector);
-        button.setAttribute("aria-pressed", String(chartSettings.subDisplay[field]));
-        button.title = (chartSettings.subDisplay[field] ? "隐藏" : "显示") + button.textContent;
-      }
-      subLegend.dataset.readingIndex = bar?.i ?? "";
+      for (const legend of [...subLegends.children]) if (!displaySubs.some(row => row.number === Number(legend.dataset.subPane))) legend.remove();
+      displaySubs.forEach((row, index) => {
+        const legend = subLegends.querySelector(`[data-sub-pane="${row.number}"]`);
+        if (subLegends.children[index] !== legend) subLegends.insertBefore(legend, subLegends.children[index] || null);
+      });
     }
     function hideChartCursor(clearKeyboard = true) {
       tip.style.display = "none";
@@ -1546,6 +1572,7 @@
     card.querySelector(".next-window").addEventListener("click", () => moveWindow(windowStart + 10));
     card.querySelector(".latest-window").addEventListener("click", () => moveWindow(maxStart));
     plot.addEventListener("pointerdown", event => {
+      if (event.target.closest("[data-edit-sub-pane]")) return;
       if (!event.isPrimary || event.button !== 0) return;
       plot.focus({ preventScroll: true });
       if (!maxStart) return;
@@ -1594,7 +1621,7 @@
         const dayWidth = Math.max(1, (plot.clientWidth - 78) / windowDays);
         const steps = Math.trunc(wheelPixels / dayWidth);
         if (steps) { wheelPixels -= steps * dayWidth; moveWindow(windowStart + steps); }
-      } else if (event.deltaY && dates.length > 1) {
+      } else if (event.ctrlKey && event.deltaY && dates.length > 1) {
         event.preventDefault();
         tip.style.display = "none";
         wheelPixels = 0;
@@ -1606,6 +1633,9 @@
           const anchor = Math.max(0, Math.min(1, (event.clientX - rect.left - 60) / Math.max(1, rect.width - 78)));
           zoomBy(Math.pow(1.25, Math.max(-6, Math.min(6, steps))), anchor);
         }
+      } else {
+        wheelPixels = 0;
+        wheelZoomPixels = 0;
       }
     }, { passive: false });
     const toggles = new Map();
@@ -1803,13 +1833,27 @@
 
     function drawChart(visible) {
       const costs = chartCosts.getSnapshot();
-      const { subDisplay, markerStyle, markerStyles, events, changeAmplitudeTop, ...calculationSettings } = chartSettings;
+      const { subPanes, activeSubPane, subIndicator, subDisplay, changeAmplitudeFilter, changeAmplitudeTop,
+        markerStyle, markerStyles, events, ...calculationSettings } = chartSettings;
+      const mainGroups = new Set(chartSettings.overlays.map(indicatorParameters.groupFor).filter(Boolean));
+      calculationSettings.dailyParameters = Object.fromEntries(Object.entries(chartSettings.dailyParameters).filter(([group]) => mainGroups.has(group)));
+      calculationSettings.periodOverrides = Object.fromEntries(Object.entries(chartSettings.periodOverrides).map(([frame, groups]) =>
+        [frame, Object.fromEntries(Object.entries(groups).filter(([group]) => mainGroups.has(group)))]));
       const settingsKey = JSON.stringify(calculationSettings) + ":" + (chartSettings.overlays.includes("chipCost") ? costs.revision : 0);
       if (indicatorKey !== settingsKey) {
-        indicatorData = indicators.calculate(bars, chartSettings, { times: TIMES, recordBars: stock.dailyBars, chipRows: costs.key === stock.key ? costs.rows : [], period }); indicatorKey = settingsKey;
+        indicatorData = indicators.calculateMain(bars, chartSettings, { times: TIMES, recordBars: stock.dailyBars, chipRows: costs.key === stock.key ? costs.rows : [], period }); indicatorKey = settingsKey;
       }
-      displaySub = indicatorData.sub.id === "changeAmplitude"
-        ? indicators.filterChangeAmplitudeTop(indicatorData.sub, changeAmplitudeTop, visible.map(bar => bar.i)) : indicatorData.sub;
+      displaySubs = subPanes.flatMap((pane, index) => {
+        if (!pane.visible) return [];
+        const group = indicatorParameters.groupFor(pane.subIndicator);
+        const key = JSON.stringify([index, pane.subIndicator, group ? indicatorParameters.resolveParameters(pane, period)[group] : null, pane.changeAmplitudeFilter]);
+        const cacheId = index + ":" + pane.subIndicator, cached = subCache.get(cacheId);
+        let sub = cached?.key === key ? cached.sub : null;
+        if (!sub) { sub = indicators.calculateSub(bars, pane, { times: TIMES, period }); subCache.set(cacheId, { key, sub }); }
+        return [{ number: index + 1, pane, sub: sub.id === "changeAmplitude"
+          ? indicators.filterChangeAmplitudeTop(sub, pane.changeAmplitudeTop, visible.map(bar => bar.i)) : sub }];
+      });
+      renderSubPaneControls(card);
       const legend = card.querySelector(".indicator-legend");
       legend.hidden = !indicatorData.overlays.length;
       legend.innerHTML = indicatorData.overlays.map(line =>
@@ -1844,18 +1888,20 @@
       card.querySelector(".previous-close-dot").parentElement.lastChild.nodeValue = standardColor || longPeriod && chartSettings.colorMode.startsWith("first")
         ? (longPeriod ? closeLabel : "每日昨收") : closeLabel + " / "
           + (chartSettings.colorMode.startsWith("first") ? "首根基准" : colorLabels[chartSettings.colorMode].replace(/价$/, ""));
-      card.querySelector(".chart-help").textContent = "←/→游标 · Ctrl/⌘+←/→快移10根（加Shift为50根） · [/]同一时段跨日 · ↑/↓缩放 · PgUp/PgDn切股 · 1–8周期 · Esc关闭 · ?帮助";
+      card.querySelector(".chart-help").textContent = "←/→游标 · Ctrl/⌘+←/→快移10根（加Shift为50根） · [/]同一时段跨日 · ↑/↓缩放 · PgUp/PgDn切股 · 1–8周期 · Alt+1～9副图显隐 · Esc关闭 · ?帮助";
       let nodeCursor = 0;
       const keep = new Set();
       const compact = activeView === "trading" && !tradingChartExpanded, full = document.fullscreenElement === chartPanel;
-      const W = Math.max(280, Math.round(plot.getBoundingClientRect().width) || 1200), H = full ? Math.max(360, window.innerHeight - 220)
+      const W = Math.max(280, Math.round(plot.getBoundingClientRect().width) || 1200), baseH = full ? Math.max(360, window.innerHeight - 220)
         : compact ? window.innerWidth <= 620 ? 480 : 640 : window.innerWidth <= 620 ? activeView === "trading" ? 640 : 560
           : activeView === "trading" ? Math.min(940, Math.max(760, window.innerHeight - 170)) : Math.min(880, Math.max(680, window.innerHeight - 170));
       const PL = 60, PR = 18, PT = 24, PB = 30;
       drawnWidth = W;
+      const volH = Math.min(140, Math.max(100, Math.round(baseH * .19))), priceH = baseH - PT - PB - 42 - volH;
+      const H = baseH + (displaySubs.length - 1) * (42 + volH), volTop = PT + priceH + 42;
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-      const volH = Math.min(140, Math.max(100, Math.round(H * .19))), priceH = H - PT - PB - 42 - volH, volTop = PT + priceH + 42;
-      const subToolbar = card.querySelector(".sub-chart-toolbar"); subToolbar.style.top = (volTop - 40) / H * 100 + "%";
+      svg.style.height = H + "px"; svg.dataset.priceHeight = priceH; svg.dataset.subHeight = volH;
+      const subToolbar = card.querySelector(".sub-chart-toolbar");
       for (const button of card.querySelectorAll("[data-chart-sub]")) button.setAttribute("aria-pressed", String(button.dataset.chartSub === chartSettings.subIndicator));
       for (const button of card.querySelectorAll("[data-chart-overlay]")) button.setAttribute("aria-pressed", String(button.dataset.chartOverlay === "none" ? !chartSettings.overlays.length : chartSettings.overlays.includes(button.dataset.chartOverlay)));
       if (visibleSubSelection !== chartSettings.subIndicator) {
@@ -1889,23 +1935,8 @@
       }
       const pad = (priceHigh - priceLow) * .06 || priceHigh * .01;
       const lo = priceLow - pad, hi = priceHigh + pad;
-      const sub = displaySub;
-      const turnover = sub.id === "volume" || sub.id === "amount";
-      const turnoverValue = bar => sub.id === "amount" ? bar.amount : bar.v;
-      const volumeMax = windowBars.reduce((max, b) => Math.max(max, turnoverValue(b) ?? 0,
-        ...sub.lines.filter(() => turnover).map(line => line.values[b.i]).filter(Number.isFinite)), 0);
       const py = p => PT + (hi - p) / (hi - lo) * priceH;
-      const vy = v => volTop + volH - v / (volumeMax || 1) * volH;
       const x = i => PL + (i - firstIndex + .5) * slot;
-      const subColumns = [...(sub.dailyHistogram ? [sub.dailyHistogram] : []), ...sub.histograms];
-      const subValues = sub.lines.flatMap(line => windowBars.map(bar => line.values[bar.i])).filter(Number.isFinite);
-      if (sub.histogram) subValues.push(...windowBars.map(bar => sub.histogram[bar.i]).filter(Number.isFinite));
-      for (const series of subColumns) subValues.push(...windowBars.map(bar => series.values[bar.i]).filter(Number.isFinite));
-      const subLow = sub.bounds?.[0] ?? (sub.id === "obv" && subValues.length ? Math.min(...subValues) : Math.min(0, ...subValues, ...sub.references));
-      const subHigh = sub.bounds?.[1] ?? (sub.id === "obv" && subValues.length ? Math.max(...subValues) : Math.max(1e-6, ...subValues, ...sub.references));
-      const subPad = sub.bounds ? 0 : (subHigh - subLow) * .08 || Math.max(Math.abs(subHigh) * .01, 1e-6);
-      const sy = value => volTop + volH - (value - subLow + subPad) / (subHigh - subLow + 2 * subPad) * volH;
-      const subFormat = value => sub.unit === "股" || sub.id === "amount" ? (value < 0 ? "−" : "") + fmtVol(Math.abs(value)) : value.toFixed(2);
       chartGeometry = { width: W, height: H, left: PL, right: W - PR, top: PT, bottom: H - PB, slot, firstIndex };
       function el(tag, attrs, text, identity, parent = svg) {
         const key = identity || "decoration:" + tag + ":" + nodeCursor++;
@@ -1946,7 +1977,7 @@
         if (!triggers) continue;
         const bound = dateBounds.get(day), left = PL + (bound.start - firstIndex) * slot, width = (bound.end - bound.start) * slot;
         for (const type of ["volumeLow", "volumeHigh"]) {
-          if (triggers[type] !== null) drawRecord(type, triggers[type], day, day, left, width);
+          if (triggers[type] !== null && displaySubs.length) drawRecord(type, triggers[type], day, day, left, width);
         }
       }
       for (let g = 0; g <= 4; g++) {
@@ -1955,24 +1986,7 @@
         el("text", { x: PL - 10, y: y + 3, "text-anchor": "end", class: "axis-text" }, price.toFixed(2));
       }
       el("text", { x: PL, y: 12, class: "axis-text" }, "价格 / 元");
-      svg.setAttribute("aria-label", stock.name + periodLabel + "K线与" + sub.name);
-      el("text", { x: PL, y: volTop - 9, class: "axis-text", "data-sub-indicator": sub.id,
-        "aria-label": turnover ? subLabels[sub.id] + " / " + sub.unit + "（阳线空心 · 阴线实心）" : sub.name }, turnover
-        ? subLabels[sub.id] + " / " + sub.unit : indicators.subNames[sub.id] + (sub.unit ? " / " + sub.unit : ""));
-      if (turnover) el("text", { x: PL - 10, y: volTop + 8, "text-anchor": "end", class: "axis-text" }, fmtVol(volumeMax));
-      else {
-        for (const value of [subHigh, ["rangeReturn", "changeAmplitude"].includes(sub.id) ? 0 : (subHigh + subLow) / 2, subLow]) {
-          el("text", { x: PL - 10, y: sy(value) + 3, "text-anchor": "end", class: "axis-text" }, subFormat(value));
-        }
-        for (const value of chartSettings.subDisplay.references ? sub.references : []) {
-          if (value < subLow - subPad || value > subHigh + subPad) continue;
-          el("line", { x1: PL, x2: W - PR, y1: sy(value), y2: sy(value),
-            class: "grid-line", "stroke-dasharray": "3,4", "data-sub-reference": value }, undefined, "decoration:sub-reference:" + value);
-          el("text", { x: W - PR - 3, y: sy(value) - 3, "text-anchor": "end", class: "axis-text", "font-size": 9,
-            "data-sub-reference-label": value }, subFormat(value), "decoration:sub-reference-label:" + value);
-        }
-      }
-      el("line", { x1: PL, y1: volTop, x2: W - PR, y2: volTop, class: "grid-line" });
+      svg.setAttribute("aria-label", stock.name + periodLabel + "K线" + displaySubs.map(row => " · 副图 " + row.number + " " + row.sub.name).join(""));
       const dateStep = Math.max(1, Math.ceil(windowDates.length / Math.max(2, Math.floor((W - PL - PR) / 80))));
       windowDates.forEach((date, di) => {
         const gx = PL + (dateBounds.get(date).start - firstIndex) * slot;
@@ -2107,19 +2121,14 @@
         el("rect", { x: cx - bw / 2, y: y1, width: bw, height: Math.max(1, y2 - y1),
           fill: b.o === b.c && b.c === baseline ? "#91a1b8" : paint, display, "data-candle-body-index": b.i,
           "data-color-reference-value": baseline ?? "", "data-color-reference-kind": reference.kind }, undefined, "body:" + b.i);
-        const hollowVolume = b.c > b.o;
-        const turnoverAmount = turnoverValue(b);
-        if (turnover && Number.isFinite(turnoverAmount)) el("rect", { x: cx - bw / 2, y: vy(turnoverAmount), width: bw, height: volTop + volH - vy(turnoverAmount),
-          fill: hollowVolume ? "none" : color, stroke: hollowVolume && turnoverAmount > 0 ? color : "none", "stroke-width": 1,
-          opacity: .6, display, ["data-" + sub.id + "-bar-index"]: b.i, ["data-" + sub.id + "-direction"]: direction(b.c - b.o) }, undefined, sub.id + ":" + b.i);
         el("rect", { x: PL + (b.i - firstIndex) * slot, y: PT, width: slot, height: H - PB - PT, fill: "transparent", display,
           "data-bar-index": b.i, "data-date": b.date, "data-time": b.time }, undefined, "hit:" + b.i);
       }
-      function linePath(values, project, step = false) {
+      function linePath(values, project, step = false, filterSlots = false) {
         let path = "", connected = false, previousY = null;
         for (const bar of windowBars) {
           const value = values[bar.i];
-          if (!Number.isFinite(value)) { connected = false; continue; }
+          if (!Number.isFinite(value) || filterSlots && !selected.has(bar.time)) { connected = false; continue; }
           if (step && connected) path += "L" + x(bar.i).toFixed(2) + "," + previousY;
           path += (connected ? "L" : "M") + x(bar.i).toFixed(2) + "," + project(value).toFixed(2);
           previousY = project(value).toFixed(2);
@@ -2207,70 +2216,134 @@
           el("line", { x1: x(linked.buyIndex), y1: py(linked.buyPrice), x2: x(linked.sellIndex), y2: py(linked.sellPrice), stroke: linked.netProfit >= 0 ? "var(--up)" : "var(--down)", "stroke-width": 1, "stroke-dasharray": "3,4", opacity: .55, "pointer-events": "none", "data-trading-connector": linked.id }, undefined, "trade:connector:" + linked.id);
         }
       }
-      if (sub.histogram) for (const bar of windowBars) {
-        const value = sub.histogram[bar.i];
-        if (!Number.isFinite(value)) continue;
-        if (sub.id === "changeAmplitude" && value === 0) {
-          el("line", { x1: x(bar.i) - bw / 2, x2: x(bar.i) + bw / 2, y1: sy(0), y2: sy(0),
-            stroke: "var(--muted)", "stroke-width": 1, "pointer-events": "none", "data-sub-histogram-index": bar.i,
-            "data-sub-change-value": value }, undefined, "sub-change-flat:" + bar.i);
-          continue;
-        }
-        el("rect", { x: x(bar.i) - bw / 2, y: Math.min(sy(value), sy(0)), width: bw, height: Math.max(.5, Math.abs(sy(value) - sy(0))),
-          fill: value >= 0 ? "var(--up)" : "var(--down)", "pointer-events": "none", "data-sub-histogram-index": bar.i,
-          ...(sub.id === "changeAmplitude" ? { "data-sub-change-value": value } : {}) }, undefined, "sub-histogram:" + bar.i);
-      }
-      if (subColumns.length) {
-        const columnWidth = Math.min(16, slot * .94);
-        const zeroY = sy(0);
-        const columnBounds = value => value === 0 ? [zeroY - .5, zeroY + .5] : [Math.min(zeroY, sy(value)), Math.max(zeroY, sy(value))];
-        // Clip covered portions so hollow short columns reveal the chart background.
-        for (let index = subColumns.length - 1; index >= 0; index--) {
-          const series = subColumns[index];
-          const clipId = "return-clip-" + cacheKey.replaceAll(":", "-") + "-" + series.key;
-          const clip = el("clipPath", { id: clipId, clipPathUnits: "userSpaceOnUse" }, undefined, "sub-clip:" + series.key, defs);
-          const group = el("g", { "clip-path": "url(#" + clipId + ")", "pointer-events": "none" }, undefined, "sub-columns:" + series.key);
-          let clipPath = "";
-          for (const bar of windowBars) {
-            const value = series.values[bar.i];
-            if (!Number.isFinite(value)) continue;
-            const left = x(bar.i) - columnWidth / 2, right = left + columnWidth;
-            const [top, bottom] = columnBounds(value);
-            let visibleTop = top, visibleBottom = bottom;
-            for (let shorter = 0; shorter < index; shorter++) {
-              const coveringValue = subColumns[shorter].values[bar.i];
-              if (!Number.isFinite(coveringValue)) continue;
-              const [coverTop, coverBottom] = columnBounds(coveringValue);
-              if (coverTop >= visibleBottom || coverBottom <= visibleTop) continue;
-              if (coverTop <= visibleTop) visibleTop = Math.max(visibleTop, coverBottom);
-              if (coverBottom >= visibleBottom) visibleBottom = Math.min(visibleBottom, coverTop);
+      for (const [position, { number, pane, sub }] of displaySubs.entries()) {
+        const volTop = PT + priceH + 42 + position * (42 + volH);
+        const paneGroup = el("g", { "data-sub-pane": number }, undefined, "pane:" + number);
+        const drawElement = el;
+        const paneElement = (tag, attrs, text, identity, parent = paneGroup) => drawElement(tag,
+          { ...attrs, "data-sub-pane-number": number }, text, "pane:" + number + ":" + (identity || "decoration:" + nodeCursor++), parent);
+        drawSubPane(paneElement);
+        function drawSubPane(el) {
+          const turnover = sub.id === "volume" || sub.id === "amount";
+          const turnoverValue = bar => sub.id === "amount" ? bar.amount : bar.v;
+          const volumeMax = windowBars.reduce((max, b) => Math.max(max, turnoverValue(b) ?? 0,
+            ...sub.lines.filter(() => turnover).map(line => line.values[b.i]).filter(Number.isFinite)), 0);
+          const vy = v => volTop + volH - v / (volumeMax || 1) * volH;
+          const subColumns = [...(sub.dailyHistogram ? [sub.dailyHistogram] : []), ...sub.histograms];
+          const subValues = sub.lines.flatMap(line => windowBars.map(bar => line.values[bar.i])).filter(Number.isFinite);
+          if (sub.histogram) subValues.push(...windowBars.map(bar => sub.histogram[bar.i]).filter(Number.isFinite));
+          for (const series of subColumns) subValues.push(...windowBars.map(bar => series.values[bar.i]).filter(Number.isFinite));
+          const subLow = sub.bounds?.[0] ?? (sub.id === "obv" && subValues.length ? Math.min(...subValues) : Math.min(0, ...subValues, ...sub.references));
+          const subHigh = sub.bounds?.[1] ?? (sub.id === "obv" && subValues.length ? Math.max(...subValues) : Math.max(1e-6, ...subValues, ...sub.references));
+          const subPad = sub.bounds ? 0 : (subHigh - subLow) * .08 || Math.max(Math.abs(subHigh) * .01, 1e-6);
+          const sy = value => volTop + volH - (value - subLow + subPad) / (subHigh - subLow + 2 * subPad) * volH;
+          const subFormat = value => sub.unit === "股" || sub.id === "amount" ? (value < 0 ? "−" : "") + fmtVol(Math.abs(value)) : value.toFixed(2);
+          const title = (number === chartSettings.activeSubPane ? "正在编辑副图 " : "副图 ") + number + " · "
+            + (sub.id === "changeAmplitude" ? indicators.subNames[sub.id] : subLabels[sub.id] || indicators.subNames[sub.id]) + (sub.unit ? " / " + sub.unit : "");
+          el("text", { x: PL, y: volTop - 9, class: "axis-text", "data-sub-indicator": sub.id, "data-edit-sub-pane": number, role: "button", tabindex: 0,
+            "aria-label": title + (turnover ? "（阳线空心 · 阴线实心）" : "") }, title);
+          if (turnover) el("text", { x: PL - 10, y: volTop + 8, "text-anchor": "end", class: "axis-text" }, fmtVol(volumeMax));
+          else {
+            for (const value of [subHigh, ["rangeReturn", "changeAmplitude"].includes(sub.id) ? 0 : (subHigh + subLow) / 2, subLow]) {
+              el("text", { x: PL - 10, y: sy(value) + 3, "text-anchor": "end", class: "axis-text" }, subFormat(value));
             }
-            if (visibleBottom > visibleTop) clipPath += `M${left},${visibleTop}H${right}V${visibleBottom}H${left}Z`;
-            const color = series.color;
-            const outline = value > 0 ? Math.min(1, columnWidth / 3, (bottom - top) / 3) : 0;
-            el("rect", { x: left + outline / 2, y: top + outline / 2,
-              width: columnWidth - outline, height: bottom - top - outline,
-              fill: value > 0 ? "none" : color, stroke: color, "stroke-width": outline, "pointer-events": "none",
-              "data-sub-histogram-series": series.key, "data-sub-histogram-index": bar.i,
-              "data-sub-column-width": columnWidth, "data-sub-return-period": series.period ?? "day", "data-sub-return-value": value }, undefined, "sub-histogram:" + series.key + ":" + bar.i, group);
+            for (const value of pane.subDisplay.references ? sub.references : []) {
+              if (value < subLow - subPad || value > subHigh + subPad) continue;
+              el("line", { x1: PL, x2: W - PR, y1: sy(value), y2: sy(value),
+                class: "grid-line", "stroke-dasharray": "3,4", "data-sub-reference": value }, undefined, "decoration:sub-reference:" + value);
+              el("text", { x: W - PR - 3, y: sy(value) - 3, "text-anchor": "end", class: "axis-text", "font-size": 9,
+                "data-sub-reference-label": value }, subFormat(value), "decoration:sub-reference-label:" + value);
+            }
           }
-          el("path", { d: clipPath }, undefined, "sub-clip-path:" + series.key, clip);
-          svg.appendChild(group);
+          el("line", { x1: PL, y1: volTop, x2: W - PR, y2: volTop, class: "grid-line" });
+          for (const b of windowBars) {
+            const colorReference = indicatorData.references[b.i].value;
+            const color = colorReference === null || b.c === colorReference ? "#91a1b8" : returnColor((b.c / colorReference - 1) * 100);
+            const cx = x(b.i), display = selected.has(b.time) ? "inline" : "none";
+            const hollowVolume = b.c > b.o;
+            const turnoverAmount = turnoverValue(b);
+            if (turnover && Number.isFinite(turnoverAmount)) el("rect", { x: cx - bw / 2, y: vy(turnoverAmount), width: bw, height: volTop + volH - vy(turnoverAmount),
+              fill: hollowVolume ? "none" : color, stroke: hollowVolume && turnoverAmount > 0 ? color : "none", "stroke-width": 1,
+              opacity: .6, display, ["data-" + sub.id + "-bar-index"]: b.i, ["data-" + sub.id + "-direction"]: direction(b.c - b.o) }, undefined, sub.id + ":" + b.i);
+          }
+          if (sub.histogram) for (const bar of windowBars) {
+            if (!selected.has(bar.time)) continue;
+            const value = sub.histogram[bar.i];
+            if (!Number.isFinite(value)) continue;
+            if (sub.id === "changeAmplitude" && value === 0) {
+              el("line", { x1: x(bar.i) - bw / 2, x2: x(bar.i) + bw / 2, y1: sy(0), y2: sy(0),
+                stroke: "var(--muted)", "stroke-width": 1, "pointer-events": "none", "data-sub-histogram-index": bar.i,
+                "data-sub-change-value": value }, undefined, "sub-change-flat:" + bar.i);
+              continue;
+            }
+            el("rect", { x: x(bar.i) - bw / 2, y: Math.min(sy(value), sy(0)), width: bw, height: Math.max(.5, Math.abs(sy(value) - sy(0))),
+              fill: value >= 0 ? "var(--up)" : "var(--down)", "pointer-events": "none", "data-sub-histogram-index": bar.i,
+              ...(sub.id === "changeAmplitude" ? { "data-sub-change-value": value } : {}) }, undefined, "sub-histogram:" + bar.i);
+          }
+          if (subColumns.length) {
+            const columnWidth = Math.min(16, slot * .94);
+            const zeroY = sy(0);
+            const columnBounds = value => value === 0 ? [zeroY - .5, zeroY + .5] : [Math.min(zeroY, sy(value)), Math.max(zeroY, sy(value))];
+            // Clip covered portions so hollow short columns reveal the chart background.
+            for (let index = subColumns.length - 1; index >= 0; index--) {
+              const series = subColumns[index];
+              const clipId = "return-clip-" + cacheKey.replaceAll(":", "-") + "-pane-" + number + "-" + series.key;
+              const clip = el("clipPath", { id: clipId, clipPathUnits: "userSpaceOnUse" }, undefined, "sub-clip:" + series.key, defs);
+              const group = el("g", { "clip-path": "url(#" + clipId + ")", "pointer-events": "none" }, undefined, "sub-columns:" + series.key);
+              let clipPath = "";
+              for (const bar of windowBars) {
+                if (!selected.has(bar.time)) continue;
+                const value = series.values[bar.i];
+                if (!Number.isFinite(value)) continue;
+                const left = x(bar.i) - columnWidth / 2, right = left + columnWidth;
+                const [top, bottom] = columnBounds(value);
+                let visibleTop = top, visibleBottom = bottom;
+                for (let shorter = 0; shorter < index; shorter++) {
+                  const coveringValue = subColumns[shorter].values[bar.i];
+                  if (!Number.isFinite(coveringValue)) continue;
+                  const [coverTop, coverBottom] = columnBounds(coveringValue);
+                  if (coverTop >= visibleBottom || coverBottom <= visibleTop) continue;
+                  if (coverTop <= visibleTop) visibleTop = Math.max(visibleTop, coverBottom);
+                  if (coverBottom >= visibleBottom) visibleBottom = Math.min(visibleBottom, coverTop);
+                }
+                if (visibleBottom > visibleTop) clipPath += `M${left},${visibleTop}H${right}V${visibleBottom}H${left}Z`;
+                const color = series.color;
+                const outline = value > 0 ? Math.min(1, columnWidth / 3, (bottom - top) / 3) : 0;
+                el("rect", { x: left + outline / 2, y: top + outline / 2,
+                  width: columnWidth - outline, height: bottom - top - outline,
+                  fill: value > 0 ? "none" : color, stroke: color, "stroke-width": outline, "pointer-events": "none",
+                  "data-sub-histogram-series": series.key, "data-sub-histogram-index": bar.i,
+                  "data-sub-column-width": columnWidth, "data-sub-return-period": series.period ?? "day", "data-sub-return-value": value }, undefined, "sub-histogram:" + series.key + ":" + bar.i, group);
+              }
+              el("path", { d: clipPath }, undefined, "sub-clip-path:" + series.key, clip);
+              paneGroup.appendChild(group);
+            }
+          }
+          for (const line of sub.lines) el("path", { d: linePath(line.values, turnover ? vy : sy, false, true), fill: "none", stroke: line.color,
+            "stroke-width": 1.3, "pointer-events": "none", "data-sub-series": line.key }, undefined, "sub-line:" + line.key);
+          if (sub.id === "changeAmplitude") for (const bar of windowBars) {
+            if (!selected.has(bar.time)) continue;
+            const value = sub.lines[0].values[bar.i];
+            if (!Number.isFinite(value)) continue;
+            el("circle", { cx: x(bar.i), cy: sy(value), r: Math.min(1.8, slot * .25), fill: sub.lines[0].color,
+              "pointer-events": "none", "data-sub-amplitude-index": bar.i, "data-sub-amplitude-value": value }, undefined, "sub-amplitude:" + bar.i);
+          }
+          if (!subValues.length && !(["amount", "volume"].includes(sub.id) && windowBars.some(bar => Number.isFinite(sub.id === "amount" ? bar.amount : bar.v)))) {
+            const message = "副图 " + number + " · " + sub.name
+            + (sub.id === "changeAmplitude" ? windowBars.some(bar => Object.values(sub.rawValues).some(values => Number.isFinite(values[bar.i])))
+              ? sub.topSummary ? " · 当前窗口无符合Top筛选及阈值的数据，可调整条件或清除过滤" : " · 当前窗口数据均未达到阈值，可降低阈值或清除过滤" : " · 前收或行情缺失，无法计算涨跌幅及振幅"
+              : sub.id === "amount" ? " · 成交额数据缺失，请刷新行情或补充本地数据" : sub.id === "rangeReturn" ? " · 昨收缺失或历史样本不足" : " · 样本不足，等待更多有效K线");
+            const lines = [""]; let length = 0;
+            for (const char of message) {
+              const width = char.charCodeAt(0) > 255 ? 1 : .6;
+              if (length + width > (W - PL - PR - 20) / 11) { lines.push(""); length = 0; }
+              lines[lines.length - 1] += char; length += width;
+            }
+            const text = el("text", { "text-anchor": "middle", class: "axis-text", "data-sub-empty": sub.id, "pointer-events": "none" }, undefined, "sub-empty");
+            lines.forEach((line, index) => el("tspan", { x: (PL + W - PR) / 2, y: volTop + volH / 2 + (index - (lines.length - 1) / 2) * 14 }, line, "sub-empty:" + index, text));
+          }
         }
       }
-      for (const line of sub.lines) el("path", { d: linePath(line.values, turnover ? vy : sy), fill: "none", stroke: line.color,
-        "stroke-width": 1.3, "pointer-events": "none", "data-sub-series": line.key }, undefined, "sub-line:" + line.key);
-      if (sub.id === "changeAmplitude") for (const bar of windowBars) {
-        const value = sub.lines[0].values[bar.i];
-        if (!Number.isFinite(value)) continue;
-        el("circle", { cx: x(bar.i), cy: sy(value), r: Math.min(1.8, slot * .25), fill: sub.lines[0].color,
-          "pointer-events": "none", "data-sub-amplitude-index": bar.i, "data-sub-amplitude-value": value }, undefined, "sub-amplitude:" + bar.i);
-      }
-      if (sub.id !== "volume" && !subValues.length && !(sub.id === "amount" && windowBars.some(bar => Number.isFinite(bar.amount)))) el("text", { x: (PL + W - PR) / 2, y: volTop + volH / 2,
-        "text-anchor": "middle", class: "axis-text", "data-sub-empty": sub.id }, sub.name
-        + (sub.id === "changeAmplitude" ? windowBars.some(bar => Object.values(sub.rawValues).some(values => Number.isFinite(values[bar.i])))
-          ? sub.topSummary ? " · 当前窗口无符合Top筛选及阈值的数据，可调整条件或清除过滤" : " · 当前窗口数据均未达到阈值，可降低阈值或清除过滤" : " · 前收或行情缺失，无法计算涨跌幅及振幅"
-          : sub.id === "amount" ? " · 成交额数据缺失，请刷新行情或补充本地数据" : sub.id === "rangeReturn" ? " · 昨收缺失或历史样本不足" : " · 样本不足，等待更多有效K线"));
       if (!visible.length) el("text", { x: W / 2, y: PT + priceH / 2, "text-anchor": "middle", class: "axis-text" }, "所有K线已隐藏，请选择时段或点击“全部显示”");
       const stockEventsGroup = el("g", { "data-stock-events-layer": "" }, undefined, "stock-events:layer");
       for (const marker of stockEventMarkers?.getMarkers(stock.key, bars) || []) {
@@ -2299,6 +2372,10 @@
       cursorLabel = el("text", { class: "chart-date-cursor-label", y: H - PB + 19, "text-anchor": "middle" }, undefined, "cursor:label", dateCursor);
       hideChartCursor(false);
       for (const [key, node] of chartNodes) if (!keep.has(key)) { node.remove(); chartNodes.delete(key); }
+      displaySubs.forEach((row, index) => {
+        const node = chartNodes.get("pane:" + row.number), at = svg.querySelectorAll(":scope > g[data-sub-pane]")[index];
+        if (node !== at) svg.insertBefore(node, at || null);
+      });
       // Keep gap annotations behind candles when a growing window adds nodes.
       const order = [...chartNodes].filter(([key]) => key.startsWith("decoration:"));
       for (let i = order.length - 1; i >= 0; i--) svg.insertBefore(order[i][1], svg.firstChild);
@@ -2367,8 +2444,10 @@
           else indicatorRows.push(values);
         }
       }
-      indicatorRows.push(displaySub.name + "：" + subReadings(bar).map(reading => reading.label + " " + formatSubValue(reading.value, reading.unit, reading.unsigned) + (reading.missing || "")).join(" · "));
-      if (chartSettings.subDisplay.states && displaySub.states[bar.i].labels.length) indicatorRows.push("副图状态：" + displaySub.states[bar.i].labels.join(" · "));
+      for (const { number, pane, sub } of displaySubs) {
+        indicatorRows.push("副图 " + number + " · " + sub.name + "：" + subReadings(bar, sub).map(reading => reading.label + " " + formatSubValue(reading.value, reading.unit, reading.unsigned, sub.id) + (reading.missing || "")).join(" · "));
+        if (pane.subDisplay.states && sub.states[bar.i].labels.length) indicatorRows.push("副图 " + number + "状态：" + sub.states[bar.i].labels.join(" · "));
+      }
       if (tradingResult) {
         indicatorRows.push("策略数值：" + Object.entries(tradingResult.series).map(([key, values]) => tradingResult.seriesLabels[key] + " " + (Number.isFinite(values[bar.i]) ? values[bar.i].toFixed(2) : "—")).join(" · "));
         const volumeState = tradingResult.volumeStates?.[bar.i];
@@ -2583,6 +2662,13 @@
     const combinationKey = event.key === "Process" ? event.code : event.key;
     const cursorCombination = (event.ctrlKey !== event.metaKey) && !event.altKey
       && (["ArrowLeft", "ArrowRight"].includes(combinationKey) || (!event.shiftKey && ["Home", "End"].includes(combinationKey)));
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
+      const target = event.target;
+      if (event.defaultPrevented || !shortcutsEnabled.checked || !isChartView() || !activeKey || event.isComposing || event.keyCode === 229
+        || app.getAttribute("aria-busy") === "true" || document.querySelector("dialog[open]")
+        || target instanceof Element && target.closest("input, textarea, select, [contenteditable], [role='textbox'], [role='combobox']")) return;
+      event.preventDefault(); if (!event.repeat) toggleSubPane(Number(event.key)); return;
+    }
     if (event.defaultPrevented || event.altKey || ((event.ctrlKey || event.metaKey) && !cursorCombination)) return;
     const target = event.target;
     const control = target instanceof Element ? target.closest("input, textarea, select, [role='textbox'], [role='combobox']") : null;
@@ -2717,7 +2803,7 @@
       } else if (key === "e" && activeKey) {
         event.preventDefault(); openParameters();
       } else if (key === "b" && activeKey) {
-        event.preventDefault(); applyChartSettings({ ...chartSettings, subIndicator: event.shiftKey ? "volume" : "rangeReturn" }); focusChart();
+        event.preventDefault(); setSubIndicator(event.shiftKey ? "volume" : "rangeReturn"); focusChart();
       } else if (key === "d" && activeKey) {
         event.preventDefault(); chartSettingsRoot.querySelector(".record-enabled").click();
       } else if (key === "f" && activeKey) {
@@ -2830,7 +2916,7 @@
       `<button class="btn main-indicator-button" type="button" data-main-mode="${key}" aria-pressed="false" title="${escapeHTML(indicators.overlayNames[key] || "纯K线（无叠加）")}">${mainLabels[key]}</button>`).join("")}</div>
       <details class="indicator-more"><summary>主图指标说明</summary><label class="indicator-picker" hidden>全部主图指标<select class="main-indicator-select" aria-label="全部主图指标" aria-describedby="main-indicator-description" aria-keyshortcuts="M Shift+M"><option value="none">纯K线（无叠加）</option>${mainOptions}<option value="custom" disabled>多指标叠加</option></select></label>
       <p class="main-indicator-description section-note" id="main-indicator-description" aria-live="polite"></p></details><p class="main-indicator-custom section-note" aria-live="polite" hidden></p></fieldset>
-    <fieldset><legend>副图指标</legend><div class="indicator-options indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) =>
+    <fieldset><legend class="sub-pane-editing">正在编辑副图 1</legend><label class="indicator-picker">编辑编号<select class="active-sub-pane" aria-label="正在编辑副图编号">${Array.from({ length: 9 }, (_, index) => `<option value="${index + 1}">副图 ${index + 1}</option>`).join("")}</select></label><div class="sub-pane-switches" role="group" aria-label="副图显隐（Alt+1～9）"></div><div class="indicator-options indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) =>
       `<button class="btn sub-indicator-button" type="button" data-sub-mode="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div>
       <details class="indicator-more"><summary>副图指标说明</summary><label class="indicator-picker" hidden>全部副图指标<select class="sub-indicator-select" aria-label="全部副图指标" aria-describedby="sub-indicator-description" aria-keyshortcuts="I Shift+I">${subOptions}</select></label>
       <p class="sub-indicator-description section-note" id="sub-indicator-description" aria-live="polite"></p></details>
@@ -2867,7 +2953,7 @@
     </details>
     <details class="indicator-advanced"><summary>多指标叠加与周期设置</summary><div class="indicator-advanced-body"><fieldset><legend>主图叠加（可多选）</legend>${Object.entries(indicators.overlayNames).map(([key, label]) =>
       `<label><input type="checkbox" class="chart-overlay" data-overlay="${key}">${label}</label>`).join("")}</fieldset>
-    <div class="indicator-parameter-editor"></div></div></details>
+    <div class="indicator-parameter-editor"><h4>主图参数</h4><div class="main-parameter-editor"></div><h4 class="sub-parameter-heading">正在编辑副图 1</h4><div class="sub-parameter-editor"></div></div></div></details>
     <p class="indicator-status section-note" role="status"></p>
     <details class="section-note"><summary>指标口径</summary><p>全部主副图周期以日线为基准。分钟线按每日240分钟换算；周线按5个交易日，月线按20个交易日近似换算，四舍五入且至少1根，回归至少2根。换算保持近似观察时长，指标仍按当前周期的实际K线计算。MA/EMA/WMA/HMA/DEMA/TEMA共用周期，VWMA独立设置；顾比、通道及副图参数也可编辑。新高新低范围直接按当前K线周期计算，不参与换算；日量能背景仍按交易日计算，筹码日期及指标系数不变。指标使用全部已加载有效K线，不随缩放或时段显隐重算；历史不足或缺失时留空，暖机后恢复。</p></details>
     </div></section>
@@ -2886,7 +2972,11 @@
     </div></section>`;
   let settingsMainSelection = null, settingsSubSelection = null;
   function renderChartSettings(syncParameters = true) {
+    renderSubPaneControls(chartSettingsRoot);
+    chartSettingsRoot.querySelector(".active-sub-pane").value = chartSettings.activeSubPane;
+    for (const heading of chartSettingsRoot.querySelectorAll(".sub-pane-editing, .sub-parameter-heading")) heading.textContent = "正在编辑副图 " + chartSettings.activeSubPane;
     const parameters = indicatorParameters.resolveParameters(chartSettings, timeframe);
+    const subParameters = indicatorParameters.resolveParameters(chartSettings.subPanes[chartSettings.activeSubPane - 1], timeframe);
     chartSettingsRoot.querySelector(".change-amplitude-filter").hidden = chartSettings.subIndicator !== "changeAmplitude";
     for (const input of chartSettingsRoot.querySelectorAll("[data-change-amplitude-threshold]")) {
       if (document.activeElement !== input || syncParameters) input.value = chartSettings.changeAmplitudeFilter[input.dataset.changeAmplitudeThreshold];
@@ -2911,13 +3001,16 @@
     for (const input of chartSettingsRoot.querySelectorAll(".indicator-event-lookback")) input.checked = chartSettings.events.lookbacks.includes(Number(input.value));
     chartSettingsRoot.querySelector(".chip-lookback").value = String(chartSettings.chipLookback);
     chartSettingsRoot.querySelector(".chip-lookback-label").hidden = chartSettings.chipSource !== "local";
-    if (syncParameters) parameterEditor.discardDrafts(); else parameterEditor.render();
+    if (syncParameters) { parameterEditor.discardDrafts(); mainParameterEditor.discardDrafts(); } else { parameterEditor.render(); mainParameterEditor.render(); }
+    if (!chartSettings.overlays.some(indicatorParameters.groupFor)) mainParameterEditor.suspend();
     const describe = (kind, descriptions) => {
       const group = indicatorParameters.groupFor(kind);
-      return descriptions[kind] + (group ? " 当前" + PERIODS[timeframe] + "参数：" + indicatorParameters.summary(group, parameters[group]) + "根。" : "");
+      return descriptions[kind] + (group ? " 当前" + PERIODS[timeframe] + "参数：" + indicatorParameters.summary(group,
+        (descriptions === indicators.subDescriptions ? subParameters : parameters)[group]) + "根。" : "");
     };
     for (const [selector, names] of [[".main-indicator-select", indicators.overlayNames], [".sub-indicator-select", indicators.subNames]]) {
-      for (const option of chartSettingsRoot.querySelector(selector).options) if (Object.hasOwn(names, option.value)) option.textContent = indicatorParameters.name(option.value, names, parameters);
+      for (const option of chartSettingsRoot.querySelector(selector).options) if (Object.hasOwn(names, option.value)) option.textContent = indicatorParameters.name(option.value, names,
+        names === indicators.subNames ? subParameters : parameters);
     }
     for (const input of chartSettingsRoot.querySelectorAll(".chart-overlay")) input.checked = chartSettings.overlays.includes(input.dataset.overlay);
     for (const input of chartSettingsRoot.querySelectorAll(".cost-overlay-toggle")) input.checked = chartSettings.overlays.includes(input.dataset.overlay);
@@ -2997,10 +3090,20 @@
   function applyChartSettings(value, syncParameters = false, message = "图表设置已保存") {
     const status = chartSettingsRoot.querySelector(".indicator-status");
     try {
-      const next = indicators.normalizeSettings(value);
+      let candidate = value;
+      if (value.subPanes === chartSettings.subPanes && value.activeSubPane === chartSettings.activeSubPane) {
+        const patch = {};
+        for (const field of ["subIndicator", "subDisplay", "changeAmplitudeFilter", "changeAmplitudeTop"]) if (value[field] !== chartSettings[field]) patch[field] = value[field];
+        if (Object.keys(patch).length) {
+          if (patch.subIndicator) patch.visible = true;
+          candidate = indicators.updateSubPane(value, value.activeSubPane, patch);
+        }
+      }
+      const next = indicators.activateSubPane(indicators.normalizeSettings(candidate));
+      const commonChanged = JSON.stringify([chartSettings.overlays, chartSettings.dailyParameters, chartSettings.periodOverrides, chartSettings.records, chartSettings.events])
+        !== JSON.stringify([next.overlays, next.dailyParameters, next.periodOverrides, next.records, next.events]);
       chartSettings = next;
-      indicatorStatistics?.settingsChanged();
-      chartStatisticsMarkers?.contextChanged();
+      if (commonChanged) { indicatorStatistics?.settingsChanged(); chartStatisticsMarkers?.contextChanged(); }
       try { localStorage.setItem(INDICATORS_KEY, JSON.stringify(next)); status.textContent = message; }
       catch { status.textContent = "浏览器无法保存，图表设置仅在本次打开页面内保留。"; }
       renderChartSettings(syncParameters); syncChipCosts(); app.querySelector(".stock-view")?.syncReferenceMarkers?.();
@@ -3008,10 +3111,41 @@
       return true;
     } catch (error) { status.textContent = error.message; return false; }
   }
-  const parameterEditor = window.createIndicatorParameterEditor({ root: chartSettingsRoot.querySelector(".indicator-parameter-editor"),
-    getSettings: () => chartSettings, getPeriod: () => timeframe,
-    onApply: (settings, message) => applyChartSettings(settings, false, message),
-    onStatus: message => { chartSettingsRoot.querySelector(".indicator-status").textContent = message; } });
+  function renderSubPaneControls(root) {
+    const container = root.querySelector(".sub-pane-switches");
+    if (!container.children.length) container.innerHTML = chartSettings.subPanes.map((pane, index) =>
+      `<button class="btn" type="button" data-toggle-sub-pane="${index + 1}" aria-keyshortcuts="Alt+${index + 1}"></button>`).join("");
+    chartSettings.subPanes.forEach((pane, index) => {
+      const button = container.children[index];
+      const name = pane.subIndicator === "changeAmplitude" ? indicators.subNames[pane.subIndicator] : subLabels[pane.subIndicator] || indicators.subNames[pane.subIndicator];
+      button.textContent = `${index + 1} ${name} · ${pane.visible ? "显示" : "隐藏"}`;
+      button.setAttribute("aria-pressed", String(pane.visible)); button.title = `Alt+${index + 1} 切换副图 ${index + 1} 显隐`;
+    });
+  }
+  function toggleSubPane(number) {
+    if (app.getAttribute("aria-busy") === "true") return;
+    const pane = chartSettings.subPanes[number - 1];
+    applyChartSettings(indicators.updateSubPane(chartSettings, number, { visible: !pane.visible }), false, "副图 " + number + (pane.visible ? "已隐藏" : "已显示"));
+  }
+  function selectSubPane(number) {
+    if (number === chartSettings.activeSubPane || app.getAttribute("aria-busy") === "true") return;
+    applyChartSettings(indicators.activateSubPane(chartSettings, number), false, "正在编辑副图 " + number);
+  }
+  function setSubIndicator(subIndicator) {
+    applyChartSettings(indicators.updateSubPane(chartSettings, chartSettings.activeSubPane, { subIndicator, visible: true }));
+  }
+  const editorStatus = message => { chartSettingsRoot.querySelector(".indicator-status").textContent = message; };
+  const mainParameterEditor = window.createIndicatorParameterEditor({ root: chartSettingsRoot.querySelector(".main-parameter-editor"),
+    getSettings: () => chartSettings, getPeriod: () => timeframe, getContext: () => "main",
+    getGroups: () => [...new Set(chartSettings.overlays.map(indicatorParameters.groupFor).filter(Boolean))],
+    onApply: (settings, message) => applyChartSettings(settings, false, message), onStatus: editorStatus });
+  const parameterEditor = window.createIndicatorParameterEditor({ root: chartSettingsRoot.querySelector(".sub-parameter-editor"),
+    getSettings: () => chartSettings.subPanes[chartSettings.activeSubPane - 1], getPeriod: () => timeframe,
+    getContext: () => "sub:" + chartSettings.activeSubPane + ":" + chartSettings.subIndicator,
+    getLabel: () => "副图 " + chartSettings.activeSubPane + " · ",
+    getGroups: () => [indicatorParameters.groupFor(chartSettings.subIndicator)].filter(Boolean),
+    onApply: (pane, message) => applyChartSettings(indicators.updateSubPane(chartSettings, chartSettings.activeSubPane, pane), false, message),
+    onStatus: editorStatus });
   function cycleChartSetting(key, step) {
     if (key === "c") {
       const keys = Object.keys(indicators.colorNames), index = keys.indexOf(chartSettings.colorMode);
@@ -3032,6 +3166,7 @@
   }
   bindIndicatorStrips(chartSettingsRoot);
   chartSettingsRoot.addEventListener("change", event => {
+    if (event.target.matches(".active-sub-pane")) { selectSubPane(Number(event.target.value)); return; }
     if (event.target.matches(".change-amplitude-top-mode")) {
       applyChartSettings({ ...chartSettings, changeAmplitudeTop: { ...chartSettings.changeAmplitudeTop, mode: event.target.value } });
     }
@@ -3056,7 +3191,7 @@
     if (event.target.matches(".chip-line-toggle")) applyChartSettings({ ...chartSettings,
       chipLines: [...chartSettingsRoot.querySelectorAll(".chip-line-toggle:checked")].map(input => input.dataset.chipLine) });
     if (event.target.matches(".main-indicator-select") && event.target.value !== "custom") selectMainIndicator(event.target.value);
-    if (event.target.matches(".sub-indicator-select")) applyChartSettings({ ...chartSettings, subIndicator: event.target.value });
+    if (event.target.matches(".sub-indicator-select")) setSubIndicator(event.target.value);
     if (event.target.matches(".sub-reference-enabled, .sub-state-enabled")) applyChartSettings({ ...chartSettings, subDisplay: {
       references: chartSettingsRoot.querySelector(".sub-reference-enabled").checked, states: chartSettingsRoot.querySelector(".sub-state-enabled").checked } });
     if (event.target.matches(".chart-overlay")) applyChartSettings({ ...chartSettings,
@@ -3106,6 +3241,7 @@
   });
   chartSettingsRoot.addEventListener("click", event => {
     const button = event.target.closest("button");
+    if (button?.dataset.toggleSubPane) { toggleSubPane(Number(button.dataset.toggleSubPane)); return; }
     if (button?.matches(".change-amplitude-clear")) {
       applyChartSettings({ ...chartSettings, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 } });
       for (const input of chartSettingsRoot.querySelectorAll("[data-change-amplitude-threshold]")) input.value = "0";
@@ -3114,7 +3250,7 @@
     }
     if (button?.dataset.colorMode) applyChartSettings({ ...chartSettings, colorMode: button.dataset.colorMode });
     if (button?.dataset.mainMode) selectMainIndicator(button.dataset.mainMode);
-    if (button?.dataset.subMode) applyChartSettings({ ...chartSettings, subIndicator: button.dataset.subMode });
+    if (button?.dataset.subMode) setSubIndicator(button.dataset.subMode);
     if (event.detail > 0 && (button?.dataset.colorMode || button?.dataset.mainMode || button?.dataset.subMode)) focusChart();
   });
   for (const group of chartSettingsRoot.querySelectorAll(".indicator-options, .candle-color-buttons")) group.addEventListener("keydown", event => {
@@ -3128,7 +3264,7 @@
   });
   chartSettingsRoot.querySelector(".indicator-reset").addEventListener("click", () => applyChartSettings(indicators.defaults(), true));
   chartSettingsRoot.querySelector(".chip-cost-retry").addEventListener("click", () => syncChipCosts(true));
-  async function openParameters(vwma = false) {
+  async function openParameters(vwma = false, sub = false) {
     if (document.fullscreenElement) {
       try { await document.exitFullscreen(); }
       catch { return; }
@@ -3136,15 +3272,15 @@
     selectToolTab("primary");
     if (narrowLayout) openMobileSidebar("right");
     else if (!sidebarVisibility.right) toggleSidebar("right");
-    if (activeView === "trading") { tradingSystem?.editParameters(); return; }
+    if (activeView === "trading" && !sub && !vwma) { tradingSystem?.editParameters(); return; }
     if (!vwma && chartSettings.subIndicator === "changeAmplitude") {
       const input = chartSettingsRoot.querySelector('[data-change-amplitude-threshold="change"]');
       input.scrollIntoView?.({ block: "nearest" }); input.focus({ preventScroll: true }); return;
     }
     if (vwma && !chartSettings.overlays.includes("vwma")) applyChartSettings({ ...chartSettings, overlays: [...chartSettings.overlays, "vwma"] });
     chartSettingsRoot.querySelector(".indicator-advanced").open = true;
-    parameterEditor.editCurrent();
-    const input = chartSettingsRoot.querySelector(vwma ? ".indicator-vwma-periods" : ".indicator-parameter-editor input");
+    parameterEditor.editCurrent(); mainParameterEditor.editCurrent();
+    const input = chartSettingsRoot.querySelector(vwma ? ".indicator-vwma-periods" : sub ? ".sub-parameter-editor input" : ".indicator-parameter-editor input");
     const target = input || chartSettingsRoot.querySelector('[data-parameter-target="current"]');
     target.scrollIntoView?.({ block: "nearest" }); target.focus({ preventScroll: true });
   }

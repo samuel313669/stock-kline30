@@ -13,13 +13,13 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   <section class="panel comparison-panel">
     <div class="section-heading comparison-chart-heading"><h3>累计涨跌幅对比</h3><p class="section-note" data-comparison-status role="status" aria-live="polite"></p><div class="comparison-chart-actions"><button type="button" class="btn" data-comparison-marker-toggle="indices" aria-pressed="false">指数竖线</button><button type="button" class="btn" data-comparison-marker-toggle="industries" aria-pressed="false">行业竖线</button><button type="button" class="btn" data-comparison-marker-toggle="statistics" aria-pressed="false">统计标记</button><button type="button" class="btn" data-comparison-legend-toggle aria-expanded="true">图例</button><button type="button" class="btn" data-comparison-coverage>覆盖明细</button><button type="button" class="btn" data-comparison-information>图表信息</button></div></div>
     <div class="comparison-legend" data-comparison-legend></div>
-    <div class="comparison-plot"><canvas class="comparison-base" aria-hidden="true"></canvas><svg class="comparison-markers" aria-hidden="true"></svg><canvas class="comparison-focus" tabindex="0" role="img" aria-label="股票累计涨跌幅对比，可滚轮或双指缩放、左右拖动、双击恢复全区间，左右键查看时间点，Shift加左右键平移，上下键或加减键缩放" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -"></canvas></div>
+    <div class="comparison-plot"><canvas class="comparison-base" aria-hidden="true"></canvas><svg class="comparison-markers" aria-hidden="true"></svg><canvas class="comparison-focus" tabindex="0" role="img" aria-label="股票累计涨跌幅对比，可按住Ctrl加滚轮或双指缩放、左右拖动、双击恢复全区间，左右键查看时间点，Shift加左右键平移，上下键或加减键缩放" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -"></canvas></div>
     <p class="stats-padding comparison-highlight" data-comparison-highlight role="status" aria-live="polite">点击左侧股票或图中曲线高亮查看。</p>
     <p class="stats-padding section-note" data-comparison-cursor></p>
     <p class="stats-padding section-note comparison-marker-reading" data-comparison-marker-reading></p>
     <div class="comparison-timeline"><span data-comparison-first-date></span><input type="range" min="0" max="0" step="1" value="0" aria-label="股票对比日期窗口" data-comparison-slider disabled><span data-comparison-last-date></span></div>
     <div class="comparison-navigation"><div class="comparison-window-actions"><button type="button" class="btn" data-comparison-earliest>最早</button><button type="button" class="btn" data-comparison-backward>← 前移</button><button type="button" class="btn" data-comparison-forward>后移 →</button><button type="button" class="btn" data-comparison-latest>最新窗口</button></div><div class="comparison-zoom-actions"><span class="section-note" data-comparison-window></span><button type="button" class="btn" data-comparison-zoom="out" aria-label="缩小股票对比图">－ 缩小</button><button type="button" class="btn" data-comparison-zoom="in" aria-label="放大股票对比图">＋ 放大</button><button type="button" class="btn" data-comparison-reset>全区间</button><button type="button" class="btn" data-comparison-fullscreen>全屏</button></div></div>
-    <p class="stats-padding section-note comparison-help-line">滚轮 / 双指缩放 · 左右拖动平移 · 点击固定读数 · Esc取消固定</p>
+    <p class="stats-padding section-note comparison-help-line">Ctrl＋滚轮 / 双指缩放 · 左右拖动平移 · 点击固定读数 · Esc取消固定</p>
     <details class="comparison-method"><summary>对比口径与标记设置</summary><p class="section-note" data-comparison-range></p><p class="section-note" data-comparison-baseline>统一起点收盘价为0%；起点缺行情的股票不参与，后续缺行情处断线。</p><p class="section-note">纵轴为累计涨跌幅。全部有效股票均绘制；概览保留峰谷并按需采样，高亮曲线加载完整数据。缺失位置不连接。</p><div class="comparison-chart-actions"><button type="button" class="btn" data-comparison-markers>标记设置</button><button type="button" class="btn" data-comparison-adjust>调整行情窗口</button><button type="button" class="btn" data-comparison-refresh>刷新 / 重试</button></div></details>
   </section>
   <section class="panel comparison-detail"><div class="section-heading"><h3>股票与覆盖明细</h3><label>筛选明细 <input type="search" data-comparison-search placeholder="股票名称 / 代码" autocomplete="off"></label></div>
@@ -653,7 +653,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     const range = getChartWindow(); if (range) changeWindow(0, range.total);
   }
   focusCanvas.addEventListener("wheel", event => {
-    if (!event.deltaY || event.altKey || event.metaKey || event.shiftKey || zoom?.kind === "pinch") return;
+    if (!event.ctrlKey || !event.deltaY || event.altKey || event.metaKey || event.shiftKey || zoom?.kind === "pinch") return;
     const anchor = zoomAnchor(event.clientX); if (anchor === null) return;
     if (!zoom && !startZoom("wheel", anchor)) return;
     event.preventDefault(); event.stopPropagation();

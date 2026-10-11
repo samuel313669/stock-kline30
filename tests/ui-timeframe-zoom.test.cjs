@@ -21,6 +21,39 @@ const ready = (ui, period) => ui.$('#app').getAttribute('aria-busy') === 'false'
 const storage = { 'kline30.chart-indicators.v3': JSON.stringify({ ...indicators.defaults(),
   records: { ...indicators.defaults().records, enabled: false } }) };
 
+test('chart wheel zoom requires Ctrl, resets partial gestures and preserves horizontal panning', async t => {
+  const ui = setup(t, zoomFixture, null, storage), { $, window } = ui;
+  await waitFor(() => ready(ui, '30'));
+  $('.stock-view').setDateWindow(10, 20);
+  await waitFor(() => $('.zoom-size').textContent === '20 / 45 天' && $('.date-slider').value === '10');
+  const plot = $('.chart-scroll');
+  Object.defineProperty(plot, 'clientWidth', { value: 1200 });
+  const wheel = (deltaY, options = {}) => {
+    const event = new window.WheelEvent('wheel', { deltaY, clientX: 60 + 1122 * .25, bubbles: true, cancelable: true, ...options });
+    plot.dispatchEvent(event); return event;
+  };
+  for (const deltaMode of [0, 1, 2]) assert.equal(wheel(-120, { deltaMode }).defaultPrevented, false);
+  assert.equal(wheel(-120, { metaKey: true }).defaultPrevented, false);
+  assert.equal($('.zoom-size').textContent, '20 / 45 天');
+  assert.equal($('.date-slider').value, '10');
+  assert.equal(wheel(-30, { ctrlKey: true }).defaultPrevented, true);
+  assert.equal(wheel(-120).defaultPrevented, false);
+  assert.equal(wheel(-30, { ctrlKey: true }).defaultPrevented, true);
+  await new Promise(resolve => window.requestAnimationFrame(resolve));
+  assert.equal($('.zoom-size').textContent, '20 / 45 天');
+  wheel(-30, { ctrlKey: true });
+  await waitFor(() => $('.zoom-size').textContent === '16 / 45 天');
+  assert.equal($('.date-slider').value, '11');
+  wheel(60, { ctrlKey: true });
+  await waitFor(() => $('.zoom-size').textContent === '20 / 45 天' && $('.date-slider').value === '10');
+  assert.equal(wheel(120, { shiftKey: true }).defaultPrevented, true);
+  await waitFor(() => $('.date-slider').value === '12');
+  assert.equal(wheel(0, { deltaX: -120 }).defaultPrevented, true);
+  await waitFor(() => $('.date-slider').value === '10');
+  assert.equal($('.zoom-size').textContent, '20 / 45 天');
+  assert.deepEqual(ui.errors, []);
+});
+
 test('timeframe switches retain candle density through rounding, short history, cached charts and reload', async t => {
   const ui = setup(t, zoomFixture, null, storage), { $, window } = ui;
   await waitFor(() => ready(ui, '30'));

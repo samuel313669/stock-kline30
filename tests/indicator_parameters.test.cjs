@@ -85,7 +85,7 @@ test('legacy parameters migrate to daily values and only versioned valid overrid
   const legacy = { overlays: ['sma', 'regression', 'vwma'], periods: [20, 5, 5], regressionPeriod: 30,
     vwmaPeriods: [15, 5], subIndicator: 'macd', colorMode: 'previousLow' };
   const migrated = indicators.normalizeSettings(legacy);
-  assert.equal(migrated.version, 3);
+  assert.equal(migrated.version, 4);
   assert.deepEqual(migrated.dailyParameters.ma.periods, [5, 20]);
   assert.deepEqual(migrated.dailyParameters.regression, { period: 30, period2: 60 });
   assert.deepEqual(migrated.dailyParameters.vwma.periods, [5, 15]);
@@ -174,7 +174,7 @@ test('v3 preserves every legacy oscillator period, isolated override and input s
   old.periodOverrides = { '30': { rsi: { period: 23 }, wr: { period: 41 } }, week: { rsi: { period: 9 } } };
   delete old.subDisplay;
   const snapshot = JSON.stringify(old), migrated = indicators.normalizeSettings(old);
-  assert.equal(migrated.version, 3);
+  assert.equal(migrated.version, 4);
   assert.deepEqual(migrated.dailyParameters.rsi, { periods: [7] });
   assert.deepEqual(migrated.dailyParameters.wr, { periods: [19] });
   assert.deepEqual(migrated.periodOverrides['30'], { rsi: { periods: [23] }, wr: { periods: [41] } });

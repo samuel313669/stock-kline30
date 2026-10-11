@@ -81,7 +81,33 @@
       : `M${x},${y + size}L${x - size},${y - size}L${x + size},${y - size}Z`;
     return { tag: "path", attrs: { d, ...attrs } };
   }
-  const defaults = () => ({ version: 3, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "volume", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  const subPaneOrder = ["amount", "changeAmplitude", "rangeReturn", "volume", "macd", "kdj", "rsi", "cci", "obv"];
+  const defaultSubPanes = () => subPaneOrder.map((subIndicator, index) => ({ subIndicator, visible: index === 0,
+    dailyParameters: parameters.defaults(), periodOverrides: {}, subDisplay: { references: true, states: true },
+    changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 } }));
+  const defaults = () => ({ version: 4, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  function normalizeSubPane(value) {
+    if (!value || !Object.hasOwn(subNames, value.subIndicator) || typeof value.visible !== "boolean") throw new Error("副图指标或显隐设置无效。");
+    const subDisplay = value.subDisplay ?? { references: true, states: true };
+    if (typeof subDisplay.references !== "boolean" || typeof subDisplay.states !== "boolean") throw new Error("副图显示设置无效。");
+    const filter = value.changeAmplitudeFilter ?? { change: 0, amplitude: 0 };
+    if (!filter || Array.isArray(filter) || Object.keys(filter).some(key => !["change", "amplitude"].includes(key))
+      || ["change", "amplitude"].some(key => !Number.isFinite(filter[key]) || filter[key] < 0)) throw new Error("涨跌幅及振幅阈值须为非负有限数，单位为%。");
+    return { subIndicator: value.subIndicator, visible: value.visible, ...parameters.migrate({ ...value, version: value.version ?? 3 }),
+      subDisplay: { ...subDisplay }, changeAmplitudeFilter: { ...filter }, changeAmplitudeTop: normalizeChangeAmplitudeTop(value.changeAmplitudeTop) };
+  }
+  // Top-level fields remain available to single-pane callers and older research schemes.
+  function activateSubPane(settings, number = settings.activeSubPane) {
+    if (!Number.isInteger(number) || number < 1 || number > 9) throw new Error("副图编辑编号须为1—9。");
+    const pane = settings.subPanes[number - 1];
+    return { ...settings, activeSubPane: number, subIndicator: pane.subIndicator, subDisplay: pane.subDisplay,
+      changeAmplitudeFilter: pane.changeAmplitudeFilter, changeAmplitudeTop: pane.changeAmplitudeTop };
+  }
+  function updateSubPane(settings, number, patch) {
+    if (!Number.isInteger(number) || number < 1 || number > 9) throw new Error("副图编号须为1—9。");
+    const subPanes = settings.subPanes.map((pane, index) => index === number - 1 ? normalizeSubPane({ ...pane, ...patch }) : pane);
+    return activateSubPane({ ...settings, subPanes });
+  }
   function normalizeChangeAmplitudeTop(value = { mode: "off", percent: 10 }) {
     if (!value || typeof value !== "object" || Array.isArray(value)
       || Object.keys(value).some(key => !["mode", "percent"].includes(key))
@@ -223,7 +249,18 @@
       throw new Error("分类事件标记样式无效；每类须选择三角、竖线、圆点、菱形、方块、箭头或短柱。");
     }
     const markerStyles = Object.fromEntries(Object.keys(markerKinds).map(kind => [kind, markerStyleFor(value, kind)]));
-    return { version: 3, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
+    let subPanes, activeSubPane;
+    if (value.subPanes !== undefined && value.version >= 4) {
+      if (!Array.isArray(value.subPanes) || value.subPanes.length !== 9 || !Number.isInteger(value.activeSubPane)
+        || value.activeSubPane < 1 || value.activeSubPane > 9) throw new Error("须配置固定9个副图，编辑编号须为1—9。");
+      subPanes = value.subPanes.map(normalizeSubPane); activeSubPane = value.activeSubPane;
+    } else {
+      subPanes = defaultSubPanes().map(pane => ({ ...pane, visible: false }));
+      activeSubPane = subPaneOrder.indexOf(value.subIndicator) + 1 || 9;
+      subPanes[activeSubPane - 1] = normalizeSubPane({ ...value, ...parameters.migrate(value), version: 3, visible: true });
+    }
+    return { version: 4, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
+      subPanes, activeSubPane,
       subIndicator: value.subIndicator, colorMode: value.colorMode,
       subDisplay: { references: subDisplay.references, states: subDisplay.states },
       changeAmplitudeFilter: { change: filter.change, amplitude: filter.amplitude },
@@ -776,7 +813,7 @@
         label: useClose ? "昨收" : mode === "firstHigh" ? "首根最高" : "首根最低", kind: useClose ? "previousClose" : mode };
     });
   }
-  function calculate(bars, rawSettings, { times = dayTimes, recordBars = null, chipRows = [], period = "30" } = {}) {
+  function calculate(bars, rawSettings, { times = dayTimes, recordBars = null, chipRows = [], period = "30", includeSub = true } = {}) {
     const settings = normalizeSettings(rawSettings), closes = bars.map(bar => bar.c), overlays = [];
     const p = parameters.resolveParameters(settings, period), unique = values => [...new Set(values)];
     const chips = settings.overlays.includes("chipCost") ? chipRecords(bars, chipRows, period) : [];
@@ -807,6 +844,18 @@
         for (const [key, label, color] of [["middle", "BOLL中", colors[0]], ["upper", "BOLL上", colors[1]], ["lower", "BOLL下", colors[2]]]) overlays.push(series("boll" + key, label + p.boll.period, bands[key], color));
       }
     }
+    const sub = includeSub ? calculateSub(bars, settings, { times, period }) : null;
+    const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
+    return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
+      period === "day" ? bars : null, period),
+      priceRecords: priceRecords(bars, settings.records, recordTimes),
+      records: !recordBars && ["week", "month"].includes(period) ? new Map()
+        : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
+  }
+  function calculateSub(bars, pane, { times = dayTimes, period = "30" } = {}) {
+    const settings = normalizeSubPane({ ...pane, visible: pane.visible ?? true });
+    const p = parameters.resolveParameters(settings, period), closes = bars.map(bar => bar.c), unique = values => [...new Set(values)];
+    const series = (key, label, values, color) => ({ key, label, values, color });
     const sub = { id: settings.subIndicator, name: parameters.name(settings.subIndicator, subNames, p), unit: subUnits[settings.subIndicator], lines: [], histogram: null, histograms: [], dailyHistogram: null, references: [], bounds: null };
     if (sub.id === "volume") {
       const volumes = bars.map(bar => finite(bar.v) && bar.v >= 0 ? bar.v : null);
@@ -875,14 +924,11 @@
       sub.lines = [series("cmf", "CMF" + p.cmf.period, cmf(bars, p.cmf.period), colors[0])]; sub.references = [-.05, 0, .05];
     }
     sub.states = subStates(sub, bars, times);
-    const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
-    return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
-      period === "day" ? bars : null, period),
-      priceRecords: priceRecords(bars, settings.records, recordTimes),
-      records: !recordBars && ["week", "month"].includes(period) ? new Map()
-        : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
+    return sub;
   }
   const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
+    subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub,
+    calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
     sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, summarizeChangeAmplitude, filterChangeAmplitudeTop, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;

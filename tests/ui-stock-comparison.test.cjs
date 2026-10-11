@@ -165,7 +165,7 @@ function zoomFixture(t) {
 
 function wheel(ui, deltaY, options = {}) {
   const event = new ui.window.WheelEvent('wheel', { deltaY, clientX: 66 + 1018 * .25, clientY: 150,
-    bubbles: true, cancelable: true, ...options });
+    ctrlKey: true, bubbles: true, cancelable: true, ...options });
   ui.root.querySelector('.comparison-focus').dispatchEvent(event); return event;
 }
 
@@ -195,6 +195,11 @@ test('wheel bursts zoom around the pointed date, preview markers and commit one 
 
 test('wheel zoom handles tiny deltas, line and page units, bounds, and allows scrolling outside the plot', async t => {
   const ui = zoomFixture(t); ui.module.activate(true); await waitFor(() => ui.root.dataset.drawn === '1');
+  for (const deltaMode of [0, 1, 2]) assert.equal(wheel(ui, -120, { ctrlKey: false, deltaMode }).defaultPrevented, false);
+  assert.equal(ui.root.querySelector('.comparison-focus').classList.contains('zooming'), false);
+  assert.equal(ui.root.querySelector('.comparison-base').style.visibility, '');
+  assert.deepEqual(ui.changes, []);
+  assert.equal(ui.getRange().count, 40);
   assert.equal(wheel(ui, -60, { clientX: 10 }).defaultPrevented, false);
   assert.equal(wheel(ui, -60, { shiftKey: true }).defaultPrevented, false);
   assert.equal(wheel(ui, 0, { deltaX: 60 }).defaultPrevented, false);

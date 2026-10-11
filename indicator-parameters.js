@@ -93,7 +93,7 @@
     return result;
   }
   function migrate(value) {
-    if (value.version === 3) return { dailyParameters: normalizeDaily(value.dailyParameters), periodOverrides: normalizeOverrides(value.periodOverrides) };
+    if (value.version === 3 || value.version === 4) return { dailyParameters: normalizeDaily(value.dailyParameters), periodOverrides: normalizeOverrides(value.periodOverrides) };
     if (value.version === 2) {
       const upgrade = (groups, daily = false) => {
         if (!groups || typeof groups !== "object" || Array.isArray(groups)) throw new Error("指标参数设置无效。");

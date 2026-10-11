@@ -100,7 +100,7 @@ test('chart retains candle nodes, gaps and statistics when visibility changes', 
       const hits = [...window.document.querySelectorAll(`.chart-svg [data-date="${day}"]`)];
       assert.equal(Number(line.getAttribute('x1')), Number(hits[0].getAttribute('x')));
       assert.ok(Math.abs(Number(line.getAttribute('x2')) - Number(hits.at(-1).getAttribute('x')) - Number(hits.at(-1).getAttribute('width'))) < 1e-8);
-      const paint = hits[0].previousElementSibling.previousElementSibling.previousElementSibling.getAttribute('stroke');
+      const paint = $(`[data-candle-wick-index="${hits[0].dataset.barIndex}"]`).getAttribute('stroke');
       const gradient = window.document.getElementById(paint.slice(5, -1));
       const boundary = Number(gradient.getAttribute('y1')) + Number(gradient.querySelector('[data-return-pct="0"]').getAttribute('offset'))
         * (Number(gradient.getAttribute('y2')) - Number(gradient.getAttribute('y1')));
@@ -897,7 +897,7 @@ test('daily indicator parameters, isolated timeframe drafts and overrides surviv
   change('.indicator-periods', '7,11', 'input');
   change('[data-parameter-group="macd"][data-parameter-field="slow"]', '10', 'input');
   const before = JSON.stringify(current());
-  $('.indicator-apply').click(); assert.match($('.indicator-status').textContent, /慢周期/);
+  $('.sub-parameter-editor .indicator-apply').click(); assert.match($('.indicator-status').textContent, /慢周期/);
   assert.equal(JSON.stringify(current()), before);
   change('[data-parameter-group="macd"][data-parameter-field="slow"]', '208', 'input');
   $('.indicator-apply').click();
@@ -930,12 +930,14 @@ test('daily indicator parameters, isolated timeframe drafts and overrides surviv
   assert.ok(current().periodOverrides['30']);
   assert.equal($('.indicator-periods').value, '20,40,80,240');
   change('.sub-indicator-select', 'rsi');
+  const beforeMainBaseline = current().subPanes;
   $('[data-parameter-target="daily"]').click(); assert.equal($('.indicator-periods').value, '10,30');
-  assert.match($('.indicator-timeframe-note').textContent, /清除所有/);
+  assert.match($('.indicator-timeframe-note').textContent, /清除本编辑区/);
   assert.equal($('.indicator-apply').textContent, '应用日线基准并重算全部周期');
   $('.indicator-apply').click();
   assert.deepEqual(current().dailyParameters.ma.periods, [10, 30]);
-  assert.deepEqual(current().periodOverrides, {}); // Also clears MACD, even though RSI is now selected.
+  assert.deepEqual(current().periodOverrides, {});
+  assert.deepEqual(current().subPanes, beforeMainBaseline); // Applying the main baseline leaves every pane unchanged.
   $('[data-parameter-target="current"]').click(); assert.equal($('.indicator-periods').value, '40,120');
   await switchPeriod('30'); assert.equal($('.indicator-periods').value, '80,240');
   $('.scheme-restore').click();
@@ -961,7 +963,7 @@ test('legacy indicator preferences migrate to a daily baseline and a corrupt new
   assert.equal($('.indicator-regression-period').value, '240');
   assert.equal($('.indicator-vwma-periods').value, '80');
   const migrated = JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3'));
-  assert.equal(migrated.version, 3);
+  assert.equal(migrated.version, 4);
   assert.deepEqual(migrated.dailyParameters.ma.periods, [20]);
   assert.deepEqual(migrated.periodOverrides, {});
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v1'), JSON.stringify(legacy));
@@ -984,6 +986,8 @@ test('long minute lookbacks show warm-up notices and accept values beyond the ol
   const input = $('[data-parameter-group="trix"][data-parameter-field="period"]');
   input.value = '5'; $('[data-parameter-group="trix"][data-parameter-field="signal"]').value = '3';
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.equal($('[data-main-indicator="regression"]').getAttribute('d'), '');
+  $('.main-parameter-editor .indicator-apply').click();
   await waitFor(() => $('[data-main-indicator="regression"]')?.getAttribute('d').startsWith('M'));
   const saved = JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3'));
   assert.deepEqual(saved.periodOverrides['5'].regression, { period: 300, period2: 12000 });
