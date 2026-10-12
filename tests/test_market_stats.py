@@ -342,6 +342,18 @@ class StatisticsTests(unittest.TestCase):
         self.build()
         with urlopen(base + "/api/board-indices") as response:
             self.assertEqual(json.load(response)["indices"][0]["id"], "sh:881001")
+        with patch('market_data.now', return_value=self.as_of):
+            with urlopen(base + "/api/industry-indices/index-sh-881001?period=day&historyDays=2") as response:
+                chart = json.load(response)
+                self.assertEqual(chart['key'], 'index-sh-881001')
+                self.assertEqual(chart['meta']['adjustmentKey'], 'none')
+                self.assertTrue(chart['bars'])
+            with urlopen(base + "/api/industry-indices/index-sh-881001/daily-returns?historyDays=2") as response:
+                self.assertEqual(json.load(response)['key'], 'index-sh-881001')
+        for suffix, expected in [('index-sh-881001?adjust=qfq', 422), ('index-sh-999999', 404)]:
+            with self.assertRaises(HTTPError) as error: urlopen(base + '/api/industry-indices/' + suffix)
+            self.assertEqual(error.exception.code, expected)
+            error.exception.close()
         with post("/api/market-stats/segments", {"boardId": "sh:881001"}) as response:
             segments = json.load(response)
             self.assertEqual(segments["segments"][0]["end"], "2026-01-05")

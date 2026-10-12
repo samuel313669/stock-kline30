@@ -16,7 +16,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   const defaultPriceThresholds = () => ({ change: 5, amplitude: 7 });
   const cloneTrigger = trigger => ({ enabled: trigger.enabled,
     up: { enabled: trigger.up.enabled, value: trigger.up.value }, down: { enabled: trigger.down.enabled, value: trigger.down.value } });
-  let settings = { enabled: false, scope: "all", lookback: 20, metric: "sma", groups: { records: true, breadth: true, change: true, amplitude: true },
+  let settings = { enabled: false, scope: "all", lookback: 20, metric: "sma", top: { enabled: false, percent: 10 }, groups: { records: true, breadth: true, change: true, amplitude: true },
     priceThresholdsByScope: Object.fromEntries(triggerScopes.map(scope => [scope, defaultPriceThresholds()])),
     triggersByScope: Object.fromEntries(triggerScopes.map(scope => [scope, defaultTrigger()])) };
   let triggerScope = "all";
@@ -29,6 +29,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   const completedResults = new Map();
   let activeJob = null, pendingStart = Promise.resolve(), pendingCancel = Promise.resolve();
   let currentStatus = { text: "", busy: false };
+  let invalidTop = "", selectionCache = null;
   function validateTrigger(trigger) {
     if (typeof trigger?.enabled !== "boolean" || ["up", "down"].some(key =>
       typeof trigger[key]?.enabled !== "boolean" || !Number.isFinite(trigger[key]?.value)
@@ -39,6 +40,8 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
       || ["change", "amplitude"].some(key => !Number.isFinite(value[key]) || value[key] < 0)) throw new Error("每日涨跌幅及振幅阈值须为非负有限数，单位为%。");
   }
   function validate(value) {
+    if (value?.top !== undefined && (typeof value.top.enabled !== "boolean" || !Number.isFinite(value.top.percent)
+      || value.top.percent <= 0 || value.top.percent > 100)) throw new Error("统计标记 Top X 须为大于0、不超过100的有限数值。");
     if (!value || typeof value.enabled !== "boolean" || !["all", "list"].includes(value.scope)
       || !core.lookbackChoices.includes(value.lookback) || typeof value.metric !== "string"
       || !/^[a-zA-Z]+(?::\d+)?$/.test(value.metric)) throw new Error("统计信息标记设置无效。");
@@ -54,6 +57,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     validate(value);
     const trigger = value.trigger || defaultTrigger(false);
     return { enabled: value.enabled, scope: value.scope, lookback: value.lookback, metric: value.metric,
+      top: { enabled: value.top?.enabled ?? false, percent: value.top?.percent ?? 10 },
       groups: Object.fromEntries(Object.keys(markerGroups).map(group => [group, value.groups?.[group] ?? true])),
       priceThresholdsByScope: Object.fromEntries(triggerScopes.map(scope => [scope, { ...(value.priceThresholdsByScope?.[scope] || defaultPriceThresholds()) }])),
       triggersByScope: Object.fromEntries(triggerScopes.map(scope => [scope, cloneTrigger(value.triggersByScope?.[scope] || trigger)])) };
@@ -64,6 +68,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   const activeTrigger = () => settings.triggersByScope[triggerScope];
   const activePriceThresholds = () => settings.priceThresholdsByScope[triggerScope];
   const thresholdKey = () => JSON.stringify(activePriceThresholds());
+  const sampleUnit = () => loadedPeriod === "cycle" ? "段" : "日";
   const scopeLabel = () => settings.scope === "all" ? "全市场" : getScope().label;
   function getSettings() {
     return { ...normalize(settings), trigger: cloneTrigger(activeTrigger()) };
@@ -80,7 +85,12 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
           : group === "breadth" ? '<label>多空判断指标<select data-stat-marker-metric></select></label>'
           : `<label>${group === "change" ? "绝对涨跌幅" : "振幅"}阈值（%）<input type="number" min="0" step="any" required data-stat-marker-price-threshold="${group}" aria-label="每日${group === "change" ? "绝对涨跌幅" : "振幅"}阈值百分比"></label>`}
         <label>标记样式<select data-stat-marker-style="${group}" aria-label="${config.label}标记样式">${window.KlineIndicators.markerStyleOptions()}</select></label></fieldset>`).join("")}
+      <label><input type="checkbox" data-stat-marker-top-enabled> Top 筛选</label>
+      <label>Top X（%）<input type="number" min="0" max="100" step="any" required data-stat-marker-top-percent aria-label="统计标记Top百分比"></label>
       <button type="button" class="btn" data-stat-marker-refresh>刷新统计标记</button></div>
+    <p class="section-note" data-stat-marker-top-note role="status">Top 未开启</p>
+    <p class="section-note" data-stat-marker-period-note></p>
+    <p class="section-note">Top叠加现有条件，按当前窗口及已显示时段的实际候选标记排名。四组独立，前三组正负差分别排名，振幅单独排名；边界并列全部保留，零差及缺失不参与。</p>
     <p class="section-note" data-stat-marker-price-note role="status"></p>
     <p class="section-note">每日涨跌幅较前一条有效收盘计算，振幅为全天最高与最低之差 / 前收盘。严格超过幅度阈值的股票计入数量和占比；两组独立显示，不受下方日期筛选影响。缺前收或因子不计入，分钟时段不完整时不计入振幅样本。分钟图每天标记一次，周/月采用周期内最后一个达标交易日，详情保留全部达标日期。</p>
     <fieldset class="statistics-marker-conditions"><legend data-stat-marker-trigger-scope>全市场原有两组标记触发条件</legend><label><input type="checkbox" data-stat-marker-filter> 新高新低、多头空头仅标记涨跌占比超过阈值的日期</label>
@@ -114,7 +124,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
       ? (loadedPeriod && !dailyAvailable ? "服务尚未提供每日涨跌占比，请重启服务后刷新统计标记。"
         : ["up", "down"].some(key => trigger[key].enabled) ? "严格超过阈值才触发；无有效样本的日期不标记。" : "请至少启用上涨或下跌条件；当前不显示标记。")
       : "当前显示全部统计日期。");
-    el("price-note").textContent = invalidPrice || priceMessage || `${triggerLabels[triggerScope]}每日幅度阈值：涨跌幅 ±${activePriceThresholds().change}%，振幅 ${activePriceThresholds().amplitude}%；有达标股票即显示对应标记。`;
+    el("price-note").textContent = invalidPrice || priceMessage || `${triggerLabels[triggerScope]}每${sampleUnit()}幅度阈值：涨跌幅 ±${activePriceThresholds().change}%，振幅 ${activePriceThresholds().amplitude}%；有达标股票即显示对应标记。`;
   }
   function completedStatus() {
     if (loadedPeriod) status(completionText + (cacheReused ? " · 已复用统计缓存" : "") + (activeTrigger().enabled ? " · 原有两组 " + [...triggerPoints.values()].reduce((n, rows) => n + rows.length, 0) + "个触发日期" : ""));
@@ -127,7 +137,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
       if (!row.eligible) continue;
       const reasons = ["up", "down"].filter(key => trigger[key].enabled && Number.isFinite(row[key + "Rate"]) && row[key + "Rate"] > trigger[key].value);
       if (!reasons.length) continue;
-      const key = ["week", "month"].includes(loadedPeriod) ? pointKey(row.at, loadedPeriod) : row.date;
+      const key = loadedPeriod === "cycle" ? row.at : ["week", "month"].includes(loadedPeriod) ? pointKey(row.at, loadedPeriod) : row.date;
       if (!triggerPoints.has(key)) triggerPoints.set(key, []);
       triggerPoints.get(key).push({ ...row, reasons });
     }
@@ -149,6 +159,9 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     for (const group of Object.keys(markerGroups)) root.querySelector(`[data-stat-marker-group="${group}"]`).checked = settings.groups[group];
     el("metric").innerHTML = metrics.map(row => `<option value="${esc(row.id)}">${esc(row.name)}</option>`).join(""); el("metric").value = settings.metric;
     el("refresh").disabled = !settings.enabled;
+    el("period-note").textContent = context.period === "cycle" ? "当前为涨跌段：幅度计数与涨跌占比触发按每段独立统计，各段保留自己的时间点；原每日统计继续单独保留。" : "";
+    el("top-enabled").checked = settings.top.enabled;
+    if (!invalidTop) el("top-percent").value = settings.top.percent;
     el("context").textContent = `${names[context.period]} · ${context.adjustment === "none" ? "不复权" : context.adjustment === "qfq" ? "前复权" : "后复权"} · ${scopeLabel()}`;
     el("trigger-scope").textContent = triggerLabels[triggerScope] + "标记触发条件";
   }
@@ -166,7 +179,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   }
   function config() {
     const context = getContext();
-    return { period: context.period, adjust: context.adjustment, codes: settings.scope === "all" ? null : [...getScope().codes].sort(),
+    return { period: context.period, cycleContext: context.cycleContext, adjust: context.adjustment, codes: settings.scope === "all" ? null : [...getScope().codes].sort(),
       parameters: { dailyParameters: context.settings.dailyParameters, periodOverrides: context.settings.periodOverrides },
       lookbacks: [settings.lookback], metricIds: ["record:" + settings.lookback, settings.metric] };
   }
@@ -259,9 +272,10 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     points = new Map(records.filter(row => breadthPoints.has(pointKey(row.at, period))).map(row => [pointKey(row.at, period),
       { at: row.at, records: row, breadth: breadthPoints.get(pointKey(row.at, period)), scopeLabel: label, lookback }]));
     if (result.coverage.total && !points.size) throw new Error("新高新低与多空统计时间点不一致");
-    dailyAvailable = Array.isArray(result.dailyBreadth);
+    const breadthRows = period === "cycle" ? result.cycleBreadth : result.dailyBreadth;
+    dailyAvailable = Array.isArray(breadthRows);
     if (activeTrigger().enabled && !dailyAvailable) throw new Error("服务尚未提供每日涨跌占比，请重启服务后刷新统计标记");
-    dailyPoints = new Map((result.dailyBreadth || []).map(row => [row.date, row]));
+    dailyPoints = new Map((breadthRows || []).map(row => [period === "cycle" ? row.at : row.date, row]));
     loadedPeriod = period;
     applyThresholdResult(result, priceThresholds);
     cacheReused = Boolean(job.cacheHit);
@@ -281,11 +295,12 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   function applyThresholdResult(result, thresholds) {
     if (result.dailyThresholds && ["change", "amplitude"].some(key => result.dailyThresholds[key] !== thresholds[key])) throw new Error("每日幅度统计阈值与当前查询不一致");
     if (result.dailyThresholdStats !== undefined && !Array.isArray(result.dailyThresholdStats)) throw new Error("每日幅度统计结果格式无效");
+    const thresholdRows = loadedPeriod === "cycle" ? result.cycleThresholdStats : result.dailyThresholdStats;
     loadedThresholds = JSON.stringify(thresholds);
-    thresholdAvailable = Array.isArray(result.dailyThresholdStats);
+    thresholdAvailable = Array.isArray(thresholdRows);
     thresholdPoints = new Map();
-    for (const row of result.dailyThresholdStats || []) {
-      const key = ["week", "month"].includes(loadedPeriod) ? pointKey(row.at, loadedPeriod) : row.date;
+    for (const row of thresholdRows || []) {
+      const key = loadedPeriod === "cycle" ? row.at : ["week", "month"].includes(loadedPeriod) ? pointKey(row.at, loadedPeriod) : row.date;
       if (!thresholdPoints.has(key)) thresholdPoints.set(key, []);
       thresholdPoints.get(key).push(row);
     }
@@ -320,13 +335,50 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   }
   function snapshot(date, time, period) {
     const point = settings.enabled && loadedPeriod === period ? points.get(pointKey(date + " " + time, period)) : null;
-    const key = ["week", "month"].includes(period) ? pointKey(date + " " + time, period) : date;
-    return point ? { ...point, daily: dailyPoints.get(point.at.slice(0, 10)), triggers: triggerPoints.get(key) || [],
+    const key = period === "cycle" ? date + " " + time : ["week", "month"].includes(period) ? pointKey(date + " " + time, period) : date;
+    return point ? { ...point, daily: dailyPoints.get(period === "cycle" ? point.at : point.at.slice(0, 10)), triggers: triggerPoints.get(key) || [],
       thresholdRows: loadedThresholds === thresholdKey() ? thresholdPoints.get(key) || [] : [] } : null;
   }
   function markerPoint(date, time, period) {
     const point = snapshot(date, time, period);
     return point && markerStyles(point).some(style => settings.groups[style.group] && style.visible && style.difference !== null) ? point : null;
+  }
+  // Shared by the main and comparison charts; information continues to use raw snapshots.
+  function selectWindow(timeline, period) {
+    const key = JSON.stringify([timeline, period, getSettings(), invalidTop, invalidTrigger, invalidPrice]);
+    if (selectionCache?.key === key && selectionCache.points === points && selectionCache.thresholds === thresholdPoints
+      && selectionCache.triggers === triggerPoints) return selectionCache.result;
+    const candidates = [], seen = new Set();
+    timeline.forEach((at, index) => {
+      const date = at.slice(0, 10), point = markerPoint(date, at.slice(11), period);
+      if (!point) return;
+      for (const style of markerStyles(point)) {
+        const identity = date + ":" + style.group;
+        const deduplicate = period !== "cycle" && (activeTrigger().enabled || ["change", "amplitude"].includes(style.group));
+        if (!settings.groups[style.group] || !style.visible || style.difference === null || deduplicate && seen.has(identity)) continue;
+        seen.add(identity); candidates.push({ ...style, index, at, point });
+      }
+    });
+    let result = candidates;
+    const summaries = [];
+    if (settings.top.enabled) {
+      const retained = new Set();
+      for (const [group, config] of Object.entries(markerGroups)) {
+        if (!settings.groups[group]) continue;
+        for (const positive of group === "amplitude" ? [true] : [true, false]) {
+          const rows = candidates.filter(row => row.group === group && Number.isFinite(row.rate) && (positive ? row.rate > 0 : row.rate < 0));
+          const magnitudes = rows.map(row => Math.abs(row.rate)).sort((a, b) => b - a);
+          const cutoff = magnitudes[Math.ceil(rows.length * settings.top.percent / 100) - 1];
+          const kept = rows.filter(row => Math.abs(row.rate) >= cutoff);
+          kept.forEach(row => retained.add(row));
+          summaries.push(`${config.label}${group === "amplitude" ? "" : positive ? "正差" : "负差"} ${kept.length}/${rows.length} · 截止 ${Number.isFinite(cutoff) ? cutoff.toFixed(2) + "%" : "—"}`);
+        }
+      }
+      result = invalidTop ? [] : candidates.filter(row => retained.has(row));
+    }
+    el("top-note").textContent = invalidTop || (settings.top.enabled ? `Top ${settings.top.percent}% · ` + summaries.join("；") : "Top 未开启");
+    selectionCache = { key, points, thresholds: thresholdPoints, triggers: triggerPoints, result };
+    return result;
   }
   function countText(row, key) {
     const count = row.counts?.[key], denominator = row.denominators?.[key];
@@ -383,21 +435,21 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     const display = ["week", "month"].includes(loadedPeriod) ? rows.filter(row => row.change?.counts?.up + row.change?.counts?.down > 0 || row.amplitude?.counts?.above > 0) : rows;
     return (display.length ? display : rows.slice(-1)).flatMap(row => {
       const rate = value => Number.isFinite(value) ? value.toFixed(2) + "%" : "—";
-      return [`${row.date} 日涨跌幅（截至 ${row.at}）：上涨 > +${thresholds.change}% ${countText(row.change, "up")} (${rate(row.change.rates?.up)}) · 下跌 < −${thresholds.change}% ${countText(row.change, "down")} (${rate(row.change.rates?.down)}) · 有效 ${row.change.eligible}/${row.scopeTotal}`,
-        `${row.date} 日振幅 > ${thresholds.amplitude}%：${countText(row.amplitude, "above")} (${rate(row.amplitude.rates?.above)}) · 有效 ${row.amplitude.eligible}/${row.scopeTotal}`];
+      return [`${row.date} ${sampleUnit()}涨跌幅（截至 ${row.at}）：上涨 > +${thresholds.change}% ${countText(row.change, "up")} (${rate(row.change.rates?.up)}) · 下跌 < −${thresholds.change}% ${countText(row.change, "down")} (${rate(row.change.rates?.down)}) · 有效 ${row.change.eligible}/${row.scopeTotal}`,
+        `${row.date} ${sampleUnit()}振幅 > ${thresholds.amplitude}%：${countText(row.amplitude, "above")} (${rate(row.amplitude.rates?.above)}) · 有效 ${row.amplitude.eligible}/${row.scopeTotal}`];
     });
   }
   function triggerText(point) {
     const trigger = activeTrigger();
     const row = point.daily;
-    const rates = row ? `日涨跌截至 ${row.at} · 有效 ${row.eligible}/${row.scopeTotal} · 上涨 ${row.upRate === null ? "—" : row.upRate.toFixed(2) + "%"} · 下跌 ${row.downRate === null ? "—" : row.downRate.toFixed(2) + "%"}` : "该统计日期没有有效日涨跌样本";
+    const rates = row ? `${sampleUnit()}涨跌截至 ${row.at} · 有效 ${row.eligible}/${row.scopeTotal} · 上涨 ${row.upRate === null ? "—" : row.upRate.toFixed(2) + "%"} · 下跌 ${row.downRate === null ? "—" : row.downRate.toFixed(2) + "%"}` : `该统计时间点没有有效${sampleUnit()}涨跌样本`;
     return rates + (trigger.enabled ? " · " + (invalidTrigger || (point.triggers.length ? "触发：" + point.triggers.map(row => row.date + " " + row.reasons.map(key => (key === "up" ? "上涨" : "下跌") + "占比 > " + trigger[key].value + "%").join("、")).join("；") : "未超过启用的涨跌占比阈值")) : "");
   }
   function lines(point) {
     const count = countText;
     const trigger = activeTrigger();
     const daily = point.daily;
-    const dailyLine = daily ? [`日涨跌（截至 ${daily.at}）：上涨 ${daily.up}只 (${daily.upRate === null ? "—" : daily.upRate.toFixed(2) + "%"}) · 下跌 ${daily.down}只 (${daily.downRate === null ? "—" : daily.downRate.toFixed(2) + "%"}) · 平盘 ${daily.flat}只 · 有效 ${daily.eligible}/${daily.scopeTotal}`] : [];
+    const dailyLine = daily ? [`${sampleUnit()}涨跌（截至 ${daily.at}）：上涨 ${daily.up}只 (${daily.upRate === null ? "—" : daily.upRate.toFixed(2) + "%"}) · 下跌 ${daily.down}只 (${daily.downRate === null ? "—" : daily.downRate.toFixed(2) + "%"}) · 平盘 ${daily.flat}只 · 有效 ${daily.eligible}/${daily.scopeTotal}`] : [];
     const triggerLines = trigger.enabled ? point.triggers.map(row => `${row.date} 触发：` + row.reasons.map(key => `${key === "up" ? "上涨" : "下跌"}占比 ${row[key + "Rate"].toFixed(2)}% > ${trigger[key].value}%`).join("；")) : [];
     return [`统计信息 · ${point.scopeLabel} · ${point.at}`,
       `${point.lookback}根新高 ${count(point.records, "high")} · 新低 ${count(point.records, "low")}`,
@@ -406,6 +458,12 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
       `有效样本：新高新低 ${point.records.eligible}/${point.records.scopeTotal} · 多空 ${point.breadth.eligible}/${point.breadth.scopeTotal}（不计缺失与历史不足）`, ...dailyLine, ...triggerLines, ...thresholdLines(point)];
   }
   root.addEventListener("change", event => {
+    if (event.target === el("top-enabled")) {
+      settings.top.enabled = event.target.checked;
+      const value = el("top-percent").valueAsNumber;
+      invalidTop = settings.top.enabled && (!Number.isFinite(value) || value <= 0 || value > 100) ? "统计标记 Top X 须为大于0、不超过100的有限数值。" : "";
+      save(); onChange(); return;
+    }
     if (event.target.matches("[data-stat-marker-group]")) {
       settings.groups[event.target.dataset.statMarkerGroup] = event.target.checked;
       save(); onChange(); return;
@@ -425,6 +483,13 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
     contextChanged(); onChange();
   });
   root.addEventListener("input", event => {
+    if (event.target === el("top-percent")) {
+      const value = event.target.valueAsNumber;
+      invalidTop = settings.top.enabled && (!Number.isFinite(value) || value <= 0 || value > 100) ? "统计标记 Top X 须为大于0、不超过100的有限数值。" : "";
+      if (Number.isFinite(value) && value > 0 && value <= 100) { settings.top.percent = value; save(); }
+      el("top-note").textContent = invalidTop || (settings.top.enabled ? `Top ${settings.top.percent}%` : "Top 未开启");
+      onChange(); return;
+    }
     const priceKey = event.target.dataset.statMarkerPriceThreshold;
     if (priceKey) {
       invalidPrice = [...root.querySelectorAll("[data-stat-marker-price-threshold]")].some(input => !input.checkValidity() || !Number.isFinite(input.valueAsNumber)) ? "每日涨跌幅及振幅阈值须为非负有限数，保留上次有效配置。" : "";
@@ -442,7 +507,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   });
   el("refresh").addEventListener("click", () => contextChanged(true));
   triggerScope = currentTriggerScope(); controls(); triggerControls(); status("统计信息标记已关闭，启用后计算。");
-  return { contextChanged, syncMarkerStyle, snapshot, markerPoint, markerStyles, markerLayout, thresholdLines, getGroups: () => Object.entries(markerGroups).map(([group, config]) => ({ group, ...config })), countText, differenceText, getLegend, lines, triggerText, getSettings, getStatus: () => ({ ...currentStatus }), validateSettings: validate,
+  return { contextChanged, selectWindow, syncMarkerStyle, snapshot, markerPoint, markerStyles, markerLayout, thresholdLines, getGroups: () => Object.entries(markerGroups).map(([group, config]) => ({ group, ...config })), countText, differenceText, getLegend, lines, triggerText, getSettings, getStatus: () => ({ ...currentStatus }), validateSettings: validate,
     setEnabled(enabled) { settings.enabled = enabled; contextChanged(); onChange(); },
-    restoreSettings(value) { settings = normalize(value); triggerScope = currentTriggerScope(); invalidTrigger = invalidPrice = ""; triggerControls(); contextChanged(); rebuildTriggers(); completedStatus(); onChange(); } };
+    restoreSettings(value) { settings = normalize(value); triggerScope = currentTriggerScope(); invalidTrigger = invalidPrice = invalidTop = ""; triggerControls(); contextChanged(); rebuildTriggers(); completedStatus(); onChange(); } };
 };

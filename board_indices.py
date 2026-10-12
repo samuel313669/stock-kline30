@@ -179,6 +179,7 @@ class BoardIndices:
                                "searchKeys": list(dict.fromkeys(key for text in (name, *aliases, category)
                                                                  for key in pinyin_search_keys(text))),
                                "hasDailyData": (self.home / "vipdoc" / exchange / "lday" / f"{exchange}{code}.day").is_file()}
+            found[identity]["hasMinuteData"] = (self.home / "vipdoc" / exchange / "fzline" / f"{exchange}{code}.lc5").is_file()
 
         for exchange, pattern in INDEX_PATTERNS.items():
             paths = [directory / f"{exchange}{kind}.tnf" for kind in ("s", "m")]
@@ -221,6 +222,44 @@ class BoardIndices:
                     MAIN_INDICES.index(row["id"]) if row["id"] in MAIN_INDICES else len(MAIN_INDICES), row["code"])),
                 "meta": {"source": "通达信沪深北指数与板块指数日线", "year": self.clock().year,
                          "warnings": warnings}}
+
+    def index_reader(self, key, *, industry_only=False):
+        from market_data import MarketData
+        board = next((row for row in self.catalog()["indices"]
+                      if "index-" + row["id"].replace(":", "-") == key
+                      and row["category"] in (("行业", "行业（旧版）") if industry_only else ("行业", "行业（旧版）", "概念"))), None)
+        if board is None:
+            raise KeyError(key)
+        stock = {**board, "key": board["code"][:6]}
+        reader = MarketData(home=self.home)
+        reader.catalog = lambda: {"stocks": [stock]}
+        return reader, stock
+
+    def industry_reader(self, key):
+        return self.index_reader(key, industry_only=True)
+
+    def industry_chart(self, key, year=None, adjustment="none", refresh=False, period="day", history_days=None, *, daily=False, all_history=False):
+        return self.index_chart(key, year, adjustment, refresh, period, history_days, daily=daily, all_history=all_history, industry_only=True)
+
+    def index_chart(self, key, year=None, adjustment="none", refresh=False, period="day", history_days=None, *, daily=False, all_history=False, industry_only=False):
+        if adjustment != "none":
+            raise DataError("指数使用原始指数点位，不适用个股复权。")
+        reader, stock = self.index_reader(key, industry_only=industry_only)
+        label = "概念指数" if stock["category"] == "概念" else "行业指数"
+        try:
+            if daily:
+                result = reader.daily_returns(stock["key"], year, "none", refresh, history_days, all_history=all_history)
+            else:
+                result = reader.stock(stock["key"], year, "none", refresh, period, history_days=history_days)
+        except DataError as exc:
+            raise DataError(str(exc).replace("个股", label).replace("股票", label)) from None
+        result.update(key=key, boardId=stock["id"])
+        result["meta"].update(instrumentType="concept-index" if stock["category"] == "概念" else "industry-index", adjustmentKey="none",
+                              adjustment="指数点位（不复权）", volumeUnit="原始量",
+                              source="通达信本地" + label + ("日线" if daily or period == "day" else "日线聚合" if period in ("week", "month") else "5分钟数据聚合"))
+        if result["meta"].get("notice"):
+            result["meta"]["notice"] = result["meta"]["notice"].replace("股票", label)
+        return result
 
     def daily(self, board_id, history_days=None, cutoff_date=None, *, start_date=None):
         if history_days is not None and (type(history_days) is not int or not 1 <= history_days <= 960):

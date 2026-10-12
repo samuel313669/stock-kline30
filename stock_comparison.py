@@ -3,10 +3,15 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 import struct
-from board_indices import parse_daily
+from board_indices import BoardIndices, parse_daily
 from market_data import ADJUSTMENTS, CHART_PERIODS, DataError, TZ, now, read_minute_bars, valid_factor
 from runtime_support import redact
+
+RETURN_RANGES = {"recent3": (3, 0), "recent6": (6, 0), "recent10": (10, 0), "recent20": (20, 0),
+                 "days6to10": (10, 5), "days11to20": (20, 10)}
+FORWARD_RANGES = {"future1": 1, "future3": 3, "future5": 5, "future10": 10, "future20": 20}
 
 
 def sample_segments(segments, target):
@@ -35,19 +40,45 @@ def sample_segments(segments, target):
 
 
 class StockComparison:
-    def __init__(self, provider, clock=now):
+    def __init__(self, provider, clock=now, boards=None):
         self.provider = provider
         self.clock = clock
+        self.boards = boards or BoardIndices(provider.home, clock=clock)
+
+    @staticmethod
+    def _valid_key(key):
+        return isinstance(key, str) and re.fullmatch(r"(?:[0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6})", key) is not None
+
+    def _catalog(self, keys):
+        catalog = {row["key"]: row for row in self.provider.catalog()["stocks"]}
+        if any(isinstance(key, str) and key.startswith("index-") for key in keys):
+            for row in self.boards.catalog()["indices"]:
+                if row["category"] in ("行业", "行业（旧版）", "概念"):
+                    key = "index-" + row["id"].replace(":", "-")
+                    catalog[key] = {**row, "key": key, "instrumentType": "concept-index" if row["category"] == "概念" else "industry-index"}
+        return catalog
+
+    def _path(self, stock, directory="lday", suffix="day"):
+        return self.provider.home / "vipdoc" / stock["exchange"] / directory / f"{stock['exchange']}{stock['code'][:6]}.{suffix}"
+
+    @staticmethod
+    def _index_meta(stock):
+        return ({"instrumentType": stock["instrumentType"], "adjustmentKey": "none", "adjustment": "指数点位（不复权）", "volumeUnit": "原始量"}
+                if stock.get("instrumentType") else {})
+
+    def filter_metrics(self, payload):
+        from comparison_filter import filter_metrics
+        return filter_metrics(self, payload)
 
     def recent(self, payload):
-        """Return close-to-close moves for a shared last-N-trading-day window."""
+        """Return shared trading-day ranges, bounded by an optional window end."""
         codes, reference = payload.get("codes"), payload.get("reference")
         days, mode, refresh = payload.get("days", 20), payload.get("adjust", "qfq"), payload.get("refresh", False)
         if (not isinstance(codes, list) or not 1 <= len(codes) <= 8
-                or any(not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit() for code in codes)
+                or any(not self._valid_key(code) for code in codes)
                 or len(set(codes)) != len(codes)):
-            raise DataError("涨跌幅排序每批须提交1—8个不同的六位股票代码。")
-        catalog = {row["key"]: row for row in self.provider.catalog()["stocks"]}
+            raise DataError("涨跌幅排序每批须提交1—8个不同的股票代码或指数标识。")
+        catalog = self._catalog([*codes, reference])
         if not isinstance(reference, str) or reference not in catalog or any(code not in catalog for code in codes):
             raise DataError("涨跌幅排序包含不存在的股票或时间参考。")
         if type(days) is not int or not 1 <= days <= 3840:
@@ -55,49 +86,118 @@ class StockComparison:
         if not isinstance(mode, str) or mode not in ADJUSTMENTS or type(refresh) is not bool:
             raise DataError("涨跌幅排序复权方式或刷新标志无效。")
         clock = self.clock()
+        end_date, include_ranges = payload.get("endDate"), payload.get("includeRanges", False)
+        include_future = payload.get("includeFuture", False)
+        if type(include_ranges) is not bool or type(include_future) is not bool:
+            raise DataError("分段及未来涨跌幅标志须为布尔值。")
+        if end_date is not None:
+            try:
+                if not isinstance(end_date, str) or dt.date.fromisoformat(end_date).isoformat() != end_date or end_date > clock.date().isoformat():
+                    raise ValueError()
+            except ValueError:
+                raise DataError("涨跌幅截止日须为不晚于今天的有效日期（YYYY-MM-DD）。") from None
         index_path = self.provider.home / "vipdoc" / "sh" / "lday" / "sh000001.day"
         ref = catalog[reference]
-        path = index_path if index_path.is_file() else self.provider.home / "vipdoc" / ref["exchange"] / "lday" / f"{ref['exchange']}{reference}.day"
+        path = index_path if index_path.is_file() else self._path(ref)
         calendar = "上证指数" if path == index_path else ref["name"]
-        start = end = None
+        specs = {"recent": (days, 0), **(RETURN_RANGES if include_ranges else {})}
+        max_days = max(far for far, _ in specs.values())
+        ranges, range_errors = {}, {}
         try:
-            rows = self._recent_days(path, clock, days)
-            if len(rows) <= days:
-                raise DataError(f"时间参考仅有{len(rows)}个已收盘交易日，最近{days}日还需前一交易日收盘基准。")
-            start, end = rows[-days - 1]["date"], rows[-1]["date"]
+            rows = self._recent_days(path, clock, max_days, end_date=end_date)
+            for name, (far, near) in specs.items():
+                ranges[name] = {"days": far - near, "start": rows[-far - 1]["date"] if len(rows) > far else None,
+                                "end": rows[-near - 1]["date"] if len(rows) > near else None}
+                if len(rows) <= far:
+                    range_errors[name] = (f"时间参考仅有{len(rows)}个已收盘交易日，最近{days}日还需前一交易日收盘基准。" if name == "recent"
+                                          else f"时间参考仅有{len(rows)}个已收盘交易日，所选区间还需此前第{far}个交易日收盘基准。")
         except (DataError, OSError) as exc:
-            return {"days": days, "start": start, "end": end, "calendar": calendar, "adjust": mode,
-                    "rows": [{"key": code, "returnPct": None, "reason": redact(str(exc))} for code in codes]}
+            ranges = {name: {"days": far - near, "start": None, "end": None} for name, (far, near) in specs.items()}
+            range_errors = {name: redact(str(exc)) for name in specs}
+        start, end = ranges["recent"]["start"], ranges["recent"]["end"]
+        forward_ranges = {}
+        if include_future:
+            base = end
+            try:
+                if not base:
+                    raise DataError("时间参考缺少已收盘基准日期。")
+                future = self._recent_days(path, clock, 20, start=base, forward_limit=20)
+                if not future or future[0]["date"] != base:
+                    raise DataError("时间参考的基准日期已变化，请刷新对比。")
+                for name, distance in FORWARD_RANGES.items():
+                    forward_ranges[name] = {"days": distance, "start": base, "end": future[distance]["date"] if len(future) > distance else None}
+                    if len(future) <= distance:
+                        range_errors[name] = f"基准之后第{distance}个交易日暂无已收盘行情。"
+            except (DataError, OSError) as exc:
+                forward_ranges = {name: {"days": distance, "start": base, "end": None} for name, distance in FORWARD_RANGES.items()}
+                range_errors.update({name: redact(str(exc)) for name in FORWARD_RANGES})
+        if not include_ranges and "recent" in range_errors:
+            end = None
+        needed_ranges = {name: span for name, span in {**ranges, **forward_ranges}.items() if name not in range_errors}
+        since = min((span["start"] for span in needed_ranges.values()), default=None)
+        until = max((span["end"] for span in needed_ranges.values()), default=end_date)
         result = []
         for code in codes:
+            values = {name: {"returnPct": None, "reason": range_errors.get(name, "")} for name in [*specs, *forward_ranges]}
             try:
                 stock = catalog[code]
-                path = self.provider.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{code}.day"
-                prices = {row["date"]: row["close"] for row in self._recent_days(path, clock, days, start)}
-                if start not in prices or end not in prices:
-                    raise DataError(f"缺少统一基准{start}或末点{end}的收盘行情。")
-                before, after = prices[start], prices[end]
-                meta = {}
-                if mode != "none":
-                    factors, meta = self.provider.factors(stock["code"], clock.year, {start, end}, refresh, as_of=clock, fill_missing=True)
-                    if not isinstance(factors, dict) or any(not valid_factor(day, factors.get(day)) for day in (start, end)):
-                        raise DataError("复权因子未完整覆盖最近交易日基准与末点。")
-                    before *= factors[start]
-                    after *= factors[end]
-                value = (after / before - 1) * 100
-                if not math.isfinite(value):
-                    raise DataError("最近交易日涨跌幅计算结果无效。")
-                result.append({"key": code, "returnPct": value, "reason": "", "meta": meta})
+                path = self._path(stock)
+                stock_mode = "none" if stock.get("instrumentType") else mode
+                prices = {row["date"]: row["close"] for row in self._recent_days(path, clock, max_days, since, end_date=until)} if since else {}
+                pairs = {name: {span["start"], span["end"]} for name, span in needed_ranges.items()
+                         if span["start"] in prices and span["end"] in prices}
+                factors, meta, factor_error, pair_factors = {}, self._index_meta(stock), None, {}
+                if stock_mode != "none" and pairs:
+                    try:
+                        factors, meta = self.provider.factors(stock["code"], clock.year, set().union(*pairs.values()), refresh, as_of=clock, fill_missing=True)
+                    except (DataError, OSError) as exc:
+                        factor_error = exc
+                for name, span in needed_ranges.items():
+                    try:
+                        before_day, after_day = span["start"], span["end"]
+                        if name not in pairs:
+                            raise DataError(f"缺少统一基准{before_day}或末点{after_day}的收盘行情。")
+                        before, after = prices[before_day], prices[after_day]
+                        use_factors, use_meta = factors, meta
+                        if stock_mode != "none":
+                            if factor_error:
+                                # A missing old factor must not discard a valid newer range.
+                                pair = tuple(sorted(pairs[name]))
+                                if pair not in pair_factors:
+                                    try:
+                                        pair_factors[pair] = self.provider.factors(stock["code"], clock.year, set(pair), False, as_of=clock, fill_missing=True)
+                                    except (DataError, OSError) as exc:
+                                        pair_factors[pair] = exc
+                                if isinstance(pair_factors[pair], Exception):
+                                    raise pair_factors[pair]
+                                use_factors, use_meta = pair_factors[pair]
+                            if not isinstance(use_factors, dict) or any(not valid_factor(day, use_factors.get(day)) for day in pairs[name]):
+                                raise DataError("复权因子未完整覆盖所选区间基准与末点。")
+                            before *= use_factors[before_day]
+                            after *= use_factors[after_day]
+                        value = (after / before - 1) * 100
+                        if not math.isfinite(value):
+                            raise DataError("所选区间涨跌幅计算结果无效。")
+                        values[name] = {"returnPct": value, "reason": "", "meta": use_meta}
+                    except (DataError, OSError) as exc:
+                        values[name] = {"returnPct": None, "reason": redact(str(exc))}
             except (DataError, OSError) as exc:
-                result.append({"key": code, "returnPct": None, "reason": redact(str(exc))})
-        return {"days": days, "start": start, "end": end, "calendar": calendar, "adjust": mode, "rows": result}
+                for name in needed_ranges:
+                    values[name] = {"returnPct": None, "reason": redact(str(exc))}
+            result.append({"key": code, **values["recent"], **({"ranges": {name: values[name] for name in RETURN_RANGES}} if include_ranges else {}),
+                           **({"forwardRanges": {name: values[name] for name in FORWARD_RANGES}} if include_future else {})})
+        return {"days": days, "start": start, "end": end, "calendar": calendar, "adjust": mode, "rows": result,
+                **({"ranges": {name: ranges[name] for name in RETURN_RANGES}} if include_ranges else {}),
+                **({"forwardRanges": forward_ranges} if include_future else {})}
 
     @staticmethod
-    def _recent_days(path, clock, days, start=None):
+    def _recent_days(path, clock, days, start=None, *, end_date=None, forward_limit=None):
         if not path.is_file():
             raise DataError("缺少本地日线文件，无法计算最近交易日涨跌幅。")
         before = path.stat()
         cutoff = clock.date() - dt.timedelta(days=clock.hour < 15)
+        if end_date is not None:
+            cutoff = min(cutoff, dt.date.fromisoformat(end_date))
         try:
             blob = path.read_bytes()
             if len(blob) % 32:
@@ -113,7 +213,11 @@ class StockComparison:
                     records.append((day.isoformat(), blob[offset:offset + 32]))
             dates = sorted({day for day, _ in records})
             since = start or (dates[max(0, len(dates) - days - 1)] if dates else "9999-12-31")
-            rows = parse_daily(b"".join(record for day, record in records if day >= since), cutoff)
+            until = None
+            if forward_limit is not None:
+                forward_dates = [day for day in dates if day >= since][:forward_limit + 1]
+                until = forward_dates[-1] if forward_dates else since
+            rows = parse_daily(b"".join(record for day, record in records if day >= since and (until is None or day <= until)), cutoff)
         except DataError as exc:
             raise DataError(str(exc).replace("指数", "个股")) from None
         after = path.stat()
@@ -124,13 +228,15 @@ class StockComparison:
     def query(self, payload):
         codes = payload.get("codes")
         if (not isinstance(codes, list) or not 1 <= len(codes) <= 8
-                or any(not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit() for code in codes)
+                or any(not self._valid_key(code) for code in codes)
                 or len(set(codes)) != len(codes)):
-            raise DataError("股票对比每批须提交1—8个不同的六位股票代码。")
-        catalog = {row["key"]: row for row in self.provider.catalog()["stocks"]}
+            raise DataError("股票对比每批须提交1—8个不同的股票代码或指数标识。")
+        catalog = self._catalog(codes)
         if any(code not in catalog for code in codes):
             raise DataError("股票对比包含不存在的股票。")
         period, mode = payload.get("period", "30"), payload.get("adjust", "qfq")
+        if period == "cycle":
+            return self._cycles(payload, catalog)
         if not isinstance(period, str) or period not in CHART_PERIODS:
             raise DataError("股票对比周期无效。")
         if not isinstance(mode, str) or mode not in ADJUSTMENTS:
@@ -179,10 +285,62 @@ class StockComparison:
         return {"baselineAt": timeline[0], "period": period, "adjust": mode,
                 "series": series, "issues": issues, "processed": len(codes)}
 
+    def _cycles(self, payload, catalog):
+        from cycle_periods import aggregate, load_base, resolve
+        mode = payload.get("adjust", "qfq")
+        if not isinstance(mode, str) or mode not in ADJUSTMENTS:
+            raise DataError("股票对比复权方式无效。")
+        _, ranges, context = resolve(self.provider, payload.get("cycleContext"), mode, boards=self.boards, clock=self.clock())
+        timeline, target = payload.get("timeline"), payload.get("maxPoints", 800)
+        allowed = {row["end"] for row in ranges}
+        if (not isinstance(timeline, list) or not timeline or len(timeline) > 366 * 48
+                or any(not isinstance(point, str) or point not in allowed for point in timeline)
+                or timeline != sorted(set(timeline))):
+            raise DataError("涨跌段时间轴须为统一参考对象的递增区间终点。")
+        if type(target) is not int or target != 0 and not 8 <= target <= 5000:
+            raise DataError("绘图采样数量须为8—5000的整数，或0（完整数据）。")
+        if type(payload.get("refresh", False)) is not bool:
+            raise DataError("刷新标志须为布尔值。")
+        series, issues = [], []
+        for key in payload["codes"]:
+            try:
+                stock = catalog[key]
+                source = load_base(self.provider, key, context["basePeriod"], "none" if stock.get("instrumentType") else mode,
+                                   boards=self.boards, refresh=payload.get("refresh", False), clock=self.clock(),
+                                   start=next(row["start"] for row in ranges if row["end"] == timeline[0]), end=timeline[-1])
+                selected_ranges = [row for row in ranges if row["end"] in set(timeline)]
+                bars, metadata = aggregate(source["bars"], selected_ranges)
+                closes = {row[0] + " " + row[1]: row[5] for row in bars
+                          if not metadata[row[0] + " " + row[1]]["missingCount"]}
+                if timeline[0] not in closes:
+                    raise DataError("缺少统一起点 " + timeline[0] + " 的完整涨跌段行情。")
+                baseline, segments, segment, last = closes[timeline[0]], [], [], -1
+                for index, stamp in enumerate(timeline):
+                    if stamp not in closes:
+                        if segment:
+                            segments.append(segment)
+                            segment = []
+                        continue
+                    segment.append([index, (closes[stamp] / baseline - 1) * 100])
+                    last = index
+                if segment:
+                    segments.append(segment)
+                sampled = sample_segments(segments, target)
+                observed = sum(map(len, segments))
+                series.append({"key": key, "segments": sampled, "count": observed, "missing": len(timeline) - observed,
+                               "lastAt": timeline[last], "lastPct": segments[-1][-1][1],
+                               "sampled": sum(map(len, sampled)) < observed, "meta": source["meta"]})
+            except (DataError, OSError) as exc:
+                issues.append({"key": key, "reason": redact(str(exc))})
+        return {"baselineAt": timeline[0], "period": "cycle", "adjust": mode, "cycleContext": context,
+                "series": series, "issues": issues, "processed": len(payload["codes"])}
+
     def _one(self, stock, timeline, period, mode, target, refresh, clock):
+        if stock.get("instrumentType"):
+            mode = "none"
         daily = period in ("day", "week", "month")
         directory, suffix = ("lday", "day") if daily else ("fzline", "lc5")
-        path = self.provider.home / "vipdoc" / stock["exchange"] / directory / f"{stock['exchange']}{stock['key']}.{suffix}"
+        path = self._path(stock, directory, suffix)
         if not path.is_file():
             raise DataError("缺少本地日线文件。" if daily else "缺少本地5分钟行情文件。")
         before = path.stat()
@@ -202,7 +360,7 @@ class StockComparison:
         if timeline[0] not in closes:
             raise DataError("缺少统一起点 " + timeline[0] + " 的收盘行情。")
         observed = [(index, closes[point]) for index, point in enumerate(timeline) if point in closes]
-        meta = {"localUpdatedAt": dt.datetime.fromtimestamp(after.st_mtime, TZ).isoformat(timespec="seconds")}
+        meta = {"localUpdatedAt": dt.datetime.fromtimestamp(after.st_mtime, TZ).isoformat(timespec="seconds"), **self._index_meta(stock)}
         factors = None
         if mode != "none":
             required = {timeline[index][:10] for index, _ in observed}

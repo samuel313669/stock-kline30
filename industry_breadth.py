@@ -16,7 +16,7 @@ from runtime_support import file_fingerprints, redact
 from stock_groups import resolve_standard_industry
 
 THRESHOLDS = (0, 3, 5, 7, 10)
-ALGORITHM_VERSION = 2
+ALGORITHM_VERSION = 3
 
 
 def period_key(date, time, period):
@@ -32,7 +32,7 @@ def positive(value):
     return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
-def stock_samples(rows, previous_closes, factors, period, adjustment):
+def stock_samples(rows, previous_closes, factors, period, adjustment, ranges=None, base_period=None):
     """Match changeAmplitude's baselines; missing factors invalidate only their samples."""
     def adjusted(date, value):
         if not positive(value):
@@ -42,6 +42,32 @@ def stock_samples(rows, previous_closes, factors, period, adjustment):
         factor = factors.get(date)
         return Decimal(str(value)) * Decimal(str(factor)) if valid_factor(date, factor) else None
 
+    if period == "cycle":
+        bars = [{"at": row[0] + " " + row[1], "date": row[0],
+                 "c": adjusted(row[0], row[5]), "h": adjusted(row[0], row[3]), "l": adjusted(row[0], row[4])} for row in rows]
+        if base_period in ("week", "month"):
+            grouped = OrderedDict()
+            for bar in bars:
+                grouped.setdefault(period_key(bar["date"], "15:00", base_period), []).append(bar)
+            bars = [{"at": group[-1]["at"], "c": group[-1]["c"],
+                     "h": max(bar["h"] for bar in group) if all(bar["h"] is not None for bar in group) else None,
+                     "l": min(bar["l"] for bar in group) if all(bar["l"] is not None for bar in group) else None} for group in grouped.values()]
+        by_at, result, previous, position = {bar["at"]: bar for bar in bars}, [], None, 0
+        for interval in ranges:
+            while position < len(bars) and bars[position]["at"] < interval["start"]:
+                position += 1
+            group = []
+            while position < len(bars) and bars[position]["at"] <= interval["end"]:
+                group.append(bars[position])
+                position += 1
+            close = by_at.get(interval["end"], {}).get("c")
+            change = float((close - previous) / previous * 100) if positive(close) and positive(previous) else None
+            complete = group and all(bar["h"] is not None and bar["l"] is not None for bar in group)
+            complete = complete and (set(interval.get("sourceTimes", ())) <= {bar["at"] for bar in group} if "sourceTimes" in interval else len(group) >= interval["sourceCount"])
+            amplitude = float((max(bar["h"] for bar in group) - min(bar["l"] for bar in group)) / previous * 100) if complete and positive(previous) else None
+            result.append({"point": interval["end"], "at": interval["end"], "change": change, "amplitude": amplitude})
+            previous = close
+        return result
     bars = [{"date": row[0], "time": row[1],
              **{name: adjusted(row[0], row[index]) for name, index in (("c", 5), ("h", 3), ("l", 4))}}
             for row in rows]
@@ -80,6 +106,9 @@ class IndustryBreadth:
 
     def _context(self, config):
         owner = self.owner
+        if config["period"] == "cycle":
+            from cycle_periods import resolve
+            resolve(owner.provider, config["cycleContext"], config["adjust"], clock=owner.clock())
         catalog = {stock["key"]: stock for stock in owner.provider.catalog()["stocks"]}
         if config["stock"] not in catalog:
             raise DataError("行业统计股票不存在。")
@@ -92,7 +121,7 @@ class IndustryBreadth:
             raise DataError("当前股票未分类，无法统计行业占比。")
         stocks = {key: catalog[key] for key in sorted(set(industry["codes"])) if key in catalog}
         paths = [owner._source_path(stock, period) for stock in stocks.values()
-                 for period in ({config["period"], "day"} if config["period"].isdigit() else {"day"})]
+                 for period in ({config.get("basePeriod", config["period"]), "day"} if config.get("basePeriod", config["period"]).isdigit() else {"day"})]
         prices = file_fingerprints(str(path) for path in paths)
         factors = owner._factor_files(stocks, owner.clock().year, config["adjust"])
         # Include older-year factor files when available; long charts span years.
@@ -133,7 +162,7 @@ class IndustryBreadth:
         from indicator_stats import digest, unpacked
         owner, clock = self.owner, self.owner.clock()
         period, adjustment = str(payload.get("period", "day")), payload.get("adjust", "qfq")
-        if period not in CHART_PERIODS or adjustment not in ("none", "qfq", "hfq"):
+        if period not in CHART_PERIODS | {"cycle"} or adjustment not in ("none", "qfq", "hfq"):
             raise DataError("K线周期或复权方式无效。")
         try:
             start, end = [dt.datetime.strptime(payload[field], "%Y-%m-%d %H:%M") for field in ("start", "end")]
@@ -147,6 +176,10 @@ class IndustryBreadth:
                   "start": payload["start"], "end": payload["end"]}
         if not isinstance(config["stock"], str):
             raise DataError("行业统计须提供股票代码。")
+        if period == "cycle":
+            from cycle_periods import resolve
+            _, ranges, context = resolve(owner.provider, payload.get("cycleContext"), adjustment, clock=clock)
+            config.update(cycleContext=context, cycleRanges=ranges, basePeriod=context["basePeriod"])
         industry, stocks, prices, factors = self._context(config)
         identity = digest([str(owner.provider.home.resolve()), config, industry, ALGORITHM_VERSION])
         signature = self._source_signature(prices, factors, clock, adjustment)
@@ -211,10 +244,11 @@ class IndustryBreadth:
                 owner._progress(job_id, status="running", phase="读取行业成员行情")
                 entries, issues = {}, []
                 cutoff = dt.datetime.fromisoformat(config["end"]).replace(tzinfo=clock.tzinfo)
-                since = dt.date.fromisoformat(config["start"][:10])
-                if config["period"] == "week":
+                source_period = config.get("basePeriod", config["period"])
+                since = dt.date.fromisoformat(config["cycleRanges"][0]["start"][:10] if config["period"] == "cycle" and config["cycleRanges"] else config["start"][:10])
+                if source_period == "week":
                     since -= dt.timedelta(days=since.weekday())
-                elif config["period"] == "month":
+                elif source_period == "month":
                     since = since.replace(day=1)
                 for index, (key, stock) in enumerate(stocks.items()):
                     owner._check(job_id)
@@ -223,9 +257,9 @@ class IndustryBreadth:
                     except (OSError, DataError):
                         daily = []
                     try:
-                        if config["period"].isdigit():
-                            rows, _ = read_minute_bars(owner._source_path(stock, config["period"]), clock.year, cutoff,
-                                                       minutes=int(config["period"]))
+                        if source_period.isdigit():
+                            rows, _ = read_minute_bars(owner._source_path(stock, source_period), clock.year, cutoff,
+                                                       minutes=int(source_period), start_date=since)
                         else:
                             rows = [[row["date"], "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row["volume"]]
                                     for row in daily if row["date"] + " 15:00" <= config["end"]]
@@ -235,7 +269,8 @@ class IndustryBreadth:
                         start_point = period_key(config["start"][:10], config["start"][11:], config["period"])
                         prior = max((period_key(row[0], row[1], config["period"]) for row in rows
                                      if period_key(row[0], row[1], config["period"]) < start_point), default=start_point)
-                        rows = [row for row in rows if period_key(row[0], row[1], config["period"]) >= prior]
+                        if config["period"] != "cycle":
+                            rows = [row for row in rows if period_key(row[0], row[1], config["period"]) >= prior]
                         previous = owner.provider._previous_closes(stock, rows, clock, daily)
                         dates = {row[0] for row in rows} | {value["date"] for value in previous.values() if value.get("date")}
                         entries[key] = {"source": key, "dates": dates, "rows": rows, "previous": previous}
@@ -253,7 +288,7 @@ class IndustryBreadth:
                 for key, entry in entries.items():
                     owner._check(job_id)
                     factors = values.get(key, {})
-                    samples = stock_samples(entry["rows"], entry["previous"], factors, config["period"], config["adjust"])
+                    samples = stock_samples(entry["rows"], entry["previous"], factors, config["period"], config["adjust"], config.get("cycleRanges"), config.get("basePeriod"))
                     for sample in samples:
                         if not period_key(config["start"][:10], config["start"][11:], config["period"]) <= sample["point"] <= period_key(config["end"][:10], config["end"][11:], config["period"]):
                             continue
@@ -281,7 +316,7 @@ class IndustryBreadth:
                         or signature != self._signature(snapshot, stocks, current_prices, current_files, clock, db)):
                     raise DataError("行业成员、行情或复权因子在统计期间更新，请刷新重试。")
                 result = {"consumer": "industry-breadth", "industry": industry, "memberTotal": len(stocks),
-                          "period": config["period"], "adjust": config["adjust"], "start": config["start"], "end": config["end"],
+                          "period": config["period"], "cycleContext": config.get("cycleContext"), "adjust": config["adjust"], "start": config["start"], "end": config["end"],
                           "thresholds": list(THRESHOLDS), "series": sorted(points.values(), key=lambda point: point["at"]),
                           "coverage": {"success": len(entries), "issues": issues}, "algorithmVersion": ALGORITHM_VERSION}
                 snapshot.update(signature=signature, result=result)

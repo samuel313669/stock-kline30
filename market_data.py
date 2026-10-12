@@ -84,7 +84,7 @@ def read_tnf(path, exchange, *, pattern=None):
     return rows
 
 
-def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30):
+def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30, start_date=None):
     """Aggregate complete, unadjusted 5-minute records within trading sessions.
 
     Modern TDX .lc5 stores float OHLC, float amount and uint32 volume (shares).
@@ -114,6 +114,8 @@ def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30):
                 raise DataError("通达信分钟文件含无效日期。") from exc
             dates[packed] = (day, day.isoformat())
         day, date = dates[packed]
+        if start_date is not None and day < start_date:
+            continue
         if day > as_of_date or (day == as_of_date and minute > as_of_minute):
             if metadata is not None and 0 <= minute < 1440:
                 record_at = (day, minute)

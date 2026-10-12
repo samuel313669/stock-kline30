@@ -148,7 +148,7 @@ test('clicking an outside result adds one curve, keeps the anchor and clearing s
   const added = ui.requests.filter(req => req.route === '/api/stock-comparison/query' && req.body.maxPoints === 800).at(-1).body;
   assert.deepEqual(added.codes, ['000001', '600000']);
   assert.deepEqual(added.timeline, original.timeline); assert.equal(added.period, original.period); assert.equal(added.adjust, original.adjust);
-  assert.equal(ui.$('#comparison-added-count').textContent, '额外加入 1 只');
+  assert.equal(ui.$('#comparison-added-count').textContent, '手动加入 1 项');
   ui.$('.stock-nav[data-key="600000"]').click(); search(ui, '');
   assert.deepEqual(visibleKeys(ui), ['000001']); assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
   ui.$('[data-comparison-added-key="600000"]').click();
@@ -198,7 +198,7 @@ test('Enter adds the first outside comparison result before restoring the filter
   assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']); assert.deepEqual(ui.errors, []);
 });
 
-test('added stocks can be removed individually or cleared and actual filter changes reset them', async t => {
+test('added stocks can be removed individually or cleared and remain across filter changes', async t => {
   const ui = createUi(t); await ready(ui); setGroup(ui); await compare(ui, 1);
   async function add(key) {
     search(ui, key); ui.$(`.stock-nav[data-key="${key}"]`).click(); await comparisonReady(ui, 2); search(ui, '');
@@ -208,14 +208,14 @@ test('added stocks can be removed individually or cleared and actual filter chan
   await add('430001'); ui.$('#comparison-added-clear').click(); await comparisonReady(ui, 1);
   await add('600000'); ui.$('[data-category="industry"]').click();
   assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
-  setGroup(ui, 'industry', 'b'); await comparisonReady(ui, 1); assert.deepEqual(storedSettings(ui).comparisonAddedStocks, []);
-  await add('600000'); ui.$('[data-market="sz"]').click(); await comparisonReady(ui, 1);
-  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, []);
-  await add('600000'); ui.$('[data-category="favorites"]').click(); await comparisonReady(ui, 0);
-  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, []);
-  search(ui, '430001'); ui.$('.stock-nav[data-key="430001"]').click(); await comparisonReady(ui, 1);
+  setGroup(ui, 'industry', 'b'); await comparisonReady(ui, 2); assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
+  ui.$('[data-market="sz"]').click(); await comparisonReady(ui, 2);
+  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
+  ui.$('[data-category="favorites"]').click(); await comparisonReady(ui, 1);
+  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
+  search(ui, '430001'); ui.$('.stock-nav[data-key="430001"]').click(); await comparisonReady(ui, 2);
   ui.$('#clear-list-filters').click(); await comparisonReady(ui, 4);
-  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, []); assert.deepEqual(ui.errors, []);
+  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000', '430001']); assert.deepEqual(ui.errors, []);
 });
 
 test('refresh restores added stocks and selection, ignores obsolete keys and deduplicates additions', async t => {
@@ -226,11 +226,11 @@ test('refresh restores added stocks and selection, ignores obsolete keys and ded
   assert.match(ui.$('[data-comparison-highlight]').textContent, /浦发银行/);
   assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
   const second = createUi(t, null, savedPreferences(ui)); await ready(second); await comparisonReady(second, 2);
-  assert.deepEqual(visibleKeys(second), ['600000']); assert.equal(second.$('#comparison-added-count').textContent, '额外加入 1 只');
+  assert.deepEqual(visibleKeys(second), ['600000']); assert.equal(second.$('#comparison-added-count').textContent, '手动加入 1 项');
   assert.deepEqual(second.errors, []); assert.deepEqual(ui.errors, []);
 });
 
-test('changing filters clears additions and updates the scope label even when the same stocks remain', async t => {
+test('changing filters keeps additions and updates the scope label without refetching the same curves', async t => {
   const ui = createUi(t); await ready(ui); setGroup(ui);
   search(ui, '000001'); ui.$('.favorite-toggle[data-favorite-key="000001"]').click();
   search(ui, '600000'); ui.$('.favorite-toggle[data-favorite-key="600000"]').click();
@@ -242,9 +242,9 @@ test('changing filters clears additions and updates the scope label even when th
   const before = reads(); ui.$('[data-category="favorites"]').click();
   assert.match(ui.$('[data-comparison-status]').textContent, /^自选/);
   assert.doesNotMatch(ui.$('[data-comparison-status]').textContent, /额外加入/);
-  assert.equal(ui.$('#comparison-added').hidden, true);
+  assert.equal(ui.$('#comparison-added').hidden, false);
   await new Promise(resolve => setTimeout(resolve, 400)); assert.equal(reads(), before);
-  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, []); assert.deepEqual(ui.errors, []);
+  assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']); assert.deepEqual(ui.errors, []);
 });
 
 test('research schemes restore additions and legacy schemes default to the original scope', async t => {

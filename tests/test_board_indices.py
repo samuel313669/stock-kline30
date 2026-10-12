@@ -133,6 +133,62 @@ class BoardSourceTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(DataError):
                 self.provider.daily(key)
 
+    def test_industry_chart_reuses_local_periods_baselines_and_daily_returns_without_factors(self):
+        from test_market_data import minute
+        self.as_of = dt.datetime(2026, 1, 6, 16, tzinfo=TZ)
+        path = self.home / 'vipdoc/sh/fzline/sh881001.lc5'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b''.join(minute(dt.date(2026, 1, 6), slot, prices=(104, 105, 103, 104))
+                                  for start in (570, 780) for slot in range(start + 5, start + 121, 5)))
+        with patch('market_data.now', return_value=self.as_of), patch('market_data.MarketData.factors', side_effect=AssertionError('index requested factors')):
+            for period in ('5', '15', '30', '60', '120', 'day', 'week', 'month'):
+                result = self.provider.industry_chart('index-sh-881001', period=period)
+                self.assertEqual(result['key'], 'index-sh-881001')
+                self.assertEqual(result['boardId'], 'sh:881001')
+                self.assertEqual(result['meta']['period'], period)
+                self.assertEqual(result['meta']['adjustmentKey'], 'none')
+                self.assertEqual(result['meta']['instrumentType'], 'industry-index')
+                self.assertTrue(result['bars'], period)
+            daily_result = self.provider.industry_chart('index-sh-881001', daily=True, history_days=1)
+            self.assertEqual(daily_result['key'], 'index-sh-881001')
+            self.assertAlmostEqual(daily_result['rows'][0]['returnPct'], -400 / 10400 * 100)
+            self.assertTrue(next(row for row in self.provider.catalog()['indices'] if row['id'] == 'sh:881001')['hasMinuteData'])
+
+    def test_industry_chart_missing_files_invalid_identity_and_adjustment_are_explicit(self):
+        with patch('market_data.now', return_value=self.as_of):
+            missing = self.provider.industry_chart('index-sh-880301')
+            self.assertEqual(missing['bars'], [])
+            self.assertIn('行业指数', missing['meta']['notice'])
+            for key in ('881001', 'index-sh-880501', 'index-sh-999999', '../../secret'):
+                with self.subTest(key=key), self.assertRaises(KeyError):
+                    self.provider.industry_chart(key)
+            for adjust in ('qfq', 'hfq', 'bad'):
+                with self.assertRaisesRegex(DataError, '原始指数点位'):
+                    self.provider.industry_chart('index-sh-881001', adjustment=adjust)
+            for period in ('bad', '7'):
+                with self.assertRaises(DataError): self.provider.industry_chart('index-sh-881001', period=period)
+
+    def test_concept_chart_all_periods_and_daily_returns_use_raw_points(self):
+        from test_market_data import minute
+        self.as_of = dt.datetime(2026, 1, 6, 16, tzinfo=TZ)
+        self.path.with_name('sh880501.day').write_bytes(self.path.read_bytes())
+        path = self.home / 'vipdoc/sh/fzline/sh880501.lc5'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b''.join(minute(dt.date(2026, 1, 6), slot, prices=(104, 105, 103, 104))
+                                  for start in (570, 780) for slot in range(start + 5, start + 121, 5)))
+        with patch('market_data.now', return_value=self.as_of), patch('market_data.MarketData.factors', side_effect=AssertionError('concept requested factors')):
+            for period in ('5', '15', '30', '60', '120', 'day', 'week', 'month'):
+                result = self.provider.index_chart('index-sh-880501', period=period)
+                self.assertEqual(result['key'], 'index-sh-880501')
+                self.assertEqual(result['meta']['instrumentType'], 'concept-index')
+                self.assertEqual(result['meta']['adjustmentKey'], 'none')
+                self.assertEqual(result['meta']['volumeUnit'], '原始量')
+                self.assertTrue(result['bars'])
+            data = self.provider.index_chart('index-sh-880501', daily=True, history_days=1)
+            self.assertAlmostEqual(data['rows'][0]['returnPct'], -400 / 10400 * 100)
+            with self.assertRaises(KeyError): self.provider.industry_chart('index-sh-880501')
+            with self.assertRaises(DataError): self.provider.index_chart('index-sh-880501', adjustment='qfq')
+
     def test_pinyin_preserves_digits_latin_and_phrase_pronunciation(self):
         for name, expected in (
             ("创业板指", ("chuangyebanzhi", "cybz")),

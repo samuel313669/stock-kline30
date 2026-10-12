@@ -106,7 +106,7 @@ test('daily return uses the exact yesterday close at every timeframe without war
     const daily = data.sub.dailyHistogram;
     assert.deepEqual(data.sub.references, [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50]);
     assert.equal(data.sub.bounds, null, 'large returns must keep an expanding axis');
-    assert.equal(daily.label, ['week', 'month'].includes(period) ? '期末日涨跌' : '当日涨跌');
+    assert.equal(daily.label, ['week', 'month', 'cycle'].includes(period) ? '期末日涨跌' : '当日涨跌');
     daily.values.forEach((value, i) => expected[i] === null ? assert.equal(value, null) : near(value, expected[i]));
     const prefix = indicators.calculate(bars.slice(0, 4), { ...indicators.defaults(), subIndicator: 'rangeReturn' }, { period });
     assert.deepEqual(daily.values.slice(0, 4), prefix.sub.dailyHistogram.values);

@@ -15,9 +15,22 @@ function allTimeframesFixture(req) {
   if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
   const stock = stocks.find(stock => stock.key === req.route.split('/')[3]);
   const period = new URL(req.url, 'http://localhost').searchParams.get('period') || '30';
-  const slots = ['day', 'week', 'month'].includes(period) ? ['15:00'] : [570, 780].flatMap(start =>
-    Array.from({ length: 120 / Number(period) }, (_, i) => start + (i + 1) * Number(period)).map(end => `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`));
-  return jsonResponse({ ...stock, bars: dates.flatMap((date, day) => slots.map((time, i) => [date, time, 10 + day, 11 + day, 9 + day, 10.5 + day + i * .01, 100])), meta: { period } });
+  const basePeriod = period === 'cycle' ? new URL(req.url, 'http://localhost').searchParams.get('basePeriod') || '30' : period;
+  const slots = ['day', 'week', 'month'].includes(basePeriod) ? ['15:00'] : [570, 780].flatMap(start =>
+    Array.from({ length: 120 / Number(basePeriod) }, (_, i) => start + (i + 1) * Number(basePeriod)).map(end => `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`));
+  const baseBars = dates.flatMap((date, day) => slots.map((time, i) => [date, time, 10 + day, 11 + day, 9 + day, 10.5 + day + i * .01, 100]));
+  if (period === 'cycle') {
+    const rows = [baseBars.slice(0, 1), baseBars.slice(1)].filter(group => group.length);
+    const cycles = Object.fromEntries(rows.map((group, i) => [group.at(-1)[0] + ' ' + group.at(-1)[1], {
+      start: group[0][0] + ' ' + group[0][1], labelStart: group[0][0] + ' ' + group[0][1], end: group.at(-1)[0] + ' ' + group.at(-1)[1],
+      sourceCount: group.length, observedCount: group.length, missingCount: 0, direction: i ? 1 : null,
+      confirmedAt: i ? null : baseBars[1][0] + ' ' + baseBars[1][1], forming: Boolean(i)
+    }]));
+    const cycleContext = { reference: new URL(req.url, 'http://localhost').searchParams.get('reference') || stock.key, basePeriod,
+      basis: new URL(req.url, 'http://localhost').searchParams.get('basis') || 'close', adjust: 'none', signature: 'fixture-cycle' };
+    return jsonResponse({ ...stock, baseBars, cycles, cycleContext, bars: rows.map(group => [group.at(-1)[0], group.at(-1)[1], group[0][2], Math.max(...group.map(row => row[3])), Math.min(...group.map(row => row[4])), group.at(-1)[5], group.reduce((sum, row) => sum + row[6], 0)]), meta: { period, basePeriod } });
+  }
+  return jsonResponse({ ...stock, bars: baseBars, meta: { period } });
 }
 
 const project = path.resolve(__dirname, '..');
@@ -85,8 +98,7 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     else if (route === '/api/board-indices') value = { indices, meta: {} };
     else if (route === '/api/stock-events/jobs') value = { id: 'events-' + body.key, key: body.key, status: 'complete',
       events: [], processed: 0, total: 0, coverageComplete: true, lastUpdated: null };
-    else if (route === '/api/stock-comparison/recent') value = { days: body.days, adjust: body.adjust, start: dates[0], end: dates.at(-1), calendar: '测试日历',
-      rows: body.codes.map(key => ({ key, returnPct: key === '000001' ? 5 : -3, reason: '', meta: {} })) };
+    else if (route === '/api/stock-comparison/recent') value = comparisonRecentResult(body);
     else if (/\/strategy-context$/.test(route)) {
       const query = new URL(url, window.location.href).searchParams, anchor = query.get('anchorDate');
       const bars = Array.from({ length: 300 }, (_, i) => [new Date(Date.parse(anchor + 'T00:00:00Z') - (299 - i) * 86400000).toISOString().slice(0, 10), '15:00', 20, 22, 18, 20 + Math.sin(i / 5), 1000]);
@@ -251,4 +263,20 @@ function savedPreferences(ui) {
   }));
 }
 
-module.exports = { fs, path, JSDOM, indicators, indicatorParameters, currentBarDefaults, allTimeframesFixture, project, times, year, dates, stocks, summary, coverage, overallSummary, dailySummary, indices, waitFor, setup, markerBoards, jsonResponse, tradingEngine, tradingFixture, tradingStorage, rangeReturnFixture, chipResponse, markerPayload, referenceFixture, setMarkerThresholds, savedPreferences };
+function comparisonRecentResult(body) {
+  const end = body.endDate || dates.at(-1);
+  const earlier = offset => new Date(Date.parse(end + 'T00:00:00Z') - offset * 86400000).toISOString().slice(0, 10);
+  const spans = { recent3: [3, 0], recent6: [6, 0], recent10: [10, 0], recent20: [20, 0], days6to10: [10, 5], days11to20: [20, 10] };
+  const future = { future1: 1, future3: 3, future5: 5, future10: 10, future20: 20 };
+  const later = offset => new Date(Date.parse(end + 'T00:00:00Z') + offset * 86400000).toISOString().slice(0, 10);
+  return { days: body.days, adjust: body.adjust, start: earlier(body.days), end, calendar: '测试日历',
+    ...(body.includeRanges ? { ranges: Object.fromEntries(Object.entries(spans).map(([name, [far, near]]) =>
+      [name, { start: earlier(far), end: earlier(near), days: far - near }])) } : {}),
+    ...(body.includeFuture ? { forwardRanges: Object.fromEntries(Object.entries(future).map(([name, distance]) =>
+      [name, { start: end, end: later(distance), days: distance }])) } : {}),
+    rows: body.codes.map(key => ({ key, returnPct: key === '000001' ? 5 : -3, reason: '', meta: {},
+      ...(body.includeRanges ? { ranges: Object.fromEntries(Object.keys(spans).map(name => [name, { returnPct: key === '000001' ? 5 : -3, reason: '' }])) } : {}),
+      ...(body.includeFuture ? { forwardRanges: Object.fromEntries(Object.keys(future).map(name => [name, { returnPct: key === '000001' ? 2 : null, reason: key === '000001' ? '' : '后续行情缺失' }])) } : {}) })) };
+}
+
+module.exports = { fs, path, JSDOM, indicators, indicatorParameters, currentBarDefaults, allTimeframesFixture, comparisonRecentResult, project, times, year, dates, stocks, summary, coverage, overallSummary, dailySummary, indices, waitFor, setup, markerBoards, jsonResponse, tradingEngine, tradingFixture, tradingStorage, rangeReturnFixture, chipResponse, markerPayload, referenceFixture, setMarkerThresholds, savedPreferences };

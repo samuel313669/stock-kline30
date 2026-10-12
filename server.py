@@ -22,6 +22,7 @@ from strategy_context import load_strategy_context
 from indicator_stats import IndicatorStats
 from stock_comparison import StockComparison
 from stock_events import StockEvents
+from cycle_periods import chart as cycle_chart
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -37,6 +38,7 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/industry-breadth.js": ("industry-breadth.js", "text/javascript"),
           "/stock-event-markers.js": ("stock-event-markers.js", "text/javascript"),
           "/stock-comparison.js": ("stock-comparison.js", "text/javascript"),
+          "/comparison-filter.js": ("comparison-filter.js", "text/javascript"),
           "/indicator-stats-core.js": ("indicator-stats-core.js", "text/javascript"),
           "/indicator-statistics.js": ("indicator-statistics.js", "text/javascript"),
           "/chart-statistics-markers.js": ("chart-statistics-markers.js", "text/javascript"),
@@ -67,9 +69,19 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
     periods = periods or PeriodStats(provider, statistics)
     search = SegmentSearch(boards, statistics)
     indicators = indicators or IndicatorStats(provider, clock=statistics.clock)
-    stock_comparison = StockComparison(provider, clock=statistics.clock)
+    stock_comparison = StockComparison(provider, clock=statistics.clock, boards=boards)
     stock_events = stock_events or StockEvents(provider, clock=statistics.clock)
     logger = configure_logging(ROOT / ".cache")
+    def cycle_request(key, query, adjustment):
+        if int(query.get("year", [str(statistics.clock().year)])[0]) != statistics.clock().year:
+            raise DataError("涨跌段仅提供当前已加载行情，请选择今年。")
+        descriptor = {"reference": query.get("reference", [key])[0],
+                      "basePeriod": query.get("basePeriod", ["day"])[0],
+                      "basis": query.get("basis", ["close"])[0],
+                      "adjust": query.get("referenceAdjust", [adjustment])[0],
+                      "signature": query.get("cycleSignature", [None])[0]}
+        return cycle_chart(provider, key, adjustment, descriptor, boards=boards, clock=statistics.clock(),
+                           refresh=query.get("refresh") == ["1"])
     def compare_payload(payload):
         with statistics.read_snapshot():
             result = statistics.compare(payload)
@@ -173,6 +185,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     self.json(200, stock_comparison.query(payload))
                 elif path == "/api/stock-comparison/recent":
                     self.json(200, stock_comparison.recent(payload))
+                elif path == "/api/stock-comparison/filter-metrics":
+                    self.json(200, stock_comparison.filter_metrics(payload))
                 elif path == "/api/stock-events/jobs":
                     self.json(202, stock_events.start(payload))
                 elif path.startswith("/api/stock-events/") and path.endswith("/override"):
@@ -229,6 +243,21 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     self.json(200, provider.groups())
                 elif parsed.path == "/api/board-indices":
                     self.json(200, boards.catalog())
+                elif parsed.path.startswith(("/api/industry-indices/", "/api/board-indices/")):
+                    industry_only = parsed.path.startswith("/api/industry-indices/")
+                    key = parsed.path.removeprefix("/api/industry-indices/" if industry_only else "/api/board-indices/")
+                    daily = key.endswith("/daily-returns")
+                    if daily:
+                        key = key.removesuffix("/daily-returns")
+                    query = parse_qs(parsed.query)
+                    if not daily and query.get("period") == ["cycle"]:
+                        self.json(200, cycle_request(key, query, query.get("adjust", ["none"])[0]))
+                        return
+                    self.json(200, boards.index_chart(key, int(query.get("year", [str(now().year)])[0]),
+                              query.get("adjust", ["none"])[0], query.get("refresh") == ["1"],
+                              query.get("period", ["day"])[0],
+                              int(query["historyDays"][0]) if "historyDays" in query else None,
+                              daily=daily, all_history=query.get("allHistory") == ["1"], industry_only=industry_only))
                 elif parsed.path.startswith("/api/stock-events/jobs/"):
                     self.json(200, stock_events.status(parsed.path.removeprefix("/api/stock-events/jobs/")))
                 elif parsed.path.startswith("/api/indicator-stats/jobs/"):
@@ -259,6 +288,9 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     method = provider.chip_costs if chips else provider.daily_returns if daily else provider.stock
                     period = query.get("period", ["30"])[0]
                     options = {}
+                    if not (daily or chips or strategy_context) and period == "cycle":
+                        self.json(200, cycle_request(key, query, mode))
+                        return
                     if strategy_context:
                         self.json(200, load_strategy_context(provider, boards, key, year, mode, period,
                                                             query.get("anchorDate", [None])[0], query.get("refresh") == ["1"]))

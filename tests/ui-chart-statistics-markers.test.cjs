@@ -1222,3 +1222,42 @@ test('weekly and monthly candles preserve separate industry and index markers fr
     assert.match(marker.querySelector('title').textContent, /线色依据：煤炭/); assert.deepEqual(ui.errors, []);
   }
 });
+
+test('statistics Top ranks signs independently, retains ties, excludes neutral and reuses raw data', async t => {
+  const source = statisticsFixture();
+  const ui = setup(t, req => {
+    const response = source(req);
+    if (req.route !== '/api/indicator-stats/query') return response;
+    return response.json().then(data => {
+      for (const row of data.series.filter(row => row.id.startsWith('record:'))) {
+        if (row.at.startsWith(dates[1])) row.counts.high = 1;
+        if (row.at.startsWith(dates[2])) row.counts.high = 2;
+      }
+      return jsonResponse(data);
+    });
+  }, null, chartStorage()), { $, window } = ui;
+  await waitFor(() => $('.stock-view'));
+  $('[data-chart-statistics]').click();
+  await waitFor(() => $('[data-statistics-marker-at]'));
+  const calls = ui.requests.filter(row => row.route.startsWith('/api/indicator-stats')).length;
+  $('[data-stat-marker-top-enabled]').checked = true;
+  $('[data-stat-marker-top-enabled]').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => window.document.querySelectorAll('[data-statistics-group="records"]').length === 2);
+  assert.equal(window.document.querySelectorAll('[data-statistics-group="breadth"]').length, 9, 'all tied negative values remain');
+  assert.equal($(`[data-statistics-marker-at="${dates[2]} 15:00"][data-statistics-group="records"]`), null, 'neutral is excluded');
+  assert.ok($(`[data-statistics-marker-at="${dates[9]} 15:00"][data-statistics-group="records"]`));
+  const input = $('[data-stat-marker-top-percent]'); input.value = '50'; input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await waitFor(() => window.document.querySelectorAll('[data-statistics-group="records"]').length === 5);
+  $('.stock-view').focusTime(dates[3] + ' 15:00');
+  assert.match($('.statistics-marker-tip').textContent, /新高 4只/);
+  assert.equal(ui.requests.filter(row => row.route.startsWith('/api/indicator-stats')).length, calls);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.chart-statistics-markers.v1')).top, { enabled: true, percent: 50 });
+  input.value = '0'; input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await waitFor(() => !$('[data-statistics-marker-at]'));
+  assert.match($('[data-stat-marker-top-note]').textContent, /大于0/);
+  assert.match($('.statistics-marker-tip').textContent, /新高 4只/);
+  $('[data-stat-marker-top-enabled]').checked = false; $('[data-stat-marker-top-enabled]').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => $('[data-statistics-marker-at]'));
+  assert.ok($(`[data-statistics-marker-at="${dates[2]} 15:00"][data-statistics-group="records"]`));
+  assert.deepEqual(ui.errors, []);
+});

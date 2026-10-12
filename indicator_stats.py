@@ -83,7 +83,7 @@ class IndicatorStats:
         from industry_breadth import IndustryBreadth
         self.industry_breadth = IndustryBreadth(self)
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
-                                      ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js")])
+                                      ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js", "cycle_periods.py")])
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +109,17 @@ class IndicatorStats:
                 and snapshot["year"] == clock.year and snapshot["fingerprints"] == fingerprints
                 and snapshot["catalogHash"] == catalog_hash and not self._due(snapshot)
                 and snapshot["factorFiles"] == self._factor_files(snapshot["stocks"], clock.year, adjustment,
-                                                                  snapshot.get("factorDays", ())))
+                                                                  snapshot.get("factorDays", ()))
+                and self._cycle_factors_current(snapshot))
+
+    def _cycle_factors_current(self, snapshot):
+        if snapshot["config"]["period"] != "cycle" or snapshot["config"]["adjust"] == "none":
+            return True
+        if "cycleFactorDates" not in snapshot:
+            return False
+        with closing(self._connect()) as db:
+            return snapshot["cycleFactorSignature"] == digest({key: self._factors(db, snapshot["stocks"][key]["code"], set(dates))
+                                                               for key, dates in snapshot["cycleFactorDates"].items()})
 
     def _cached_status(self, job_id):
         self.jobs[job_id].update(cacheHit=True, cached=self.jobs[job_id]["success"])
@@ -264,7 +274,7 @@ class IndicatorStats:
             return {}
         directory = str(Path(directory))
         files = [os.path.join(directory, f"{stock['code']}-{factor_year}.json")
-                 for stock in stocks.values() for factor_year in range(year - 3, year + 1)]
+                 for stock in stocks.values() for factor_year in sorted(set(range(year - 3, year + 1)) | {int(day[:4]) for day in factor_days})]
         days_directory = os.path.join(directory, "days")
         files.extend(os.path.join(days_directory, f"{day}.json") for day in factor_days)
         return file_fingerprints(files)
@@ -291,7 +301,7 @@ class IndicatorStats:
         consumer = payload.get("consumer", "statistics")
         if consumer not in ("statistics", "chart-markers"):
             raise DataError("统计任务来源无效。")
-        if period not in CHART_PERIODS or adjustment not in ("none", "qfq", "hfq"):
+        if period not in CHART_PERIODS | {"cycle"} or adjustment not in ("none", "qfq", "hfq"):
             raise DataError("K线周期或复权方式无效。")
         parameters, lookbacks = payload.get("parameters", {}), payload.get("lookbacks", [5, 20, 60])
         if (not isinstance(parameters, dict) or set(parameters) - {"dailyParameters", "periodOverrides"}
@@ -308,18 +318,31 @@ class IndicatorStats:
             metric_ids = [row["id"] for row in selected]
         stocks = {row["key"]: row for row in self.provider.catalog()["stocks"]}
         scope = sorted(stock_scope(payload, stocks))
-        at = self._at(payload.get("at"), clock, period)
+        if period == "cycle" and not isinstance(payload.get("cycleContext"), dict):
+            raise DataError("涨跌段统计需要统一参考上下文。")
+        at_period = "day" if period == "cycle" and payload["cycleContext"].get("basePeriod") in ("day", "week", "month") else period
+        at = self._at(payload.get("at"), clock, at_period)
         catalog_hash = digest(stocks)
         config = {"period": period, "adjust": adjustment, "parameters": parameters, "lookbacks": description["lookbacks"],
                   "at": payload.get("at"), "codes": None if payload.get("codes") is None else scope}
+        if period == "cycle":
+            from cycle_periods import resolve
+            source, ranges, context = resolve(self.provider, payload.get("cycleContext"), adjustment, clock=clock)
+            if payload.get("at"):
+                from cycle_periods import intervals
+                ranges = intervals([row for row in source["bars"] if row[0] + " " + row[1] <= payload["at"]],
+                                   context["basePeriod"], context["basis"], at, source.get("periodStarts"))
+            config.update(cycleContext=context, cycleRanges=ranges, basePeriod=context["basePeriod"])
         if metric_ids is not None:
             config["metricIds"] = metric_ids
         identity = digest([config, clock.year, str(self.provider.home.resolve()), self.formula_version, consumer])
         spec_parts = [description["parameters"], period, adjustment, description["lookbacks"], self.formula_version]
+        if period == "cycle":
+            spec_parts.append(config["cycleContext"])
         if metric_ids is not None:
             spec_parts.append(metric_ids)
         spec = digest(spec_parts)
-        fingerprints = self._price_files({key: stocks[key] for key in scope}, period)
+        fingerprints = self._price_files({key: stocks[key] for key in scope}, config.get("basePeriod", period))
         with self.lock:
             old = self.jobs.get(self.latest.get(identity))
             if old and old["status"] in ("queued", "running"):
@@ -401,7 +424,7 @@ class IndicatorStats:
             return self.status(job_id)
 
     def _raw(self, db, stock, config, clock, at, fingerprint):
-        period = config["period"]
+        period = config.get("basePeriod", config["period"])
         cutoff = at.strftime("%Y-%m-%d %H:%M")
         if at.hour >= 15:
             cutoff = at.date().isoformat() + " 15:00"
@@ -412,7 +435,7 @@ class IndicatorStats:
         reader_date = (clock.date() - dt.timedelta(days=clock.hour < 15)).isoformat() if daily else None
         effective_cutoff = ((at.date() - dt.timedelta(days=at.hour < 15)).isoformat() if daily
                             else at.strftime("%Y-%m-%d %H:%M"))
-        input_id = digest([str(self.provider.home.resolve()), stock["key"], period, "2"])
+        input_id = digest([str(self.provider.home.resolve()), stock["key"], period, "cycle-3840" if config["period"] == "cycle" else "2"])
         input_signature = digest([fingerprint, clock.year, reader_date, config["at"] is None,
                                   [clock.date().isoformat(), clock.hour < 15] if daily and config["at"] is None else None])
         old_input = db.execute("""SELECT input.source, raw.payload, input.meta FROM raw_inputs AS input
@@ -432,8 +455,8 @@ class IndicatorStats:
         meta = {"incompleteBars": 0, "recheckAt": None}
         next_record = None
         if period in ("day", "week", "month"):
-            daily, _ = self.provider._daily_rows(stock, clock, history_days=480 if period == "day" else None)
-            observed = daily[-480:] if period == "day" else [row for row in daily if row["date"].startswith(str(clock.year) + "-")]
+            daily, _ = self.provider._daily_rows(stock, clock, history_days=(3840 if config["period"] == "cycle" else 480) if period == "day" else None)
+            observed = daily[-(3840 if config["period"] == "cycle" else 480):] if period == "day" else daily if config["period"] == "cycle" else [row for row in daily if row["date"].startswith(str(clock.year) + "-")]
             bars = [[row["date"], "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row["volume"]]
                     for row in observed if row["date"] + " 15:00" <= cutoff]
             next_record = min((row["date"] for row in observed if row["date"] > effective_cutoff), default=None)
@@ -482,6 +505,10 @@ class IndicatorStats:
     def _sync_factors(self, db, job_id, entries, stocks, config, clock):
         if config["adjust"] == "none":
             return []
+        if config.get("period") == "cycle":
+            # Cycle samples use partial coverage; the shared daily cache retains
+            # absent factors without excluding an object's unrelated intervals.
+            config = {**config, "codes": None}
         required = {}
         stamp, warnings = clock.isoformat(timespec="seconds"), []
         allow_updates = updates_allowed(clock)
@@ -559,7 +586,7 @@ class IndicatorStats:
     def _adjacency(points, period, calendar_positions):
         slots = ([f"{minute // 60:02}:{minute % 60:02}" for start in (570, 780)
                   for minute in range(start + int(period), start + 121, int(period))]
-                 if period not in ("day", "week", "month") else [])
+                 if period not in ("day", "week", "month", "cycle") else [])
         slot_positions = {time: index for index, time in enumerate(slots)}
         adjacent = [False] * len(points)
         for index in range(1, len(points)):
@@ -573,8 +600,19 @@ class IndicatorStats:
 
     @classmethod
     def _prepare(cls, raw, factors, config, calendar_positions):
-        rows = adjust_bars(raw["bars"], factors, config["adjust"])
         period = config["period"]
+        if period == "cycle":
+            from cycle_periods import aggregate, base_aggregate
+            from market_data import valid_factor
+            # Preserve usable intervals when a factor is absent elsewhere in history.
+            valid = [row for row in raw["bars"] if config["adjust"] == "none" or valid_factor(row[0], factors.get(row[0]))]
+            invalid_dates = {row[0] for row in raw["bars"] if config["adjust"] != "none" and not valid_factor(row[0], factors.get(row[0]))}
+            rows = base_aggregate(adjust_bars(valid, factors, config["adjust"]), config["basePeriod"])
+            invalid_groups = {point_key(date, "15:00", config["basePeriod"]) for date in invalid_dates}
+            rows = [row for row in rows if point_key(row[0], row[1], config["basePeriod"]) not in invalid_groups]
+            rows, _ = aggregate(rows, config["cycleRanges"], strict=True)
+        else:
+            rows = adjust_bars(raw["bars"], factors, config["adjust"])
         if period in ("week", "month"):
             grouped = {}
             for row in rows:
@@ -605,6 +643,9 @@ class IndicatorStats:
                 self._progress(job_id, status="running", phase="读取本地行情")
                 db = self._connect()
                 entries, calendar, rechecks, daily_counts, daily_prices = {}, {}, [], {}, {}
+                cycle_factor_dates = {}
+                if config["period"] == "cycle":
+                    calendar = {item["end"]: item["end"] for item in config["cycleRanges"]}
                 for index, (key, stock) in enumerate(stocks.items()):
                     self._check(job_id)
                     try:
@@ -614,9 +655,15 @@ class IndicatorStats:
                         entries[key] = {"source": source, "incompleteBars": raw["meta"]["incompleteBars"], "points": []}
                         if config["adjust"] != "none":
                             entries[key]["dates"] = {row[0] for row in raw["bars"]}
+                            if config["period"] == "cycle":
+                                cycle_factor_dates[key] = sorted(entries[key]["dates"])
                         if raw["meta"].get("recheckAt"):
                             rechecks.append(raw["meta"]["recheckAt"])
-                        for row in raw["bars"]:
+                        calendar_rows = raw["bars"]
+                        if config["period"] == "cycle":
+                            prepared, _ = self._prepare(raw, {}, {**config, "adjust": "none"}, {key: i for i, key in enumerate(calendar)})
+                            calendar_rows = [[bar["date"], bar["time"]] for bar in prepared]
+                        for row in calendar_rows:
                             point = point_key(row[0], row[1], config["period"])
                             calendar[point] = max(calendar.get(point, ""), row[0] + " " + row[1])
                             if not entries[key]["points"] or entries[key]["points"][-1] != point:
@@ -629,8 +676,10 @@ class IndicatorStats:
                 positions = {point: index for index, point in enumerate(points)}
                 aggregate = np.zeros((len(points), len(description["metrics"]), len(AXES)), dtype="<u4")
                 self._progress(job_id, phase="计算所选指标" if config.get("metricIds") else "计算全部指标", processed=0, total=len(stocks))
-                full_spec = digest([description["parameters"], config["period"], config["adjust"],
-                                    config["lookbacks"], self.formula_version])
+                full_parts = [description["parameters"], config["period"], config["adjust"], config["lookbacks"], self.formula_version]
+                if config["period"] == "cycle":
+                    full_parts.append(config["cycleContext"])
+                full_spec = digest(full_parts)
                 cached, success = 0, 0
                 for index, (key, stock) in enumerate(stocks.items()):
                     self._check(job_id)
@@ -640,6 +689,9 @@ class IndicatorStats:
                         factors = self._factors(db, stock["code"], entry["dates"]) if config["adjust"] != "none" else {}
                         try:
                             stock_points = entry.pop("points")
+                            if config["period"] == "cycle":
+                                raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
+                                bars, stock_points = self._prepare(raw, factors, config, positions)
                             adjacent = self._adjacency(stock_points, config["period"], positions)
                             factor_hash = digest(factors)
                             result_parts = [entry["source"], factor_hash, stock_points, adjacent]
@@ -671,13 +723,18 @@ class IndicatorStats:
                                                                     "metricIds": config.get("metricIds")})
                                 self._check(job_id)
                                 result = {"states": computed["states"], "values": computed["values"], "points": stock_points,
-                                          "lastAt": bars[-1]["date"] + " " + bars[-1]["time"], "factors": factors}
+                                          "lastAt": bars[-1]["date"] + " " + bars[-1]["time"] if bars else raw["bars"][-1][0] + " " + raw["bars"][-1][1], "factors": factors}
                             if "daily" not in result or result.get("dailyPriceVersion") != DAILY_PRICE_VERSION:
                                 if raw is None:
                                     raw = unpacked(db.execute("SELECT payload FROM raw_sources WHERE id=?", (entry["source"],)).fetchone()[0])
                                 result["daily"] = self._daily_states(raw, factors, config["adjust"])
-                                result["dailyPrices"] = self._daily_prices(raw, factors, config["adjust"], config["period"])
+                                result["dailyPrices"] = self._daily_prices(raw, factors, config["adjust"], config.get("basePeriod", config["period"]))
                                 result["dailyPriceVersion"] = DAILY_PRICE_VERSION
+                                with db:
+                                    db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?)", (result_id, self.jobs[job_id]["spec"], entry["source"], packed(result)))
+                            if config["period"] == "cycle" and "cyclePrices" not in result:
+                                from industry_breadth import stock_samples
+                                result["cyclePrices"] = stock_samples(raw["bars"], {}, factors, "cycle", config["adjust"], config["cycleRanges"], config["basePeriod"])
                                 with db:
                                     db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?)", (result_id, self.jobs[job_id]["spec"], entry["source"], packed(result)))
                             self._accumulate(aggregate, result, stock_points, positions, description["metrics"])
@@ -701,6 +758,10 @@ class IndicatorStats:
                             "catalogHash": catalog_hash, "recheckAt": min(rechecks) if rechecks else None, "at": config["at"],
                             "identity": self.jobs[job_id]["identity"], "spec": self.jobs[job_id]["spec"]}
                 snapshot["dailyBreadth"] = self._daily_series(daily_counts, len(stocks))
+                if config["period"] == "cycle" and config["adjust"] != "none":
+                    snapshot["cycleFactorDates"] = cycle_factor_dates
+                    snapshot["cycleFactorSignature"] = digest({key: self._factors(db, stocks[key]["code"], set(dates))
+                                                                for key, dates in cycle_factor_dates.items()})
                 snapshot["dailyPriceSamples"] = self._sort_daily_prices(daily_prices)
                 snapshot["dailyPriceVersion"] = DAILY_PRICE_VERSION
                 snapshot["factorDays"] = factor_days
@@ -758,13 +819,21 @@ class IndicatorStats:
         return snapshot
 
     def _assert_current(self, snapshot):
+        if snapshot["config"]["period"] == "cycle":
+            from cycle_periods import resolve
+            try:
+                resolve(self.provider, snapshot["config"]["cycleContext"], snapshot["config"]["adjust"], clock=self.clock())
+            except DataError as exc:
+                raise StatsNotReady(str(exc)) from None
         stocks = {row["key"]: row for row in self.provider.catalog()["stocks"]}
         if digest(stocks) != snapshot["catalogHash"] or self._due(snapshot):
             raise StatsNotReady("行情目录或可用时间已更新，请刷新指标统计。")
-        if self._price_files(snapshot["stocks"], snapshot["config"]["period"]) != snapshot["fingerprints"]:
+        if self._price_files(snapshot["stocks"], snapshot["config"].get("basePeriod", snapshot["config"]["period"])) != snapshot["fingerprints"]:
             raise StatsNotReady("本地行情已更新，请刷新指标统计。")
         if file_fingerprints(snapshot["factorFiles"]) != snapshot["factorFiles"]:
             raise StatsNotReady("本地复权因子已更新，请刷新指标统计。")
+        if not self._cycle_factors_current(snapshot):
+            raise StatsNotReady("共享复权因子已更新，请刷新涨跌段指标统计。")
         with self.lock:
             if self.latest.get(snapshot["identity"]) != snapshot["id"] or snapshot["id"] not in self.snapshots:
                 raise StatsNotReady("指标统计版本已更新，请重新查询。")
@@ -1029,6 +1098,33 @@ class IndicatorStats:
             samples = self._daily_price_samples(snapshot, scope)
             daily["dailyThresholds"] = thresholds
             daily["dailyThresholdStats"] = selected_daily(self._daily_threshold_series(samples, len(scope), thresholds))
+        if period == "cycle":
+            samples_by_at = {at: {"change": [], "amplitude": []} for at in snapshot["times"]}
+            with closing(self._connect()) as db:
+                for key in scope:
+                    entry = snapshot["entries"][key]
+                    if not entry.get("result"):
+                        continue
+                    stored = unpacked(db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()[0])
+                    for row in stored.get("cyclePrices", []):
+                        for kind in ("change", "amplitude"):
+                            if row[kind] is not None:
+                                samples_by_at[row["at"]][kind].append(row[kind])
+            cycle_breadth = []
+            for at, data in samples_by_at.items():
+                values = data["change"]
+                counts = {"up": sum(value > 0 for value in values), "down": sum(value < 0 for value in values), "flat": sum(value == 0 for value in values)}
+                cycle_breadth.append({"at": at, "date": at[:10], "eligible": len(values), "scopeTotal": len(scope), **counts,
+                                      "upRate": counts["up"] / len(values) * 100 if values else None,
+                                      "downRate": counts["down"] / len(values) * 100 if values else None})
+            daily.update(cycleContext=snapshot["config"]["cycleContext"], cycleBreadth=cycle_breadth)
+            if thresholds is not None:
+                cycle_thresholds = []
+                for at, data in samples_by_at.items():
+                    row = self._daily_threshold_series({at[:10]: {kind: sorted(values) for kind, values in data.items()}}, len(scope), thresholds)[0]
+                    row["at"] = at
+                    cycle_thresholds.append(row)
+                daily["cycleThresholdStats"] = cycle_thresholds
         self._assert_current(snapshot)
         return {**daily, "version": snapshot["id"], "period": snapshot["config"]["period"], "adjust": snapshot["config"]["adjust"],
                 "at": snapshot["times"][target] if target is not None else None, "times": snapshot["times"], "summary": summary,

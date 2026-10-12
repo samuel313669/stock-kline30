@@ -18,8 +18,19 @@ test('common-index line roots identify their source and keep the trigger color a
       assert.equal(indicators.referenceEventShape(style, { ...options, boardId, change: 7, sourceType: 'index' }).rootMark, undefined);
     }
   }
-  assert.equal(indicators.referenceEventShape('line', { ...options, boardId: 'sh:881001', change: 7, sourceType: 'industry' }).rootMark, undefined);
-  assert.equal(indicators.referenceEventShape('line', { ...options, boardId: 'sh:000300', change: 7, sourceType: 'index' }).rootMark, undefined);
+  const other = indicators.referenceEventShape('line', { ...options, boardId: 'sh:000300', change: 7, sourceType: 'index' });
+  assert.equal(other.rootMark.text, '000300');
+  assert.equal(other.rootMark.attrs['data-reference-root-type'], 'index');
+  for (const change of [-7, 7]) {
+    const industry = indicators.referenceEventShape('line', { ...options, panelBottom: 80, boardId: 'sh:881001', change, sourceType: 'industry' });
+    assert.equal(industry.rootMark.text, '行');
+    assert.equal(industry.rootMark.attrs['data-reference-root-type'], 'industry');
+    assert.equal(industry.rootMark.attrs.fill, industry.attrs.stroke);
+    assert.equal(industry.rootMark.attrs.x, other.rootMark.attrs.x);
+    assert.equal(industry.rootMark.attrs.y, other.rootMark.attrs.y - 14);
+    assert.ok(industry.attrs.y2 <= 80, 'bottom labels do not extend industry lines into subpanes');
+  }
+  assert.equal(indicators.referenceEventShape('line', { ...options, sourceType: 'index' }).rootMark, undefined);
 });
 
 test('marker styles share one catalog and accept independent persisted styles without accepting invalid values', () => {

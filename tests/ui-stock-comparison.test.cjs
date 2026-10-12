@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fs, path, JSDOM, project, setup, waitFor, allTimeframesFixture, jsonResponse, dates, stocks, savedPreferences, referenceFixture, year } = require('./ui-fixture.cjs');
+const { fs, path, JSDOM, project, setup, waitFor, allTimeframesFixture, comparisonRecentResult, jsonResponse, dates, stocks, savedPreferences, referenceFixture, year } = require('./ui-fixture.cjs');
 
 function canvasStub(window) {
   const drawing = Object.fromEntries(['setTransform', 'clearRect', 'drawImage', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'fill', 'arc', 'fillText', 'setLineDash', 'save', 'restore', 'rect', 'clip', 'translate', 'scale'].map(name => [name, () => {}]));
@@ -139,6 +139,8 @@ function isolated(t, count, intercept, options = {}) {
   const informationRoot = options.informationRoot === true ? window.document.body.appendChild(window.document.createElement('aside')) : options.informationRoot;
   const module = window.createStockComparison({ root, sortRoot, initialKey: rows[0]?.key, getContext: () => context,
     getScope: () => ({ stocks: rows, label: '测试列表' }), onAdjustWindow: () => {}, request: async (route, options) => {
+      if (route === '/api/stock-comparison/recent' && !options.body.days) throw new Error('recent request has no days');
+      if (route === '/api/stock-comparison/recent' && !sortRoot) return comparisonRecentResult(options.body);
       requests.push(options); return intercept ? intercept(options) : comparisonResult(options.body);
     }, ...options, informationRoot });
   t.after(() => module.dispose());
@@ -150,6 +152,50 @@ function pointer(window, canvas, type, x, y = 100, id = 1) {
   Object.defineProperty(event, 'pointerId', { value: id });
   canvas.dispatchEvent(event); return event;
 }
+
+test('cycle information cache separates reference, base, basis and source signature even with the same timeline', async t => {
+  const reads = [];
+  const ui = isolated(t, 1, null, { informationRoot: true, getStockInformation: async (key, captured) => {
+    reads.push(structuredClone(captured.cycleContext));
+    const price = 20 + reads.length * 100;
+    return { key, meta: { period: 'cycle' }, cycleContext: captured.cycleContext,
+      bars: captured.timeline.map(at => ({ date: at.slice(0, 10), time: at.slice(11), o: price, h: price + 1, l: price - 1, c: price, v: 100 })) };
+  } });
+  ui.context.period = 'cycle';
+  const original = { reference: '000000', basePeriod: '30', basis: 'close', adjust: 'none', signature: 'original' };
+  ui.context.cycleContext = original;
+  ui.module.activate(true);
+  const ohlc = () => ui.informationRoot.querySelector('[data-comparison-info-ohlc]').textContent;
+  await waitFor(() => ohlc().endsWith('120.00'));
+  for (const change of [{ basis: 'low' }, { basePeriod: 'week' }, { reference: '000001' }, { signature: 'new-source' }]) {
+    const expected = 20 + (reads.length + 1) * 100;
+    ui.context.cycleContext = { ...ui.context.cycleContext, ...change }; ui.module.contextChanged();
+    await waitFor(() => ohlc().endsWith(expected.toFixed(2)));
+  }
+  assert.equal(reads.length, 5);
+  ui.context.cycleContext = original; ui.module.contextChanged();
+  await waitFor(() => ohlc().endsWith('120.00'));
+  assert.equal(reads.length, 5, 'a matching full context still reuses its cached information');
+});
+
+test('sampled cycle cursor snapshots carry the canonical context and restore exact rankings', async t => {
+  const ui = isolated(t, 2, options => {
+    const result = comparisonResult(options.body);
+    if (options.body.maxPoints === 800) result.series.forEach(row => { row.sampled = true; });
+    return result;
+  });
+  ui.context.period = 'cycle';
+  ui.context.cycleContext = { reference: '000000', basePeriod: '30', basis: 'low', signature: 'canonical' };
+  ui.module.activate(true); await waitFor(() => ui.root.dataset.drawn === '2');
+  const canvas = ui.root.querySelector('.comparison-focus');
+  canvas.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  canvas.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  await waitFor(() => ui.requests.some(req => req.body.maxPoints === 8));
+  const snapshot = ui.requests.find(req => req.body.maxPoints === 8);
+  assert.deepEqual(snapshot.body.cycleContext, ui.context.cycleContext);
+  assert.deepEqual([...snapshot.body.timeline], ui.context.timeline.slice(0, 2));
+  await waitFor(() => ui.module.getRanking('000000').value === .1);
+});
 
 function zoomFixture(t) {
   const days = Array.from({ length: 100 }, (_, i) => new Date(Date.UTC(Number(year), 0, 1 + i)).toISOString().slice(0, 10));
@@ -234,6 +280,47 @@ test('wheel previews cannot commit after switching scope or leaving the comparis
   assert.equal(ui.root.querySelector('.comparison-base').style.visibility, '');
 });
 
+test('shift wheel pans observed dates in one burst without changing zoom or issuing intermediate requests', async t => {
+  const ui = zoomFixture(t); ui.module.activate(true); await waitFor(() => ui.root.dataset.drawn === '1');
+  const before = ui.requests.length;
+  for (let i = 0; i < 3; i++) assert.equal(wheel(ui, 40, { shiftKey: true, ctrlKey: false }).defaultPrevented, true);
+  await waitFor(() => ui.root.querySelector('[data-comparison-cursor]').textContent.includes('横移预览'));
+  assert.deepEqual(ui.changes, []); assert.equal(ui.requests.length, before);
+  await waitFor(() => ui.changes.length === 1);
+  assert.deepEqual(ui.changes[0], [23, 40]);
+  await waitFor(() => ui.root.dataset.drawn === '1' && ui.requests.length > before);
+  assert.equal(ui.requests.filter(req => req.body.maxPoints === 800).length, 2);
+  wheel(ui, 0, { deltaX: -120, shiftKey: true, ctrlKey: false }); await waitFor(() => ui.changes.length === 2);
+  assert.deepEqual(ui.changes[1], [20, 40]);
+});
+
+test('shift wheel accumulates small deltas, supports line and page units and clamps both history boundaries', async t => {
+  const ui = zoomFixture(t); ui.module.activate(true); await waitFor(() => ui.root.dataset.drawn === '1');
+  for (const options of [{ altKey: true }, { metaKey: true }, { ctrlKey: true }, { clientX: 10 }])
+    assert.equal(wheel(ui, 40, { shiftKey: true, ctrlKey: false, ...options }).defaultPrevented, false);
+  for (let i = 0; i < 80; i++) wheel(ui, 1, { shiftKey: true, ctrlKey: false });
+  await waitFor(() => ui.changes.length === 1); assert.deepEqual(ui.changes[0], [22, 40]);
+  await waitFor(() => ui.root.dataset.drawn === '1');
+  wheel(ui, -5, { shiftKey: true, ctrlKey: false, deltaMode: 1 });
+  await waitFor(() => ui.changes.length === 2); assert.deepEqual(ui.changes[1], [20, 40]);
+  await waitFor(() => ui.root.dataset.drawn === '1');
+  wheel(ui, -1, { shiftKey: true, ctrlKey: false, deltaMode: 2 });
+  await waitFor(() => ui.getRange().startIndex === 0); assert.equal(ui.getRange().count, 40);
+  await waitFor(() => ui.root.dataset.drawn === '1');
+  wheel(ui, 10000, { shiftKey: true, ctrlKey: false });
+  await waitFor(() => ui.getRange().startIndex === 60); assert.equal(ui.getRange().count, 40);
+});
+
+test('pending shift wheel cannot pan after changing scope or leaving the comparison', async t => {
+  const ui = zoomFixture(t); ui.module.activate(true); await waitFor(() => ui.root.dataset.drawn === '1');
+  wheel(ui, 120, { shiftKey: true, ctrlKey: false });
+  ui.setScope([{ key: '000001', name: '新范围', code: '000001.SZ' }]); ui.module.scopeChanged();
+  await new Promise(resolve => setTimeout(resolve, 230)); assert.deepEqual(ui.changes, []);
+  await waitFor(() => ui.root.dataset.drawn === '1');
+  wheel(ui, 120, { shiftKey: true, ctrlKey: false }); ui.module.activate(false);
+  await new Promise(resolve => setTimeout(resolve, 230)); assert.deepEqual(ui.changes, []);
+});
+
 test('pinch zoom previews around the finger midpoint and commits once on release', async t => {
   const ui = zoomFixture(t); ui.module.activate(true); await waitFor(() => ui.root.dataset.drawn === '1');
   const before = ui.requests.length, canvas = ui.root.querySelector('.comparison-focus');
@@ -274,7 +361,7 @@ test('cancelled pinch and single-finger scrolling keep the shared window unchang
   assert.deepEqual(ui.changes, []);
 });
 
-test('double-click, reset button and plus/minus keys zoom the actual source window', async t => {
+test('reset button and plus/minus keys zoom the actual source window', async t => {
   const ui = zoomFixture(t); ui.module.activate(true); await waitFor(() => ui.root.dataset.drawn === '1');
   const canvas = ui.root.querySelector('.comparison-focus');
   canvas.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: '+', bubbles: true }));
@@ -283,7 +370,7 @@ test('double-click, reset button and plus/minus keys zoom the actual source wind
   canvas.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: '-', bubbles: true }));
   assert.ok(ui.getRange().count > ui.changes[0][1]);
   await waitFor(() => ui.root.dataset.drawn === '1' && ui.root.getAttribute('aria-busy') === 'false');
-  canvas.dispatchEvent(new ui.window.MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+  ui.root.querySelector('[data-comparison-reset]').click();
   assert.deepEqual(ui.changes.at(-1), [0, 100]);
   await waitFor(() => ui.root.dataset.drawn === '1' && ui.root.getAttribute('aria-busy') === 'false');
   assert.equal(ui.root.querySelector('[data-comparison-reset]').disabled, true);
@@ -380,6 +467,10 @@ test('reference markers retain independent styles and show cursor details withou
   const root = $('.comparison-markers [data-reference-root-board="sz:399006"]');
   assert.equal(root.textContent, '创');
   assert.equal(root.getAttribute('fill'), $('.comparison-markers [data-comparison-marker-kind="index"]').getAttribute('stroke'));
+  const industryRoot = $('.comparison-markers [data-reference-root-type="industry"]');
+  assert.equal(industryRoot.textContent, '行');
+  assert.equal(industryRoot.getAttribute('fill'), $('.comparison-markers [data-comparison-marker-kind="industry"]').getAttribute('stroke'));
+  assert.equal(Number(industryRoot.getAttribute('y')), Number(root.getAttribute('y')) - 14);
   assert.equal($('#tool-tab-references').disabled, false);
   $('[data-comparison-markers]').click();
   assert.equal($('#chart-reference-markers').hidden, false); assert.equal($('#tool-tab-information').disabled, false);
@@ -388,6 +479,7 @@ test('reference markers retain independent styles and show cursor details withou
   const before = requests(), style = $('.reference-marker-style[data-marker-kind="industry"]');
   style.value = 'arrow'; style.dispatchEvent(new window.Event('change', { bubbles: true }));
   await waitFor(() => $('.comparison-markers [data-comparison-marker-kind="industry"]').dataset.eventStyle === 'arrow');
+  assert.equal($('.comparison-markers [data-reference-root-type="industry"]'), null);
   assert.equal($('.comparison-markers [data-comparison-marker-kind="index"]').dataset.eventStyle, 'line');
   assert.equal(requests(), before);
   const index = 2 * 8, canvas = $('.comparison-focus');
@@ -698,15 +790,15 @@ test('return sort switches window and recent metrics across the full list withou
   $('[data-sort-order="desc"]').click(); assert.deepEqual(keys(), ['000001', '000002']);
   assert.match($('.stock-nav[data-key="000002"] .nav-change').textContent, /-3.00%/);
   assert.equal($('.stock-nav[data-key="000002"] .nav-change').title, '');
-  assert.equal($('[data-sort-column="recent"]').getAttribute('aria-sort'), 'descending');
+  assert.equal($('[data-sort-column="recent20"]').getAttribute('aria-sort'), 'descending');
   assert.equal($('.stock-nav[data-key="000002"]').getAttribute('aria-current'), 'true');
   assert.equal($('.stock-view').stockData.key, '000001');
   assert.equal(ui.requests.filter(req => req.route === '/api/stock-comparison/query').length, before);
-  $('[data-comparison-sort-column="recent"]').click(); assert.deepEqual(keys(), ['000002', '000001']);
+  $('[data-comparison-sort-column="recent20"]').click(); assert.deepEqual(keys(), ['000002', '000001']);
   assert.deepEqual(ui.errors, []);
 });
 
-test('recent X days are customizable and independent of visible dates and period, with persistent ordering', async t => {
+test('recent X days are customizable and follow the window end while period-only changes reuse returns', async t => {
   const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
   await waitFor(() => $('.chart-svg')); $('[data-view="comparison"]').click();
   await waitFor(() => $('#stock-comparison').dataset.drawn === '2');
@@ -716,11 +808,14 @@ test('recent X days are customizable and independent of visible dates and period
   const reads = () => ui.requests.filter(req => req.route === '/api/stock-comparison/recent').length, before = reads();
   $('[data-comparison-days="5"]').click(); await waitFor(() => $('.stock-view').getDateWindow().count === 5 && $('#stock-comparison').getAttribute('aria-busy') === 'false');
   $('[data-comparison-earliest]').click(); await waitFor(() => $('.stock-view').getDateWindow().startIndex === 0 && $('#stock-comparison').getAttribute('aria-busy') === 'false');
+  await waitFor(() => reads() > before);
+  assert.equal(ui.requests.filter(req => req.route === '/api/stock-comparison/recent').at(-1).body.endDate, $('.stock-view').getDateWindow().end);
+  const afterWindow = reads();
   $('[data-comparison-period="day"]').click(); await waitFor(() => $('#fallback-chart-period').value === 'day' && $('#stock-comparison').getAttribute('aria-busy') === 'false');
-  assert.equal(reads(), before);
+  assert.equal(reads(), afterWindow);
   assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.stock-comparison-sort.v1')), { mode: 'recent', order: 'desc', days: 5 });
   $('#comparison-sort-days').value = '0'; $('#comparison-sort-days').dispatchEvent(new window.Event('change'));
-  assert.ok($('#comparison-sort-days').validationMessage); assert.equal(reads(), before);
+  assert.ok($('#comparison-sort-days').validationMessage); assert.equal(reads(), afterWindow);
   assert.deepEqual(ui.errors, []);
 });
 
@@ -740,8 +835,8 @@ test('late recent return requests cannot replace new X days and missing endpoint
   $('[data-sort-order="asc"]').click(); assert.equal($('.stock-nav').dataset.key, '000001');
   $('#comparison-sort-days').value = '5'; $('#comparison-sort-days').dispatchEvent(new window.Event('change'));
   await waitFor(() => held.length === 2); assert.equal(held[0].req.signal.aborted, true);
-  const result = (days, value) => ({ days, adjust: 'qfq', start: dates[0], end: dates.at(-1), rows: [
-    { key: '000001', returnPct: value, reason: '' }, { key: '000002', returnPct: null, reason: '缺少末点行情' }] });
+  const result = (days, value) => { const data = comparisonRecentResult({ days, adjust: 'qfq', codes: ['000001', '000002'], includeRanges: true, includeFuture: true });
+    data.rows[0].returnPct = value; data.rows[1].returnPct = null; data.rows[1].reason = '缺少末点行情'; return data; };
   held[1].resolve(jsonResponse(result(5, -9))); await waitFor(() => $('.stock-nav[data-key="000001"] .nav-change').textContent === '-9.00%');
   assert.equal($('.stock-nav').dataset.key, '000001');
   $('[data-sort-order="desc"]').click(); assert.equal($('.stock-nav').dataset.key, '000001');
@@ -767,9 +862,9 @@ test('recent sorting rejects batches with changed common dates instead of mixing
   let reads = 0;
   const ui = isolated(t, 16, options => {
     if (!options.body.days) return comparisonResult(options.body);
-    return { days: options.body.days, adjust: options.body.adjust, start: dates[0], end: dates[++reads === 1 ? 2 : 3],
-      rows: options.body.codes.map(key => ({ key, returnPct: reads * 10, reason: '' })) };
-  }, { enableSort: true, getChartWindow: () => ({ stockKey: '000000' }), getControls: () => ({ adjust: 'none' }) });
+    const data = comparisonRecentResult({ ...options.body, endDate: dates[++reads === 1 ? 2 : 3] });
+    data.rows.forEach(row => { row.returnPct = reads * 10; }); return data;
+  }, { enableSort: true, getChartWindow: () => ({ stockKey: '000000', end: dates[4] }), getControls: () => ({ adjust: 'none' }) });
   ui.module.activate(true); ui.sortRoot.querySelector('button').click();
   await waitFor(() => reads === 2 && ui.module.getRanking('000008').reason.includes('日期范围已变化'));
   assert.equal(ui.module.getRanking('000000').value, 10);

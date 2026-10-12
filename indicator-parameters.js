@@ -1,8 +1,8 @@
 /* Daily reference periods and independently editable chart-timeframe overrides. */
 (() => {
   "use strict";
-  const ratios = { "5": 48, "15": 16, "30": 8, "60": 4, "120": 2, day: 1, week: 1 / 5, month: 1 / 20 };
-  const periodNames = { "5": "5分钟", "15": "15分钟", "30": "30分钟", "60": "60分钟", "120": "120分钟", day: "日线", week: "周线", month: "月线" };
+  const ratios = { "5": 48, "15": 16, "30": 8, "60": 4, "120": 2, day: 1, week: 1 / 5, month: 1 / 20, cycle: 1 };
+  const periodNames = { "5": "5分钟", "15": "15分钟", "30": "30分钟", "60": "60分钟", "120": "120分钟", day: "日线", week: "周线", month: "月线", cycle: "涨跌段" };
   const field = (label, value, options = {}) => ({ label, value, minimum: 1, type: "period", ...options });
   const numberField = (label, value, minimum = .01, maximum = 100) => field(label, value, { type: "number", minimum, maximum, step: .01 });
   const definitions = {

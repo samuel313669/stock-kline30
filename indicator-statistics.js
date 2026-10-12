@@ -1,6 +1,6 @@
 /* Market breadth UI; all prices and formulas remain in the backend worker. */
 "use strict";
-window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, getSettings, getAdjustment, setAdjustment, applySettings, setMarkerStyle, openStock, escapeHTML: esc }) => {
+window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, getSettings, getAdjustment, getCycleContext = () => null, setAdjustment, applySettings, setMarkerStyle, openStock, escapeHTML: esc }) => {
   const core = window.KlineIndicatorStats, names = window.KlineIndicatorParameters.periodNames;
   const storageKey = "kline30.indicator-statistics.v1";
   const state = { period: "day", scope: "all", lookbacks: [5, 20, 60], days: 60, start: "", end: "", cutoff: "", cutoffTime: "15:00", metric: "record:20", search: "" };
@@ -74,6 +74,10 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
     el("marker-style").value = window.KlineIndicators.markerStyleFor(getSettings(), "indicator"); el("search").value = state.search;
     for (const input of root.querySelectorAll("[data-indicator-lookback]")) input.checked = state.lookbacks.includes(Number(input.dataset.indicatorLookback));
     el("scope-note").textContent = state.scope === "all" ? `全市场 · ${number(getStockCount())}只目录股票，包含尚未打开图表的股票。` : `${getScope().label} · ${number(getScope().codes.length)}只`;
+    if (state.period === "cycle") {
+      const context = getCycleContext();
+      el("scope-note").textContent += context ? ` · 统一参考 ${context.reference} · ${names[context.basePeriod]} · ${context.basis === "body" ? "本根收盘与开盘" : "相邻收盘涨跌"}；全部对象按参考涨跌段区间汇总。` : " · 请先打开参考股票行情。";
+    }
     el("days").value = state.start || state.end ? "custom" : String(state.days);
     el("start").value = state.start; el("end").value = state.end;
     if (active && el("parameters").open) editor.render();
@@ -117,7 +121,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
       if (generation !== version) { finishStart(); return; }
       let created;
       try { created = await request("/api/indicator-stats/jobs", { method: "POST", body: {
-        codes: scope(), period: state.period, adjust: getAdjustment(), parameters: { dailyParameters: settings.dailyParameters, periodOverrides: settings.periodOverrides },
+        codes: scope(), period: state.period, ...(state.period === "cycle" ? { cycleContext: getCycleContext() } : {}), adjust: getAdjustment(), parameters: { dailyParameters: settings.dailyParameters, periodOverrides: settings.periodOverrides },
         lookbacks: state.lookbacks, at: state.cutoff ? state.cutoff + " " + state.cutoffTime : null, refresh
       } });
         if (generation !== version) { await request(`/api/indicator-stats/jobs/${encodeURIComponent(created.id)}/cancel`, { method: "POST", body: {} }); return; }
@@ -278,7 +282,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
   return {
     activate(value = true) { active = value; if (!active) { editor.suspend(); return; } syncControls(); if (!started) compute(); },
     scopeChanged() { const signature = getScope().codes.join(","); syncControls(); if (signature !== scopeSignature) { scopeSignature = signature; if (state.scope === "list") schedule(); } },
-    settingsChanged() { el("marker-style").value = window.KlineIndicators.markerStyleFor(getSettings(), "indicator"); const settings = getSettings(), signature = JSON.stringify([settings.dailyParameters, settings.periodOverrides, getAdjustment()]); if (signature !== settingsSignature) { settingsSignature = signature; schedule(); } },
+    settingsChanged() { el("marker-style").value = window.KlineIndicators.markerStyleFor(getSettings(), "indicator"); const settings = getSettings(), signature = JSON.stringify([settings.dailyParameters, settings.periodOverrides, getAdjustment(), state.period === "cycle" ? getCycleContext() : null]); if (signature !== settingsSignature) { settingsSignature = signature; schedule(); } },
     shortcut(key) { if (key === "r") { compute(true); return true; } if (key === "/") { el("search").focus(); return true; } return false; },
     captureState() { return JSON.parse(JSON.stringify(state)); },
     validateState(value) { if (!validState(value)) throw new Error("方案指标统计设置无效。"); },

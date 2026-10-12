@@ -267,6 +267,7 @@
   }
   function referenceEventShape(style, { sourceType, panelBottom, change, boardId, ...options }) {
     const industry = sourceType === "industry";
+    const rootBottom = options.bottom;
     if (style === "arrow" && Number.isFinite(change) && change !== 0) options = { ...options, up: change > 0 };
     if (style === "bar") {
       const bottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
@@ -291,10 +292,12 @@
       shape.attrs["stroke-width"] = industry ? 2 : 1.25;
       if (industry) shape.attrs["stroke-opacity"] = .5;
       const index = !industry && commonIndexMarker(boardId);
-      if (index) shape.rootMark = { tag: "text", text: index.mark, attrs: {
-        x: options.x, y: options.bottom - 4, fill: options.color, "font-size": 11, "font-weight": 700,
+      const mark = industry ? "行" : index?.mark || (/^(sh|sz|bj):\d{6}$/.test(boardId) ? boardId.split(":")[1] : null);
+      if (mark) shape.rootMark = { tag: "text", text: mark, attrs: {
+        x: options.x, y: rootBottom - (industry ? 18 : 4), fill: options.color, "font-size": 11, "font-weight": 700,
         "text-anchor": "middle", stroke: "var(--panel)", "stroke-width": 3, "stroke-linejoin": "round", "paint-order": "stroke",
-        "pointer-events": "none", "data-reference-root-board": boardId, "aria-label": index.label + "竖线根部标记：" + index.mark
+        "pointer-events": "none", "data-reference-root-board": boardId || "", "data-reference-root-type": industry ? "industry" : "index",
+        "aria-label": (industry ? "行业" : index?.label || boardId) + "竖线底部标识：" + mark
       } };
     }
     return shape;
@@ -402,7 +405,7 @@
     minimumRatio = Math.min(maximumRatio, minimumRatio);
     return minimumRatio + (maximumRatio - minimumRatio) * Math.max(0, Math.min(1, (period - min) / (max - min)));
   }
-  const recordUnit = period => ({ day: "日", week: "周", month: "月" }[period] || "根");
+  const recordUnit = period => ({ day: "日", week: "周", month: "月", cycle: "段" }[period] || "根");
   // Nearest equal-or-more-extreme predecessors bound the strict record length.
   function priceRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
     const settings = normalizeRecords(rawSettings);
@@ -877,28 +880,28 @@
     });
   }
   function colorLabelsForPeriod(period = "30") {
-    const previous = { week: "上周", month: "上月" }[period] || "昨日";
-    const current = { week: "本周", month: "本月" }[period] || "今日";
+    const previous = { week: "上周", month: "上月", cycle: "上段" }[period] || "昨日";
+    const current = { week: "本周", month: "本月", cycle: "本段" }[period] || "今日";
     return { previousClose: previous + "收盘", previousLow: previous + "最低价", previousHigh: previous + "最高价",
       previousOpen: previous + "开盘价", todayOpen: current + "开盘价", firstHigh: "首根最高价", firstLow: "首根最低价" };
   }
   function colorNamesForPeriod(period = "30") {
     const labels = colorLabelsForPeriod(period);
-    return Object.fromEntries(Object.keys(colorNames).map(mode => [mode, mode.startsWith("first") && ["week", "month"].includes(period)
-      ? (period === "week" ? "周线每周" : "月线每月") + "仅一根K线，与" + labels.previousClose + "比较"
-      : colorNames[mode].replaceAll("昨日", { week: "上周", month: "上月" }[period] || "昨日")
-        .replaceAll("今日", { week: "本周", month: "本月" }[period] || "今日")]));
+    return Object.fromEntries(Object.keys(colorNames).map(mode => [mode, mode.startsWith("first") && ["week", "month", "cycle"].includes(period)
+      ? (period === "cycle" ? "每个涨跌段" : period === "week" ? "周线每周" : "月线每月") + "仅一根K线，与" + labels.previousClose + "比较"
+      : colorNames[mode].replaceAll("昨日", { week: "上周", month: "上月", cycle: "上段" }[period] || "昨日")
+        .replaceAll("今日", { week: "本周", month: "本月", cycle: "本段" }[period] || "今日")]));
   }
   function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30") {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
-    const longPeriod = ["week", "month"].includes(period), labels = colorLabelsForPeriod(period);
+    const longPeriod = ["week", "month", "cycle"].includes(period), labels = colorLabelsForPeriod(period);
     const firstBars = new Map(bars.filter(bar => bar.time === firstTime).map(bar => [bar.date, bar]));
     const openingBars = mode === "todayOpen" && dailyBars ? new Map(dailyBars.map(bar => [bar.date, bar])) : firstBars;
     return bars.map((bar, index) => {
       if (longPeriod) {
         const kind = mode.startsWith("first") ? "previousClose" : mode;
         const previous = bars[index - 1];
-        const value = kind === "todayOpen" ? bar.o : kind === "previousClose" ? (index ? previous.c : bar.previousPeriodClose)
+        const value = kind === "todayOpen" ? bar.o : kind === "previousClose" ? (period === "cycle" ? bar.previousPeriodClose : index ? previous.c : bar.previousPeriodClose)
           : previous?.[{ previousLow: "l", previousHigh: "h", previousOpen: "o" }[kind]];
         return { value: finite(value) && value > 0 ? value : null, label: labels[kind].replace(/价$/, ""), kind };
       }
@@ -954,7 +957,7 @@
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
       period === "day" ? bars : null, period),
       priceRecords: priceRecords(bars, settings.records, recordTimes),
-      records: !recordBars && ["week", "month"].includes(period) ? new Map()
+      records: !recordBars && ["week", "month", "cycle"].includes(period) ? new Map()
         : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
   }
   function calculateSub(bars, pane, { times = dayTimes, period = "30" } = {}) {
@@ -989,14 +992,15 @@
       sub.lines = unique(p.bias.periods).map((period, i) => series("bias" + period, "BIAS" + period, bias(closes, period), colors[i])); sub.references = [0];
     } else if (sub.id === "changeAmplitude") {
       const baselines = bars.map((bar, i) => {
-        if (["week", "month"].includes(period)) return bar.previousPeriodClose;
+        if (["week", "month", "cycle"].includes(period)) return bar.previousPeriodClose;
         if (period === "day") return bar.previousClose;
         if (bar.time === times[0]) return bar.previousClose;
         return i && bars[i - 1].date === bar.date ? bars[i - 1].c : null;
       });
-      const change = bars.map((bar, i) => finite(baselines[i]) && baselines[i] > 0 && finite(bar.c) && bar.c > 0
+      const change = bars.map((bar, i) => (period !== "cycle" || !bar.cycle || bar.cycle.actualEnd === undefined || bar.cycle.actualEnd === bar.cycle.end)
+        && finite(baselines[i]) && baselines[i] > 0 && finite(bar.c) && bar.c > 0
         ? (bar.c - baselines[i]) / baselines[i] * 100 : null);
-      const amplitude = bars.map((bar, i) => finite(baselines[i]) && baselines[i] > 0
+      const amplitude = bars.map((bar, i) => (period !== "cycle" || !bar.cycle?.missingCount) && finite(baselines[i]) && baselines[i] > 0
         && finite(bar.h) && finite(bar.l) && bar.h >= bar.l && bar.l > 0 ? (bar.h - bar.l) / baselines[i] * 100 : null);
       sub.rawValues = { change, amplitude };
       sub.histogram = change.map(value => finite(value) && Math.abs(value) >= settings.changeAmplitudeFilter.change ? value : null);
@@ -1005,10 +1009,10 @@
     } else if (sub.id === "industryChange" || sub.id === "industryAmplitude") {
       sub.references = [0]; sub.bounds = sub.id === "industryChange" ? [-100, 100] : [0, 100];
     } else if (sub.id === "rangeReturn") {
-      const unit = { day: "日", week: "周", month: "月" }[period] || "根";
+      const unit = { day: "日", week: "周", month: "月", cycle: "段" }[period] || "根";
       sub.histograms = unique(p.rangeReturn.periods).map((lookback, i) => ({
         ...series("rangeReturn" + lookback, lookback + unit + "涨幅", roc(closes, lookback), colors[i]), period: lookback }));
-      sub.dailyHistogram = { ...series("dailyReturn", ["week", "month"].includes(period) ? "期末日涨跌" : "当日涨跌",
+      sub.dailyHistogram = { ...series("dailyReturn", ["week", "month", "cycle"].includes(period) ? "期末日涨跌" : "当日涨跌",
         bars.map(bar => finite(bar.c) && bar.c > 0 && finite(bar.previousClose) && bar.previousClose > 0
           ? (bar.c / bar.previousClose - 1) * 100 : null), "#ff4d4f") };
       sub.references = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50];

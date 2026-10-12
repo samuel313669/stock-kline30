@@ -36,7 +36,7 @@ test('statistics stay lazy, share applied parameters, drill down, export and ope
   const ui = setup(t, statisticsFixture()), { $, window } = ui;
   await waitFor(() => $('.stock-view'));
   assert.equal(ui.requests.filter(row => row.route.startsWith('/api/indicator-stats')).length, 0);
-  assert.equal(window.document.querySelectorAll('[data-indicator-period] option').length, 8);
+  assert.equal(window.document.querySelectorAll('[data-indicator-period] option').length, 9);
   await enter(ui);
   const job = ui.requests.find(row => row.route === '/api/indicator-stats/jobs');
   assert.equal(job.body.codes, null); assert.equal(job.body.period, 'day');

@@ -104,7 +104,7 @@ test('all timeframes preserve raw warmup and period-end daily baselines while To
     const top = indicators.filterRangeReturnTop(sub, { mode: 'both', percent: 10 }, [30, 31, 32, 33, 34, 35]);
     assert.deepEqual(top.dailyHistogram.values.slice(0, 30), Array(30).fill(null));
     assert.deepEqual(top.histograms.map(item => item.rawValues), sub.histograms.map(item => item.values));
-    assert.equal(top.dailyHistogram.label, ['week', 'month'].includes(period) ? '期末日涨跌' : '当日涨跌');
+    assert.equal(top.dailyHistogram.label, ['week', 'month', 'cycle'].includes(period) ? '期末日涨跌' : '当日涨跌');
     assert.deepEqual(sub, snapshot);
   }
 });

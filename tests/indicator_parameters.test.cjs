@@ -39,7 +39,7 @@ test('three-window saved return settings retain custom values and gain a convert
 
 test('every indicator period follows the daily trading duration on all eight timeframes', () => {
   const settings = indicators.defaults();
-  const expectedMA20 = { '5': 960, '15': 320, '30': 160, '60': 80, '120': 40, day: 20, week: 4, month: 1 };
+  const expectedMA20 = { '5': 960, '15': 320, '30': 160, '60': 80, '120': 40, day: 20, week: 4, month: 1, cycle: 20 };
   for (const [period, ratio] of Object.entries(p.ratios)) {
     const resolved = p.resolveParameters(settings, period);
     assert.equal(resolved.ma.periods[2], expectedMA20[period]);

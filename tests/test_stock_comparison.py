@@ -45,6 +45,97 @@ class StockComparisonTests(unittest.TestCase):
     def recent(self, **changes):
         return self.manager.recent({"codes": ["600900"], "reference": "600900", "days": 2, "adjust": "none", **changes})
 
+    def write_indices(self, rows):
+        config = self.home / "T0002/hq_cache/tdxzs3.cfg"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_bytes("煤炭|881001|12|1\n人工智能|880501|4|1\n".encode("gbk"))
+        for code in ("881001", "880501"):
+            path = self.home / "vipdoc/sh/lday" / f"sh{code}.day"
+            path.write_bytes(b"".join(daily(day, close) for day, close in rows))
+        return ["index-sh-881001", "index-sh-880501"]
+
+    def test_mixed_curves_keep_indices_raw_and_stock_factors_independent(self):
+        keys = self.write_indices([("2026-01-05", 10000), ("2026-01-06", 11000), ("2026-01-07", 12000)])
+        for mode in ("none", "qfq", "hfq"):
+            self.provider.factors.reset_mock()
+            result = self.query(codes=["600900", *keys], adjust=mode)
+            self.assertEqual([row["key"] for row in result["series"]], ["600900", *keys])
+            self.assertEqual(result["series"][0]["lastPct"], 0 if mode == "none" else 100)
+            for key, row in zip(keys, result["series"][1:]):
+                self.assertAlmostEqual(row["lastPct"], 20)
+                self.assertEqual(row["meta"]["adjustmentKey"], "none")
+                self.assertEqual(row["meta"]["instrumentType"], "concept-index" if "880501" in key else "industry-index")
+            self.assertEqual(self.provider.factors.call_count, mode != "none")
+            if mode != "none": self.assertEqual(self.provider.factors.call_args.args[0], "600900.SH")
+            self.provider.factors.reset_mock()
+            recent = self.recent(codes=["600900", *keys], adjust=mode)
+            self.assertEqual(recent["rows"][0]["returnPct"], 0 if mode == "none" else 100)
+            for row in recent["rows"][1:]: self.assertAlmostEqual(row["returnPct"], 20)
+            self.assertEqual(self.provider.factors.call_count, mode != "none")
+        self.provider.factors.side_effect = DataError("股票因子不可用")
+        result = self.query(codes=["600900", *keys], adjust="qfq")
+        self.assertEqual([row["key"] for row in result["series"]], keys)
+        self.assertEqual(result["issues"][0]["key"], "600900")
+
+    def test_index_recent_ranges_use_shared_dates_raw_ratios_and_index_reference_fallback(self):
+        dates, prices = self.range_history(21)
+        keys = self.write_indices(list(zip(dates, prices)))
+        (self.home / "vipdoc/sh/lday/sh000001.day").unlink()
+        self.provider.factors.side_effect = AssertionError("indices must not request factors")
+        data = self.recent(codes=keys, reference=keys[1], adjust="qfq", days=6, includeRanges=True, endDate=dates[20])
+        self.assertEqual(data["calendar"], "人工智能")
+        pairs = {"recent3": (17, 20), "recent6": (14, 20), "recent10": (10, 20), "recent20": (0, 20), "days6to10": (10, 15), "days11to20": (0, 10)}
+        for row in data["rows"]:
+            for name, (before, after) in pairs.items():
+                self.assertAlmostEqual(row["ranges"][name]["returnPct"], (prices[after] / prices[before] - 1) * 100)
+        self.provider.factors.assert_not_called()
+
+    def test_index_periods_missing_bars_and_file_updates_remain_explicit(self):
+        dates = ["2026-01-05", "2026-01-12", "2026-02-02"]
+        keys = self.write_indices(list(zip(dates, [10000, 11000, 12000])))
+        self.provider.factors.side_effect = AssertionError("indices must not request factors")
+        for period, timeline in (("day", dates), ("week", dates), ("month", [dates[0], dates[-1]])):
+            result = self.query(codes=keys, period=period, timeline=[day + " 15:00" for day in timeline], adjust="hfq")
+            self.assertEqual(len(result["series"]), 2)
+            self.assertAlmostEqual(result["series"][0]["lastPct"], 20)
+        path = self.home / "vipdoc/sh/lday/sh881001.day"
+        path.write_bytes(daily(dates[0], 10000) + daily(dates[-1], 13000))
+        result = self.query(codes=keys, timeline=[day + " 15:00" for day in dates], refresh=True)
+        self.assertEqual(result["series"][0]["missing"], 1)
+        self.assertEqual(len(result["series"][0]["segments"]), 2)
+        self.assertAlmostEqual(result["series"][0]["lastPct"], 30)
+        path.unlink()
+        result = self.query(codes=keys, timeline=[day + " 15:00" for day in dates])
+        self.assertEqual(result["series"][0]["key"], keys[1])
+        self.assertIn("缺少本地", result["issues"][0]["reason"])
+        for period in ("5", "15", "30", "60", "120"):
+            result = self.query(codes=keys, period=period, timeline=["2026-01-05 15:00"])
+            self.assertEqual(result["series"], [])
+            self.assertTrue(all("5分钟" in row["reason"] for row in result["issues"]))
+
+    def test_index_catalog_updates_and_invalid_identifiers_are_checked(self):
+        keys = self.write_indices([("2026-01-05", 10000), ("2026-01-07", 12000)])
+        self.assertEqual(len(self.query(codes=keys)["series"]), 2)
+        config = self.home / "T0002/hq_cache/tdxzs3.cfg"
+        config.write_bytes("煤炭|881001|12|1\n".encode("gbk"))
+        for codes in ([keys[1]], [keys[0], keys[0]], ["sh:881001"], ["index-sh-../../x"], ["index-sh-000001"]):
+            with self.subTest(codes=codes), self.assertRaises(DataError): self.query(codes=codes)
+
+    def test_index_comparison_minutes_use_complete_sessions_without_factors(self):
+        keys = self.write_indices([("2026-01-05", 10000)])
+        for code in ("881001", "880501"):
+            path = self.home / "vipdoc/sh/fzline" / f"sh{code}.lc5"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"".join(minute(dt.date(2026, 1, 5), time, (10 + i, 12 + i, 9 + i, 11 + i))
+                                      for i, time in enumerate([*range(575, 691, 5), *range(785, 901, 5)])))
+        self.provider.factors.side_effect = AssertionError("indices must not request factors")
+        for period in (5, 15, 30, 60, 120):
+            end = 570 + period
+            result = self.query(codes=keys, period=str(period), adjust="qfq",
+                                timeline=[f"2026-01-05 {end // 60:02}:{end % 60:02}", "2026-01-05 15:00"])
+            self.assertEqual(len(result["series"]), 2)
+            self.assertAlmostEqual(result["series"][0]["lastPct"], (58 / (10 + period // 5) - 1) * 100)
+
     def test_recent_returns_use_the_prior_close_and_shared_trading_days(self):
         result = self.recent()
         self.assertEqual((result["start"], result["end"]), ("2026-01-05", "2026-01-07"))
@@ -91,6 +182,193 @@ class StockComparisonTests(unittest.TestCase):
         for change in ({"days": True}, {"days": 0}, {"days": 3841}, {"days": 1.5}, {"reference": "999999"}, {"codes": []}, {"codes": ["600900", "600900"]}, {"adjust": []}, {"refresh": 1}):
             with self.subTest(change=change), self.assertRaises(DataError):
                 self.recent(**change)
+
+    def range_history(self, count=24):
+        dates, day = [], dt.date(2025, 12, 15)
+        while len(dates) < count:
+            if day.weekday() < 5:
+                dates.append(day.isoformat())
+            day += dt.timedelta(days=1)
+        prices = [1000 + i * i * 7 for i in range(count)]
+        self.write_days(0, list(zip(dates, prices)))
+        (self.home / "vipdoc/sh/lday/sh000001.day").write_bytes(b"".join(daily(day, 1000) for day in dates))
+        return dates, prices
+
+    def test_six_ranges_share_historical_cutoff_and_exact_adjusted_endpoint_ratios(self):
+        dates, prices = self.range_history()
+        factors = {day: 1 + i * .03 for i, day in enumerate(dates)}
+        self.provider.factors.return_value = (factors, {"factorCache": True})
+        pairs = {"recent3": (17, 20), "recent6": (14, 20), "recent10": (10, 20), "recent20": (0, 20),
+                 "days6to10": (10, 15), "days11to20": (0, 10)}
+        for mode in ("none", "qfq", "hfq"):
+            self.provider.factors.reset_mock()
+            data = self.recent(days=3, adjust=mode, endDate=dates[20], includeRanges=True)
+            self.assertEqual(data["end"], dates[20])
+            self.assertEqual(data["calendar"], "上证指数")
+            for name, (before, after) in pairs.items():
+                self.assertEqual((data["ranges"][name]["start"], data["ranges"][name]["end"]), (dates[before], dates[after]))
+                ratio = prices[after] / prices[before]
+                if mode != "none": ratio *= factors[dates[after]] / factors[dates[before]]
+                self.assertAlmostEqual(data["rows"][0]["ranges"][name]["returnPct"], (ratio - 1) * 100)
+            self.assertEqual(self.provider.factors.call_count, mode != "none")
+        self.assertNotIn("ranges", self.recent())
+
+    def test_range_history_shortage_does_not_discard_available_shorter_ranges(self):
+        dates, _ = self.range_history(11)
+        data = self.recent(days=30, includeRanges=True, endDate=dates[-1])
+        row = data["rows"][0]
+        self.assertIsNone(row["returnPct"])
+        for name in ("recent3", "recent6", "recent10", "days6to10"):
+            self.assertIsNotNone(row["ranges"][name]["returnPct"])
+        for name in ("recent20", "days11to20"):
+            self.assertIsNone(row["ranges"][name]["returnPct"])
+            self.assertIn("收盘基准", row["ranges"][name]["reason"])
+
+    def test_recent_three_and_six_days_require_their_own_prior_close(self):
+        for count in (3, 4, 6, 7):
+            dates, prices = self.range_history(count)
+            data = self.recent(includeRanges=True, endDate=dates[-1])
+            for days in (3, 6):
+                name = f"recent{days}"
+                with self.subTest(count=count, days=days):
+                    value = data["rows"][0]["ranges"][name]["returnPct"]
+                    if count > days:
+                        self.assertEqual(data["ranges"][name]["start"], dates[-days - 1])
+                        self.assertAlmostEqual(value, (prices[-1] / prices[-days - 1] - 1) * 100)
+                    else:
+                        self.assertIsNone(value)
+                        self.assertIsNone(data["ranges"][name]["start"])
+                        self.assertIn("收盘基准", data["rows"][0]["ranges"][name]["reason"])
+
+    def test_suspension_or_missing_range_endpoint_only_excludes_dependent_columns(self):
+        dates, prices = self.range_history(21)
+        self.write_days(1, list(zip(dates[1:], prices[1:])))
+        self.write_days(2, list(zip(dates[:-1], prices[:-1])))
+        data = self.recent(codes=[stock["key"] for stock in self.stocks], includeRanges=True, endDate=dates[-1])
+        old_missing, latest_missing = [row["ranges"] for row in data["rows"][1:]]
+        for name in ("recent3", "recent6", "recent10", "days6to10"):
+            self.assertIsNotNone(old_missing[name]["returnPct"])
+        for name in ("recent20", "days11to20"):
+            self.assertIsNone(old_missing[name]["returnPct"])
+        for name in ("recent3", "recent6", "recent10", "recent20"):
+            self.assertIsNone(latest_missing[name]["returnPct"])
+        for name in ("days6to10", "days11to20"):
+            self.assertIsNotNone(latest_missing[name]["returnPct"])
+
+    def test_partial_factors_and_failed_union_preserve_independently_covered_ranges(self):
+        dates, prices = self.range_history(21)
+        factors = {day: 1 for day in dates[1:]}
+        for fail_union in (False, True):
+            def fetch(code, year, needed, *args, **kwargs):
+                if fail_union and dates[0] in needed:
+                    raise DataError("旧日期复权因子缺失")
+                return factors, {"factorCache": True}
+            self.provider.factors.side_effect = fetch
+            row = self.recent(days=10, adjust="qfq", includeRanges=True, endDate=dates[-1])["rows"][0]
+            self.assertAlmostEqual(row["returnPct"], (prices[20] / prices[10] - 1) * 100)
+            for name in ("recent3", "recent6", "days6to10"):
+                self.assertIsNotNone(row["ranges"][name]["returnPct"])
+            for name in ("recent20", "days11to20"):
+                self.assertIsNone(row["ranges"][name]["returnPct"])
+                self.assertIn("复权因子", row["ranges"][name]["reason"])
+
+    def test_range_cutoff_excludes_unclosed_or_later_prices_and_observes_updates(self):
+        dates, prices = self.range_history(24)
+        self.manager.clock = lambda: dt.datetime.fromisoformat(dates[21] + "T14:30:00").replace(tzinfo=TZ)
+        data = self.recent(includeRanges=True, endDate=dates[21])
+        self.assertEqual(data["ranges"]["recent10"]["end"], dates[20])
+        before = data["rows"][0]["ranges"]["recent10"]["returnPct"]
+        self.write_days(0, [(day, price * 2 if i == 20 else price) for i, (day, price) in enumerate(zip(dates, prices))])
+        after = self.recent(includeRanges=True, endDate=dates[21])["rows"][0]["ranges"]["recent10"]["returnPct"]
+        self.assertAlmostEqual(after + 100, (before + 100) * 2)
+        # Later invalid prices cannot invalidate the bounded historical calculation.
+        self.path(0).write_bytes(b"".join(daily(day, 0, opening=0, high=100, low=0) if i > 20 else daily(day, price)
+                                         for i, (day, price) in enumerate(zip(dates, prices))))
+        self.assertAlmostEqual(self.recent(includeRanges=True, endDate=dates[20])["rows"][0]["ranges"]["recent10"]["returnPct"], before)
+
+    def test_invalid_range_flags_and_cutoff_dates_are_rejected(self):
+        for change in ({"includeRanges": 1}, {"includeRanges": "true"}, {"includeFuture": 1}, {"includeFuture": "true"}, {"endDate": 20260101}, {"endDate": "2026-02-30"},
+                       {"endDate": "20260101"}, {"endDate": "2026-01-01 15:00"}, {"endDate": "2026-04-09"}):
+            with self.subTest(change=change), self.assertRaises(DataError):
+                self.recent(**change)
+
+    def test_forward_ranges_share_trading_dates_and_keep_mixed_index_prices_raw(self):
+        dates, prices = self.range_history(45)
+        keys = self.write_indices(list(zip(dates, prices)))
+        self.write_days(1, [(day, 100000 - price) for day, price in zip(dates, prices)])
+        factors = {day: 1 + i * .01 for i, day in enumerate(dates)}
+        self.provider.factors.return_value = factors, {"factorCache": True}
+        for mode in ("none", "qfq", "hfq"):
+            self.provider.factors.reset_mock()
+            data = self.recent(codes=["600900", "600901", *keys], days=3, adjust=mode,
+                               endDate=dates[20], includeRanges=True, includeFuture=True)
+            for distance in (1, 3, 5, 10, 20):
+                name = f"future{distance}"
+                self.assertEqual(data["forwardRanges"][name], {"days": distance, "start": dates[20], "end": dates[20 + distance]})
+                for row in data["rows"]:
+                    series = prices if row["key"] != "600901" else [100000 - price for price in prices]
+                    ratio = series[20 + distance] / series[20]
+                    if mode != "none" and not row["key"].startswith("index-"):
+                        ratio *= factors[dates[20 + distance]] / factors[dates[20]]
+                    self.assertAlmostEqual(row["forwardRanges"][name]["returnPct"], (ratio - 1) * 100)
+                if mode == "none": self.assertLess(data["rows"][1]["forwardRanges"][name]["returnPct"], 0)
+            self.assertEqual(self.provider.factors.call_count, 2 if mode != "none" else 0)
+        self.assertNotIn("forwardRanges", self.recent())
+
+    def test_forward_missing_prices_or_factors_only_blank_dependent_columns(self):
+        dates, prices = self.range_history(45)
+        self.write_days(0, [(day, price) for i, (day, price) in enumerate(zip(dates, prices)) if i != 23])
+        self.write_days(1, [(day, price) for i, (day, price) in enumerate(zip(dates, prices)) if i != 20])
+        factors = {day: 1 for i, day in enumerate(dates) if i != 25}
+        def fetch(code, year, needed, *args, **kwargs):
+            if dates[25] in needed: raise DataError("未来末点复权因子缺失")
+            return factors, {"factorCache": True}
+        self.provider.factors.side_effect = fetch
+        data = self.recent(codes=["600900", "600901", "600902"], endDate=dates[20], adjust="qfq", includeRanges=True, includeFuture=True)
+        row = data["rows"][0]
+        self.assertIsNotNone(row["ranges"]["recent3"]["returnPct"])
+        for name in ("future1", "future10", "future20"):
+            self.assertIsNotNone(row["forwardRanges"][name]["returnPct"])
+        for name in ("future3", "future5"):
+            self.assertIsNone(row["forwardRanges"][name]["returnPct"])
+            self.assertTrue(row["forwardRanges"][name]["reason"])
+        for row in data["rows"][1:]:
+            self.assertTrue(all(value["returnPct"] is None for value in row["forwardRanges"].values()))
+
+    def test_forward_history_shortage_unclosed_days_and_weekends_use_actual_calendar(self):
+        dates, prices = self.range_history(45)
+        friday = next(i for i in range(20, 30) if dt.date.fromisoformat(dates[i]).weekday() == 4)
+        weekend = (dt.date.fromisoformat(dates[friday]) + dt.timedelta(days=2)).isoformat()
+        data = self.recent(endDate=weekend, includeFuture=True)
+        self.assertEqual(data["forwardRanges"]["future1"]["start"], dates[friday])
+        self.assertEqual(data["forwardRanges"]["future1"]["end"], dates[friday + 1])
+        self.manager.clock = lambda: dt.datetime.fromisoformat(dates[23] + "T14:30:00").replace(tzinfo=TZ)
+        data = self.recent(endDate=dates[20], includeFuture=True)
+        self.assertIsNotNone(data["rows"][0]["forwardRanges"]["future1"]["returnPct"])
+        for name in ("future3", "future5", "future10", "future20"):
+            self.assertIsNone(data["rows"][0]["forwardRanges"][name]["returnPct"])
+            self.assertIsNone(data["forwardRanges"][name]["end"])
+        data = self.recent(endDate=dates[23], includeFuture=True)
+        self.assertTrue(all(value["returnPct"] is None for value in data["rows"][0]["forwardRanges"].values()))
+
+    def test_forward_reads_ignore_prices_beyond_requested_end_and_observe_file_updates(self):
+        dates, prices = self.range_history(45)
+        self.path(0).write_bytes(b"".join(daily(day, 0, opening=0, high=100, low=0) if i > 40 else daily(day, price)
+                                         for i, (day, price) in enumerate(zip(dates, prices))))
+        calendar = self.home / "vipdoc/sh/lday/sh000001.day"
+        calendar.write_bytes(b"".join(daily(day, 0, opening=0, high=100, low=0) if i > 40 else daily(day, 1000) for i, day in enumerate(dates)))
+        before = self.recent(endDate=dates[20], includeFuture=True)["rows"][0]["forwardRanges"]["future20"]["returnPct"]
+        self.assertAlmostEqual(before, (prices[40] / prices[20] - 1) * 100)
+        self.path(0).write_bytes(b"".join(daily(day, 0, opening=0, high=100, low=0) if i > 40 else daily(day, price * 2 if i == 40 else price)
+                                         for i, (day, price) in enumerate(zip(dates, prices))))
+        after = self.recent(endDate=dates[20], includeFuture=True)["rows"][0]["forwardRanges"]["future20"]["returnPct"]
+        self.assertAlmostEqual(after + 100, (before + 100) * 2)
+
+    def test_forward_result_does_not_require_a_valid_historical_return_range(self):
+        data = self.recent(days=20, endDate="2026-01-05", includeFuture=True)
+        self.assertIsNone(data["rows"][0]["returnPct"])
+        self.assertAlmostEqual(data["rows"][0]["forwardRanges"]["future1"]["returnPct"], -50)
+        self.assertIsNone(data["rows"][0]["forwardRanges"]["future3"]["returnPct"])
 
     def test_adjusted_close_ratios_use_common_base_and_do_not_round_prices(self):
         original = self.path(0).read_bytes()
@@ -188,6 +466,7 @@ class StockComparisonTests(unittest.TestCase):
         self.assertEqual(sample_segments(segments, 0), segments)
 
     def test_http_route_and_static_asset(self):
+        index_keys = self.write_indices([("2026-01-05", 10000), ("2026-01-06", 11000), ("2026-01-07", 12000)])
         handler = make_handler(self.provider, types.SimpleNamespace(clock=self.clock), periods=object(), indicators=object())
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
@@ -198,6 +477,12 @@ class StockComparisonTests(unittest.TestCase):
             return urlopen(Request(base + "/api/stock-comparison/" + route, data=json.dumps(value).encode(), headers={"Content-Type": "application/json"}))
         with post(payload) as response:
             self.assertEqual(json.load(response)["series"][0]["key"], "600900")
+        with post({**payload, "codes": ["600900", *index_keys]}) as response:
+            self.assertEqual(len(json.load(response)["series"]), 3)
+        with urlopen(base + "/api/board-indices/" + index_keys[1] + "?period=day&adjust=none") as response:
+            self.assertEqual(json.load(response)["meta"]["instrumentType"], "concept-index")
+        with urlopen(base + "/api/board-indices/" + index_keys[1] + "/daily-returns?adjust=none") as response:
+            self.assertEqual(json.load(response)["key"], index_keys[1])
         with urlopen(base + "/stock-comparison.js") as response:
             self.assertIn(b"createStockComparison", response.read())
         with self.assertRaises(HTTPError) as error:
@@ -205,6 +490,10 @@ class StockComparisonTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 422)
         with post({"codes": ["600900"], "reference": "600900", "days": 2, "adjust": "none"}, "recent") as response:
             self.assertEqual(json.load(response)["rows"][0]["returnPct"], 0)
+        with post({"codes": ["600900"], "reference": "600900", "days": 1, "adjust": "none", "endDate": "2026-01-06", "includeRanges": True}, "recent") as response:
+            data = json.load(response)
+            self.assertEqual(data["end"], "2026-01-06")
+            self.assertEqual(len(data["rows"][0]["ranges"]), 6)
 
 
 if __name__ == "__main__":

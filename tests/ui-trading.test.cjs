@@ -1151,15 +1151,13 @@ test('comparison index lines reuse main-chart colors and thresholds and update o
   const lines = () => [...window.document.querySelectorAll('[data-comparison-reference-date]')];
   assert.ok(lines().length >= 3);
   for (const line of lines()) {
-    const main = $(`#app [data-reference-marker-date="${line.dataset.comparisonReferenceDate}"]`); assert.ok(main);
+    const main = $(`#app [data-reference-marker-date="${line.dataset.comparisonReferenceDate}"][data-reference-marker-type="${line.dataset.comparisonReferenceType}"]`); assert.ok(main);
     assert.equal(line.querySelector('line').getAttribute('stroke'), main.getAttribute('stroke'));
     assert.equal(line.querySelector('title').textContent, main.querySelector('title').textContent);
     const root = line.querySelector('[data-reference-root-board]');
-    if (line.dataset.comparisonReferenceType === 'index') {
-      assert.ok(root);
-      assert.equal(root.textContent, $(`#app [data-reference-root-date="${line.dataset.comparisonReferenceDate}"]`).textContent);
-      assert.equal(root.getAttribute('fill'), main.getAttribute('stroke'));
-    } else assert.equal(root, null);
+    assert.ok(root);
+    assert.equal(root.textContent, $(`#app [data-reference-root-date="${line.dataset.comparisonReferenceDate}"][data-reference-root-type="${line.dataset.comparisonReferenceType}"]`).textContent);
+    assert.equal(root.getAttribute('fill'), main.getAttribute('stroke'));
   }
   const expected = lines().length, path = $('[data-comparison-curve]').getAttribute('d'), calls = ui.requests.length;
   $('[data-comparison-references]').click(); assert.equal(lines().length, 0);
@@ -1256,6 +1254,38 @@ test('weekly and monthly comparison lines aggregate daily index events into the 
     }
     assert.deepEqual(ui.errors, []);
   }
+});
+
+test('cycle strategy comparisons retain full marker timestamps and begin at the first segment start', async t => {
+  const storage = tradingStorage(), prefs = JSON.parse(storage['kline30.page-preferences.v1']);
+  Object.assign(prefs, { period: 'day', cycleEnabled: true, cycleBasis: 'body' });
+  storage['kline30.page-preferences.v1'] = JSON.stringify(prefs);
+  const markerSettings = { enabled: true, automaticSources: false, boardIds: ['sh:000001', 'sz:399006', 'sh:000680'], thresholds: {
+    up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: true, value: 5 } } };
+  const ui = setup(t, req => {
+    if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return referenceFixture(req);
+    const baseBars = [100,102,104,103,101,105,106].map((c,i)=>[dates[i],'15:00',c+(i===3||i===4?.5:-.5),c+1,c-1,c,100]);
+    const cycles = {}, at = index => dates[index]+' 15:00';
+    const bars = [[0,2,3],[3,4,5],[5,6,null]].map(([start,end,confirmation],i)=>{
+      const rows=baseBars.slice(start,end+1);
+      cycles[at(end)]={start:at(start),labelStart:at(start),end:at(end),sourceCount:rows.length,observedCount:rows.length,missingCount:0,
+        direction:i===1?-1:1,confirmedAt:confirmation===null?null:at(confirmation),forming:confirmation===null};
+      return [dates[end],'15:00',rows[0][2],Math.max(...rows.map(row=>row[3])),Math.min(...rows.map(row=>row[4])),rows.at(-1)[5],rows.length*100];
+    });
+    return jsonResponse({...stocks.find(row=>row.key===req.route.split('/').at(-1)),bars,baseBars,cycles,
+      cycleContext:{reference:'000001',basePeriod:'day',basis:'body',adjust:'none',signature:'multi-day-first'},meta:{period:'cycle',basePeriod:'day'}});
+  }, markerSettings, storage);
+  await waitFor(()=>!ui.$('.trading-all').disabled && ui.$('.marker-status').textContent.includes('触发日'));
+  assert.equal(ui.$('.trading-start').value,dates[0]);assert.equal(ui.$('.trading-start').min,dates[0]);
+  ui.$('.trading-all').click();await waitFor(()=>ui.$('.trading-status').textContent.startsWith('批量回测完成'));
+  const lines=[...ui.window.document.querySelectorAll('[data-comparison-reference-date]')];
+  assert.ok(lines.length>0);
+  assert.ok(lines.some(line=>line.dataset.comparisonReferenceDate===dates[2]+' 15:00'));
+  for(const line of lines){
+    const main=ui.$(`#app [data-reference-marker-date="${line.dataset.comparisonReferenceDate}"]`);
+    assert.ok(main);assert.equal(line.querySelector('title').textContent,main.querySelector('title').textContent);
+  }
+  assert.deepEqual(ui.errors,[]);
 });
 
 test('comparison and Kline date windows synchronize both ways, retain the viewport across batch choices and persist', async t => {

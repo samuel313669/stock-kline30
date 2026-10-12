@@ -138,13 +138,13 @@
     }
     function catalog() {
       return engine.catalog({ ...draft, name: draft.name || "策略", capital: 100000, position: 100, costs: { fee: 0, slippage: 0 }, risk: { stopLoss: null, takeProfit: null, maxBars: null },
-        entry: { mode: "all", conditions: [{ left: "price:c", operator: "gt", right: { value: 0 } }] }, exit: { mode: "all", conditions: [] } }, context?.period || "30");
+        entry: { mode: "all", conditions: [{ left: "price:c", operator: "gt", right: { value: 0 } }] }, exit: { mode: "all", conditions: [] } }, context?.period || "30", context?.stock.meta?.basePeriod || context?.period || "30");
     }
     function editorSettings() {
       return { ...window.KlineIndicators.defaults(), ...draft.parameters };
     }
     const parameterEditor = window.createIndicatorParameterEditor({ root: $("parameter-editor"), getSettings: editorSettings, getPeriod: () => context?.period || "30",
-      getGroupPeriod: group => engine.groupPeriod(group, context?.period || "30") || "day",
+      getGroupPeriod: group => engine.groupPeriod(group, context?.period || "30", context?.stock.meta?.basePeriod || context?.period || "30") || "day",
       getGroups: () => active ? [...new Set(catalog().filter(row => engine.usedKeys(draft).includes(row.key)).map(row => row.group).filter(Boolean))] : [],
       onApply(next, message) {
         draft.parameters = { dailyParameters: next.dailyParameters, periodOverrides: next.periodOverrides };
@@ -300,16 +300,17 @@
     });
     function updateRange() {
       if (!context?.stock.bars.length) { $("start").value = ""; $("end").value = ""; return; }
-      const bars = context.stock.bars, min = bars[0].date, max = bars.at(-1).date;
+      const bars = context.stock.bars, { start: min, end: max } = engine.marketRange(bars, context.period);
       const saved = ranges[contextKey], range = saved && saved.start >= min && saved.end <= max && saved.start <= saved.end ? saved : { start: min, end: max };
       ranges[contextKey] = range;
       for (const key of ["start", "end"]) { $(key).min = min; $(key).max = max; $(key).value = range[key]; }
-      $("coverage").textContent = `${parameters.periodNames[context.period]} · ${bars.length}根 · ${min}—${max}；缩放和时段显隐不影响回测。`;
+      $("coverage").textContent = `${parameters.periodNames[context.period]} · ${bars.length}根 · ${min}—${max}；缩放和时段显隐不影响回测。`
+        + (context.period === "cycle" ? ` 信号按已确认段判断，执行和风控使用${parameters.periodNames[context.stock.meta.basePeriod]}基础K线。` : "");
       updateVolumeNote();
     }
     function updateVolumeNote() {
       settingsRoot.querySelector(".trading-risk-settings > summary").textContent = "止盈止损 · " + (draft.risk.eventRelation === "all" ? "共同触发" : "任一触发");
-      const ratio = parameters.ratios[context?.period || "30"];
+      const ratio = parameters.ratios[context?.stock.meta?.basePeriod || context?.period || "30"];
       $("volume-note").textContent = `当前周期比较此前${Math.max(1, Math.round(draft.risk.volumePeriod * ratio))}根均量、此前${Math.max(1, Math.round(draft.risk.volumeRecordPeriod * ratio))}根最高/最低量，不含当前根。阴阳按收盘与开盘比较，平盘不计；量能历史不足时不触发。`;
     }
     for (const key of ["start", "end"]) $(key).addEventListener("change", () => { if (contextKey) ranges[contextKey] = { start: $("start").value, end: $("end").value }; clearComparison(); changed(); });
@@ -322,6 +323,7 @@
       if (announce && wasRunning) note(previousMode === "search" ? "策略搜索已取消。" : previousMode === "batch" ? "批量回测已取消。" : previousMode === "compare" ? "策略对比已取消。" : "回测已取消。");
     }
     function launch(input, mode, complete, initialNote) {
+      if (input.period === "cycle") { input.baseBars = clone(context.stock.baseBars); input.cycleContext = clone(context.stock.cycleContext); }
       const id = ++runId, frozenContext = context, searching = mode !== "backtest";
       const resultField = mode === "compare" ? "comparison" : searching ? "optimization" : "result";
       persist(); running = true; taskMode = mode; syncRunButtons(); note(initialNote || (mode === "compare" ? "正在计算策略对比…" : searching ? mode === "batch" ? "正在运行所有策略…" : "正在寻找最优策略…" : "正在计算回测…"));
@@ -365,10 +367,11 @@
       note("正在准备参考行情…");
       const controller = new AbortController(); referenceController = controller;
       const anchor = frozenContext.stock.meta?.factorAnchorDate || input.bars.at(-1).date;
-      const query = new URLSearchParams({ year: String(frozenContext.stock.meta?.year || new Intl.DateTimeFormat("en", { timeZone: "Asia/Shanghai", year: "numeric" }).format(new Date())), period: input.period, adjust: frozenContext.adjustment, anchorDate: anchor });
+      const query = new URLSearchParams({ year: String(frozenContext.stock.meta?.year || new Intl.DateTimeFormat("en", { timeZone: "Asia/Shanghai", year: "numeric" }).format(new Date())), period: input.cycleContext?.basePeriod || input.period, adjust: frozenContext.adjustment, anchorDate: anchor });
       requestReference("/api/stocks/" + frozenContext.stock.key + "/strategy-context?" + query, { signal: controller.signal }).then(data => {
         if (id !== runId || context !== frozenContext) return;
         if (data.version !== 1 || data.key !== frozenContext.stock.key || data.adjustment !== frozenContext.adjustment || data.anchorDate !== anchor) throw new Error("策略参考行情与当前股票或复权锚点不一致，请刷新重试。");
+        if (input.period === "cycle") data.basePeriod = input.cycleContext.basePeriod;
         input.referenceData = data;
         referenceCache = { context: frozenContext, data };
         execute();
@@ -452,13 +455,13 @@
       return `<details class="trading-risk-effects" ${expanded && configured ? "open" : ""}><summary>止盈止损效果 · ${description}</summary>${configured ? riskEffectTable(first, strategy, full ? "完整回测区间" : "训练段") + (!full && effects.validation ? riskEffectTable(effects.validation, strategy, "验证段（独立空仓起算）") : "") : '<p class="section-note">当前没有启用百分比或量价止盈止损。配置条件并重新运行后，可查看启用前后的实际效果。</p>'}<p class="section-note">对比沿用相同参数、行情、资金、仓位和成本，保留原卖出条件与最长持有；重新模拟完整交易过程。止盈止损均收盘判断、次根开盘执行。</p><button class="btn" type="button" data-trading-edit-risk>配置止盈止损</button></details>`;
     }
     function candidateParameters(row) {
-      const strategy = row.strategy, period = optimization.period, choices = engine.catalog(strategy, period), used = engine.usedKeys(strategy);
-      const groups = [...new Set(choices.filter(item => used.includes(item.key)).map(item => item.group).filter(Boolean))], current = engine.resolveStrategyParameters(strategy.parameters, period);
+      const strategy = row.strategy, period = optimization.period, choices = engine.catalog(strategy, period, context?.stock.meta?.basePeriod || period), used = engine.usedKeys(strategy);
+      const groups = [...new Set(choices.filter(item => used.includes(item.key)).map(item => item.group).filter(Boolean))], current = engine.resolveStrategyParameters(strategy.parameters, period, context?.stock.meta?.basePeriod || period);
       const name = key => choices.find(item => item.key === key)?.label || key;
       const rule = side => strategy[side].conditions.map(item => `${name(item.left)} ${engine.operators[item.operator]} ${item.right.series ? name(item.right.series) : item.right.value}`).join(strategy[side].mode === "all" ? "；且 " : "；或 ") || "使用退出控制";
       const volumeRules = ["takeEvents", "stopEvents"].map(side => (side === "takeEvents" ? "止盈：" : "止损：") + (strategy.risk[side].types.map(type => engine.volumeEventNames[type]).join(strategy.risk[side].mode === "all" ? "且" : "或") || "未启用")).join("；");
       const volumeSettings = `百分比与量价${strategy.risk.eventRelation === "all" ? "共同" : "任一"}触发；均量${strategy.risk.volumePeriod}日、天量地量${strategy.risk.volumeRecordPeriod}日；放量${strategy.risk.volumeMultiplier}倍、缩量${strategy.risk.shrinkMultiplier}倍（日线基准，按当前周期换算）`;
-      return `<details class="trading-candidate-parameters"><summary>展开参数与条件</summary><dl>${groups.map(group => `<dt>${esc(parameters.definitions[group].label)}</dt><dd>日线基准：${esc(parameters.summary(group, strategy.parameters.dailyParameters[group]))}<br>当前周期 · ${parameters.periodNames[engine.groupPeriod(group, period)] || "不支持"}：${esc(parameters.summary(group, current[group]))}${strategy.parameters.periodOverrides[engine.groupPeriod(group, period)]?.[group] ? "（独立覆盖）" : ""}</dd>`).join("")}<dt>买入条件</dt><dd>${esc(rule("entry"))}</dd><dt>卖出条件</dt><dd>${esc(rule("exit"))}</dd><dt>资金 / 仓位 / 成本</dt><dd>${fmt(strategy.capital, "元")} / ${fmt(strategy.position, "%")} / 费率${fmt(strategy.costs.fee, "%")} / 滑点${fmt(strategy.costs.slippage, "%")}</dd><dt>止盈 / 止损 / 最长持有</dt><dd>${fmt(strategy.risk.takeProfit, "%")} / ${fmt(strategy.risk.stopLoss, "%")} / ${strategy.risk.maxBars ?? "—"}根</dd><dt>量价退出</dt><dd>${esc(volumeRules)}<br>${esc(volumeSettings)}</dd></dl></details>${riskEffectDetails(row.result?.riskEffect || row.riskEffect, strategy, Boolean(row.result))}`;
+      return `<details class="trading-candidate-parameters"><summary>展开参数与条件</summary><dl>${groups.map(group => `<dt>${esc(parameters.definitions[group].label)}</dt><dd>日线基准：${esc(parameters.summary(group, strategy.parameters.dailyParameters[group]))}<br>当前周期 · ${parameters.periodNames[engine.groupPeriod(group, period, context?.stock.meta?.basePeriod || period)] || "不支持"}：${esc(parameters.summary(group, current[group]))}${strategy.parameters.periodOverrides[engine.groupPeriod(group, period, context?.stock.meta?.basePeriod || period)]?.[group] ? "（独立覆盖）" : ""}</dd>`).join("")}<dt>买入条件</dt><dd>${esc(rule("entry"))}</dd><dt>卖出条件</dt><dd>${esc(rule("exit"))}</dd><dt>资金 / 仓位 / 成本</dt><dd>${fmt(strategy.capital, "元")} / ${fmt(strategy.position, "%")} / 费率${fmt(strategy.costs.fee, "%")} / 滑点${fmt(strategy.costs.slippage, "%")}</dd><dt>止盈 / 止损 / 最长持有</dt><dd>${fmt(strategy.risk.takeProfit, "%")} / ${fmt(strategy.risk.stopLoss, "%")} / ${strategy.risk.maxBars ?? "—"}根</dd><dt>量价退出</dt><dd>${esc(volumeRules)}<br>${esc(volumeSettings)}</dd></dl></details>${riskEffectDetails(row.result?.riskEffect || row.riskEffect, strategy, Boolean(row.result))}`;
     }
     function renderRejected() {
       const root = searchData.querySelector(".trading-rejected-data"); if (!root || !optimization) return;
@@ -644,7 +647,8 @@
     // The timeline uses observed Kline bars; backtest curves can cover only part of it.
     function comparisonViewport() {
       const curve = comparisonRows[0].result.curve, shared = sharedComparisonWindow(), range = comparisonRange();
-      const rows = shared ? context.stock.bars.flatMap((bar, index) => bar.date >= shared.start && bar.date <= shared.end ? [{ index, date: bar.date, time: bar.time }] : []) : curve.slice(range.start, range.end);
+      const rows = shared ? context.stock.bars.flatMap((bar, index) => (context.period === "cycle" ? bar.date + " " + bar.time : bar.date) >= shared.start
+        && (context.period === "cycle" ? bar.date + " " + bar.time : bar.date) <= shared.end ? [{ index, date: bar.date, time: bar.time }] : []) : curve.slice(range.start, range.end);
       return { rows, shared, range, positions: new Map(rows.map((bar, i) => [bar.index, i])), curvePositions: new Map(curve.map((bar, i) => [bar.index, i])) };
     }
     function comparisonWindowBenchmark(viewport, value = comparisonRows[0].result) {
@@ -655,7 +659,7 @@
     function comparisonWindowReturn(row, index, benchmark) {
       const point = row.result.curve[index];
       if (!benchmark || !point || point.index < benchmark.firstIndex || point.index > benchmark.lastIndex) return null;
-      return (context.stock.bars[point.index].c / benchmark.costBasis - 1) * 100;
+      return ((point.baseClose ?? context.stock.bars[point.index].c) / benchmark.costBasis - 1) * 100;
     }
     function setComparisonWindow(start, count, deferred = false) {
       const { total, minimum } = comparisonRange(); if (!total) return;
@@ -674,7 +678,10 @@
     }
     function comparisonReferenceLines(rows, x, height) {
       if (!comparisonReferences || !context) return "";
-      const dates = new Map(); rows.forEach((bar, i) => { if (!dates.has(bar.date)) dates.set(bar.date, i); });
+      const dates = new Map(); rows.forEach((bar, i) => {
+        const at = context.period === "cycle" ? bar.date + " " + bar.time : bar.date;
+        if (!dates.has(at)) dates.set(at, i);
+      });
       const markers = getReferenceMarkers(context, [...dates.keys()]);
       return ["index", "industry"].map(sourceType => `<g data-comparison-reference-layer="${sourceType}">` + markers.filter(marker =>
         (marker.sourceType === "industry" ? "industry" : "index") === sourceType).map(marker => {
@@ -939,7 +946,7 @@
         marketLoading = false;
         if (context === value) return;
         const runWhenReady = pendingSelectionRun, batchWhenReady = active && (runAll || pendingBatchRun);
-        cancel(false); pendingSelectionRun = runWhenReady; context = value; contextKey = value ? value.stock.key + ":" + value.adjustment + ":" + value.period : ""; result = null; resultStock = null;
+        cancel(false); pendingSelectionRun = runWhenReady; context = value; contextKey = value ? value.stock.key + ":" + value.adjustment + ":" + value.period + (value.period === "cycle" ? ":" + JSON.stringify(value.stock.cycleContext) : "") : ""; result = null; resultStock = null;
         optimization = null; searchPanel.hidden = true; searchData.innerHTML = "";
         selectedCandidates.clear(); clearComparison();
         chartReview.reset();

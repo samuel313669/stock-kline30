@@ -8,6 +8,7 @@
   function project(events, bars, period = "30") {
     const timeline = bars.map((bar, index) => bar && ({ bar, index, at: stamp(bar) })).filter(Boolean);
     let firstDate = timeline[0]?.bar.date;
+    if (period === "cycle") firstDate = timeline[0]?.bar.cycle?.labelStart?.slice(0, 10) || firstDate;
     if (firstDate && period === "month") firstDate = firstDate.slice(0, 7) + "-01";
     if (firstDate && period === "week") {
       const day = new Date(firstDate + "T00:00:00Z"); day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
