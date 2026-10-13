@@ -22,7 +22,29 @@
   Object.assign(subNames, { industryChange: "行业涨跌占比", industryAmplitude: "行业振幅占比" });
   for (const kind of ["industryChange", "industryAmplitude"]) subDescriptions[kind] = "统计当前标准行业全部成员，包含当前股票，历史使用当前成员。跟随K线周期与涨跌幅副图的价格基准；缺行情、基准或因子时剔除。0、3、5、7、10%为严格累计阈值；五层柱从零点覆盖叠加，涨跌幅与振幅使用独立有效分母。";
   const colorNames = { previousClose: "全部与昨日收盘比较", previousLow: "全部与昨日最低价比较", previousHigh: "全部与昨日最高价比较", previousOpen: "全部与昨日开盘价比较", todayOpen: "全部与今日开盘价比较",
+    openVsPreviousOpen: "今日开盘价比较昨日开盘价，全天统一配色",
+    openVsPreviousClose: "今日开盘价比较昨日收盘价，全天统一配色",
     firstHigh: "首根比昨收，其余比首根最高价", firstLow: "首根比昨收，其余比首根最低价" };
+  const candleStyleNames = { solid: "实心", upHollow: "阳空阴实", hollow: "全空心" };
+  const candleStyleDescriptions = { solid: "全部实体实心；平盘显示横线。", upHollow: "本根收盘高于开盘时空心，低于开盘时实心；平盘显示横线。",
+    hollow: "阳线、阴线均为空心；平盘显示横线。" };
+  const openingTrendNames = { highUp: "高开高走", lowDown: "低开低走", highDown: "高开低走", lowUp: "低开高走", neutral: "平开／持平" };
+  const openingTrendModes = { highOpenUp: "highUp", lowOpenDown: "lowDown", highOpenDown: "highDown", lowOpenUp: "lowUp" };
+  const openingTrendOrder = Object.values(openingTrendModes);
+  colorNames.openingTrend = "可多选开盘走势：高开高走红、低开低走绿、高开低走橙、低开高走蓝；未选中、平开、持平或缺数据为灰色。今日开盘与昨日收盘比较高低开，当前收盘与今日开盘比较走高走低；分钟图截至当前K线，色深按走高走低幅度。";
+  const colorModes = Object.keys(colorNames);
+  function normalizeOpeningTrends(value = []) {
+    if (!Array.isArray(value) || value.some(trend => !openingTrendOrder.includes(trend))) throw new Error("开盘走势选择无效；须选择高开高走、低开低走、高开低走或低开高走。");
+    return openingTrendOrder.filter(trend => value.includes(trend));
+  }
+  Object.assign(colorNames, Object.fromEntries(Object.entries(openingTrendModes).map(([mode, trend]) => [mode,
+    "仅突出" + openingTrendNames[trend] + "（" + ({ highUp: "红", lowDown: "绿", highDown: "橙", lowUp: "蓝" })[trend]
+      + "色），其他情况为灰色。今日开盘与昨日收盘比较高低开，当前收盘与今日开盘比较走高走低；分钟图截至当前K线，色深按走高走低幅度。平开、持平或缺基准为灰色。"])));
+  function classifyOpeningTrend(opening, previousClose, close) {
+    if (![opening, previousClose, close].every(value => Number.isFinite(value) && value > 0)) return null;
+    if (opening === previousClose || close === opening) return "neutral";
+    return opening > previousClose ? close > opening ? "highUp" : "highDown" : close < opening ? "lowDown" : "lowUp";
+  }
   const recordTypes = { high: { label: "新高", color: "#f16c89" }, low: { label: "新低", color: "#42c7ad" },
     volumeLow: { label: "地量", color: "#8d92ef" }, volumeHigh: { label: "天量", color: "#efad46" } };
   const recordOpacities = { 3: .02, 5: .04, 10: .07, 20: .10, 30: .14, 60: .18, 120: .24, 240: .30 };
@@ -96,7 +118,7 @@
   const defaultSubPanes = () => subPaneOrder.map((subIndicator, index) => ({ subIndicator, visible: index === 0,
     dailyParameters: parameters.defaults(), periodOverrides: {}, subDisplay: { references: true, states: true },
     changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 } }));
-  const defaults = () => ({ version: 4, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  const defaults = () => ({ version: 4, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
   function normalizeSubPane(value) {
     if (!value || !Object.hasOwn(subNames, value.subIndicator) || typeof value.visible !== "boolean") throw new Error("副图指标或显隐设置无效。");
     const subDisplay = value.subDisplay ?? { references: true, states: true };
@@ -342,6 +364,13 @@
       || !Object.hasOwn(subNames, value.subIndicator) || !Object.hasOwn(colorNames, value.colorMode)) {
       throw new Error("图表指标设置无效。");
     }
+    const legacyTrend = openingTrendModes[value.colorMode];
+    const openingTrends = normalizeOpeningTrends(legacyTrend ? [legacyTrend] : value.openingTrends);
+    const colorMode = legacyTrend ? "openingTrend" : value.colorMode;
+    const candleStyle = value.candleStyle === undefined ? "solid" : value.candleStyle;
+    if (typeof candleStyle !== "string" || !Object.hasOwn(candleStyleNames, candleStyle)) throw new Error("K线样式须选择实心、阳空阴实或全空心。");
+    const showBackgroundBlocks = value.showBackgroundBlocks === undefined ? true : value.showBackgroundBlocks;
+    if (typeof showBackgroundBlocks !== "boolean") throw new Error("背景色块显示设置须为开启或关闭。");
     const subDisplay = value.subDisplay === undefined ? { references: true, states: true } : value.subDisplay;
     if (!subDisplay || typeof subDisplay.references !== "boolean" || typeof subDisplay.states !== "boolean") throw new Error("副图显示设置无效。");
     const filter = value.changeAmplitudeFilter === undefined ? { change: 0, amplitude: 0 } : value.changeAmplitudeFilter;
@@ -369,7 +398,7 @@
     }
     return { version: 4, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
       subPanes, activeSubPane,
-      subIndicator: value.subIndicator, colorMode: value.colorMode,
+      subIndicator: value.subIndicator, colorMode, openingTrends, candleStyle, showBackgroundBlocks,
       subDisplay: { references: subDisplay.references, states: subDisplay.states },
       changeAmplitudeFilter: { change: filter.change, amplitude: filter.amplitude },
       changeAmplitudeTop: normalizeTopFilter(value.changeAmplitudeTop), rangeReturnTop: normalizeTopFilter(value.rangeReturnTop),
@@ -883,21 +912,47 @@
     const previous = { week: "上周", month: "上月", cycle: "上段" }[period] || "昨日";
     const current = { week: "本周", month: "本月", cycle: "本段" }[period] || "今日";
     return { previousClose: previous + "收盘", previousLow: previous + "最低价", previousHigh: previous + "最高价",
-      previousOpen: previous + "开盘价", todayOpen: current + "开盘价", firstHigh: "首根最高价", firstLow: "首根最低价" };
+      previousOpen: previous + "开盘价", todayOpen: current + "开盘价", openVsPreviousOpen: current + "开盘比" + previous + "开盘",
+      openVsPreviousClose: current + "开盘比" + previous + "收盘",
+      firstHigh: "首根最高价", firstLow: "首根最低价", openingTrend: "开盘走势（多选）",
+      ...Object.fromEntries(Object.entries(openingTrendModes).map(([mode, trend]) => [mode, openingTrendNames[trend]])) };
   }
   function colorNamesForPeriod(period = "30") {
     const labels = colorLabelsForPeriod(period);
     return Object.fromEntries(Object.keys(colorNames).map(mode => [mode, mode.startsWith("first") && ["week", "month", "cycle"].includes(period)
       ? (period === "cycle" ? "每个涨跌段" : period === "week" ? "周线每周" : "月线每月") + "仅一根K线，与" + labels.previousClose + "比较"
       : colorNames[mode].replaceAll("昨日", { week: "上周", month: "上月", cycle: "上段" }[period] || "昨日")
-        .replaceAll("今日", { week: "本周", month: "本月", cycle: "本段" }[period] || "今日")]));
+        .replaceAll("今日", { week: "本周", month: "本月", cycle: "本段" }[period] || "今日")
+        .replaceAll("全天", { week: "本周", month: "本月", cycle: "本段" }[period] || "全天")]));
   }
-  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30") {
+  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30", openingTrends = []) {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
     const longPeriod = ["week", "month", "cycle"].includes(period), labels = colorLabelsForPeriod(period);
     const firstBars = new Map(bars.filter(bar => bar.time === firstTime).map(bar => [bar.date, bar]));
-    const openingBars = mode === "todayOpen" && dailyBars ? new Map(dailyBars.map(bar => [bar.date, bar])) : firstBars;
+    const openingComparison = ["openVsPreviousOpen", "openVsPreviousClose"].includes(mode);
+    const openingTrend = mode === "openingTrend" || Object.hasOwn(openingTrendModes, mode);
+    const selectedTrends = new Set(normalizeOpeningTrends(Object.hasOwn(openingTrendModes, mode) ? [openingTrendModes[mode]] : openingTrends));
+    const openingBars = (mode === "todayOpen" || openingComparison || openingTrend) && dailyBars ? new Map(dailyBars.map(bar => [bar.date, bar])) : firstBars;
     return bars.map((bar, index) => {
+      if (openingTrend) {
+        const prior = !longPeriod ? bar.previousClose : period === "cycle" || index === 0 ? bar.previousPeriodClose : bars[index - 1].c;
+        const opening = longPeriod ? bar.o : openingBars.get(bar.date)?.o;
+        const value = finite(prior) && prior > 0 ? prior : null, openingValue = finite(opening) && opening > 0 ? opening : null;
+        const validClose = finite(bar.c) && bar.c > 0;
+        const trend = classifyOpeningTrend(openingValue, value, bar.c);
+        return { value, label: labels.previousClose, kind: mode, openingValue, openingLabel: labels.todayOpen.replace(/价$/, ""),
+          trend, highlighted: selectedTrends.has(trend),
+          openingChange: value !== null && openingValue !== null ? (openingValue / value - 1) * 100 : null,
+          walkChange: validClose && openingValue !== null ? (bar.c / openingValue - 1) * 100 : null };
+      }
+      if (openingComparison) {
+        const previousKind = mode === "openVsPreviousClose" ? "previousClose" : "previousOpen";
+        const value = !longPeriod ? bar[previousKind] : previousKind === "previousOpen" ? bars[index - 1]?.o
+          : period === "cycle" || index === 0 ? bar.previousPeriodClose : bars[index - 1].c;
+        const opening = longPeriod ? bar.o : openingBars.get(bar.date)?.o;
+        return { value: finite(value) && value > 0 ? value : null, label: labels[previousKind].replace(/价$/, ""), kind: mode,
+          comparisonValue: finite(opening) && opening > 0 ? opening : null, comparisonLabel: labels.todayOpen.replace(/价$/, "") };
+      }
       if (longPeriod) {
         const kind = mode.startsWith("first") ? "previousClose" : mode;
         const previous = bars[index - 1];
@@ -955,7 +1010,7 @@
     const sub = includeSub ? calculateSub(bars, settings, { times, period }) : null;
     const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
-      period === "day" ? bars : null, period),
+      period === "day" ? bars : null, period, settings.openingTrends),
       priceRecords: priceRecords(bars, settings.records, recordTimes),
       records: !recordBars && ["week", "month", "cycle"].includes(period) ? new Map()
         : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
@@ -1037,7 +1092,7 @@
     sub.states = subStates(sub, bars, times);
     return sub;
   }
-  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
+  const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, colorModes, candleStyleNames, candleStyleDescriptions, openingTrendNames, openingTrendModes, openingTrendOrder, classifyOpeningTrend, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
     subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub,
     calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
     sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };

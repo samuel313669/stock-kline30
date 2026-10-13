@@ -645,8 +645,9 @@ test('candles split at yesterday while volume colors follow prior close and holl
     const nodes = [...window.document.querySelectorAll('.chart-svg [data-date="' + dates[0] + '"]')];
     const bounds = nodes.map(hit => {
       const { body, wick } = parts(hit);
+      const [, high, , low] = wick.getAttribute('d').match(/[-+]?\d*\.?\d+(?:e[-+]?\d+)?/gi).map(Number);
       return { top: Number(body.getAttribute('y')), bottom: Number(body.getAttribute('y')) + Number(body.getAttribute('height')),
-        high: Number(wick.getAttribute('y1')), low: Number(wick.getAttribute('y2')) };
+        high, low };
     });
     const boundary = baselineY(), epsilon = 1e-8;
     assert.ok(bounds[0].bottom <= boundary + epsilon);

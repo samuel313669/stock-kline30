@@ -26,8 +26,145 @@ test('amount averages use raw turnover, restart after missing amounts and retain
 const parameters = require('../indicator-parameters.js');
 const legacySettings = () => ({ overlays: [], periods: [5, 10, 20, 60], regressionPeriod: 20, subIndicator: 'volume', colorMode: 'previousClose' });
 
+test('candle styles default and migrate to solid, preserve all choices and reject explicit invalid values', () => {
+  assert.equal(indicators.defaults().candleStyle, 'solid');
+  assert.equal(indicators.defaults().version, 4);
+  for (const settings of [legacySettings(), { ...indicators.defaults(), candleStyle: undefined }]) {
+    const migrated = indicators.normalizeSettings(settings);
+    assert.equal(migrated.candleStyle, 'solid');
+    assert.equal(migrated.version, 4);
+  }
+  for (const candleStyle of ['solid', 'upHollow', 'hollow']) {
+    const normalized = indicators.normalizeSettings({ ...indicators.defaults(), candleStyle });
+    assert.equal(normalized.candleStyle, candleStyle);
+    assert.deepEqual(indicators.normalizeSettings(JSON.parse(JSON.stringify(normalized))), normalized);
+    assert.equal(indicators.activateSubPane(normalized, 3).candleStyle, candleStyle);
+  }
+  for (const candleStyle of [null, '', 'candles', 'toString', 1, [], {}]) {
+    assert.throws(() => indicators.normalizeSettings({ ...indicators.defaults(), candleStyle }), /K线样式/);
+  }
+});
+
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 const candle = (c, v = 100) => ({ h: c, l: c, c, v });
+
+test('background visibility migrates as a display preference, preserves false and validates explicit values', () => {
+  assert.equal(indicators.defaults().showBackgroundBlocks, true);
+  for (const value of [legacySettings(), { ...indicators.defaults(), showBackgroundBlocks: undefined }]) {
+    const normalized = indicators.normalizeSettings(value);
+    assert.equal(normalized.showBackgroundBlocks, true); assert.equal(normalized.version, 4);
+  }
+  const configured = indicators.normalizeSettings({ ...indicators.defaults(), showBackgroundBlocks: false });
+  assert.equal(indicators.normalizeSettings(JSON.parse(JSON.stringify(configured))).showBackgroundBlocks, false);
+  assert.equal(indicators.activateSubPane(configured, 4).showBackgroundBlocks, false);
+  assert.deepEqual(configured.records, indicators.normalizeSettings(indicators.defaults()).records);
+  for (const showBackgroundBlocks of [null, 0, 1, 'false', [], {}]) {
+    assert.throws(() => indicators.normalizeSettings({ ...indicators.defaults(), showBackgroundBlocks }), /背景色块显示设置/);
+  }
+});
+
+test('opening trend separates the four open/close combinations and preserves equality and missing data', () => {
+  for (const [opening, close, expected] of [[11, 12, 'highUp'], [9, 8, 'lowDown'], [11, 10.5, 'highDown'],
+    [9, 9.5, 'lowUp'], [10, 11, 'neutral'], [10, 9, 'neutral'], [11, 11, 'neutral'], [9, 9, 'neutral']]) {
+    assert.equal(indicators.classifyOpeningTrend(opening, 10, close), expected);
+  }
+  for (const invalid of [undefined, null, 0, -1, NaN, Infinity]) {
+    assert.equal(indicators.classifyOpeningTrend(invalid, 10, 12), null);
+    assert.equal(indicators.classifyOpeningTrend(11, invalid, 12), null);
+    assert.equal(indicators.classifyOpeningTrend(11, 10, invalid), null);
+  }
+});
+
+test('opening trend minute references classify each close against the scheduled open without future closing prices', () => {
+  for (const firstTime of ['09:35', '09:45', '10:00', '10:30', '11:30']) {
+    const bars = [{ date: '2026-01-05', time: firstTime, o: 11, c: 12, previousClose: 10 },
+      { date: '2026-01-05', time: '15:00', o: 10, c: 10, previousClose: 10 },
+      { date: '2026-01-06', time: firstTime, o: 9, c: 8, previousClose: 10 },
+      { date: '2026-01-06', time: '15:00', o: 12, c: 12, previousClose: 10 },
+      { date: '2026-01-07', time: '15:00', o: 11, c: 12, previousClose: 10 }];
+    const refs = indicators.colorReferences(bars, 'highOpenUp', firstTime);
+    assert.deepEqual(refs.map(ref => ref.trend), ['highUp', 'highDown', 'lowDown', 'lowUp', null]);
+    assert.deepEqual(refs.map(ref => ref.openingValue), [11, 11, 9, 9, null]);
+    assert.ok(Math.abs(refs[0].walkChange - 100 / 11) < 1e-9);
+    for (let n = 1; n <= bars.length; n++) assert.deepEqual(indicators.colorReferences(bars.slice(0, n), 'highOpenUp', firstTime), refs.slice(0, n));
+    const changedFuture = bars.map((bar, index) => index === 1 ? { ...bar, c: 90 } : bar);
+    assert.deepEqual(indicators.colorReferences(changedFuture, 'highOpenUp', firstTime)[0], refs[0]);
+  }
+  const missing = indicators.colorReferences([{ date: '2026-01-05', time: '10:00', o: 11, c: 12, previousClose: null }], 'highOpenUp')[0];
+  assert.equal(missing.trend, null); assert.equal(missing.openingValue, 11); assert.equal(missing.openingChange, null);
+});
+
+test('legacy opening trend modes migrate to one selected category and keep direct calculation compatibility', () => {
+  const bars = [[11, 12], [9, 8], [11, 10.5], [9, 9.5], [10, 11], [11, 11]].map(([o, c], i) =>
+    ({ date: '2026-01-' + String(5 + i).padStart(2, '0'), time: '15:00', o, c, h: Math.max(o, c), l: Math.min(o, c), previousClose: 10 }));
+  for (const [mode, trend] of Object.entries(indicators.openingTrendModes)) {
+    const settings = indicators.normalizeSettings({ ...indicators.defaults(), colorMode: mode });
+    assert.equal(settings.colorMode, 'openingTrend');
+    assert.equal(settings.version, 4);
+    assert.deepEqual(settings.openingTrends, [trend]);
+    assert.deepEqual(indicators.normalizeSettings(JSON.parse(JSON.stringify(settings))), settings);
+    const refs = indicators.calculate(bars, settings, { period: 'day' }).references;
+    assert.deepEqual(refs.map(ref => ref.trend), ['highUp', 'lowDown', 'highDown', 'lowUp', 'neutral', 'neutral']);
+    assert.deepEqual(refs.map(ref => ref.highlighted), refs.map(ref => ref.trend === trend));
+    assert.ok(refs.every(ref => ref.kind === 'openingTrend'));
+    assert.deepEqual(indicators.colorReferences(bars, mode, '15:00', bars).map(ref => ref.highlighted), refs.map(ref => ref.highlighted));
+    assert.equal(indicators.colorLabelsForPeriod('day')[mode], indicators.openingTrendNames[trend]);
+  }
+});
+
+test('opening trend settings save a unique fixed order, support empty selections and reject invalid arrays', () => {
+  assert.equal(indicators.defaults().colorMode, 'previousClose');
+  assert.deepEqual(indicators.defaults().openingTrends, []);
+  assert.equal(indicators.colorModes.length, 10);
+  assert.equal(indicators.colorModes.at(-1), 'openingTrend');
+  assert.ok(Object.keys(indicators.openingTrendModes).every(mode => !indicators.colorModes.includes(mode)));
+  const normalized = indicators.normalizeSettings({ ...indicators.defaults(), colorMode: 'openingTrend', openingTrends: ['lowUp', 'highDown', 'highUp', 'lowUp'] });
+  assert.deepEqual(normalized.openingTrends, ['highUp', 'highDown', 'lowUp']);
+  assert.deepEqual(indicators.normalizeSettings({ ...normalized, openingTrends: [] }).openingTrends, []);
+  assert.deepEqual(indicators.normalizeSettings(legacySettings()).openingTrends, []);
+  for (const openingTrends of [null, 'highUp', {}, [null], ['neutral'], ['highOpenUp'], ['unknown']]) {
+    assert.throws(() => indicators.normalizeSettings({ ...normalized, openingTrends }), /开盘走势/);
+    assert.throws(() => indicators.colorReferences([], 'openingTrend', '10:00', null, '30', openingTrends), /开盘走势/);
+  }
+  const roundTrip = indicators.normalizeSettings({ ...normalized, colorMode: 'previousHigh' });
+  assert.deepEqual(roundTrip.openingTrends, normalized.openingTrends);
+});
+
+test('all 16 opening trend combinations highlight membership without changing categories or using future closes', () => {
+  const bars = [[11, 12], [9, 8], [11, 10.5], [9, 9.5], [10, 11], [11, 11], [null, 12], [11, null]].map(([o, c], i) =>
+    ({ date: '2026-01-' + String(5 + i).padStart(2, '0'), time: '10:00', o, c, previousClose: 10 }));
+  bars.push({ ...bars[0], c: 10 }, { ...bars[1], c: 12 }, { ...bars[0], date: '2026-01-14', previousClose: null },
+    { ...bars[0], date: '2026-01-15', time: '15:00' });
+  const expected = ['highUp', 'lowDown', 'highDown', 'lowUp', 'neutral', 'neutral', null, null, 'highDown', 'lowUp', null, null];
+  for (let mask = 0; mask < 16; mask++) {
+    const openingTrends = indicators.openingTrendOrder.filter((_, i) => mask & (1 << i));
+    const refs = indicators.calculate(bars, { ...indicators.defaults(), colorMode: 'openingTrend', openingTrends }).references;
+    assert.deepEqual(refs.map(ref => ref.trend), expected);
+    assert.deepEqual(refs.map(ref => ref.highlighted), expected.map(trend => openingTrends.includes(trend)));
+    for (let n = 1; n <= bars.length; n++) {
+      assert.deepEqual(indicators.colorReferences(bars.slice(0, n), 'openingTrend', '10:00', null, '30', openingTrends), refs.slice(0, n));
+    }
+    assert.deepEqual(indicators.colorReferences([...bars.slice(0, -1), { ...bars.at(-1), c: 99 }], 'openingTrend', '10:00', null, '30', openingTrends).slice(0, -1), refs.slice(0, -1));
+  }
+});
+
+test('daily, weekly, monthly and cycle opening trend uses its own opening and reliable matching previous close', () => {
+  const bars = [{ date: '2025-12-31', time: '15:00', o: 11, c: 12, previousClose: 10, previousPeriodClose: 10 },
+    { date: '2026-01-09', time: '15:00', o: 9, c: 8, previousClose: 10, previousPeriodClose: 10 },
+    { date: '2026-01-16', time: '15:00', o: 11, c: 10, previousClose: 10, previousPeriodClose: 10 },
+    { date: '2026-01-23', time: '15:00', o: 9, c: 9.5, previousClose: 10, previousPeriodClose: 10 }];
+  for (const period of ['day', 'week', 'month', 'cycle']) {
+    const settings = indicators.normalizeSettings({ ...indicators.defaults(), colorMode: 'highOpenUp' });
+    const refs = indicators.calculate(bars, settings, { period }).references;
+    const standard = indicators.calculate(bars, { ...settings, colorMode: 'previousClose' }, { period }).references;
+    assert.deepEqual(refs.map(ref => ref.value), standard.map(ref => ref.value));
+    assert.deepEqual(refs.map(ref => ref.openingValue), [11, 9, 11, 9]);
+    assert.deepEqual(refs.map(ref => ref.trend), ['highUp', 'lowDown', 'highDown', 'lowUp']);
+    assert.equal(indicators.colorLabelsForPeriod(period).highOpenUp, '高开高走');
+    const current = { week: '本周', month: '本月', cycle: '本段' }[period] || '今日';
+    assert.ok(indicators.colorNamesForPeriod(period).highOpenUp.includes(current + '开盘'));
+  }
+});
 
 test('marker classes migrate legacy styles, preserve fixed statistics and validate independent overrides', () => {
   const legacy = { ...legacySettings(), markerStyle: 'triangle' };
@@ -477,6 +614,103 @@ test('today open colors use the scheduled first candle for the whole day and nev
     assert.deepEqual(indicators.colorReferences(bars, 'todayOpen').map(ref => ref.value), [null, null]);
   }
   assert.equal(indicators.normalizeSettings({ ...indicators.defaults(), colorMode: 'todayOpen' }).colorMode, 'todayOpen');
+});
+
+test('open comparisons use the scheduled daily open and retain missing data independently of later prices', () => {
+  for (const firstTime of ['09:35', '09:45', '10:00', '10:30', '11:30']) {
+    const bars = [
+      { date: '2026-01-05', time: firstTime, o: 11, c: 9, previousOpen: 10 },
+      { date: '2026-01-05', time: '15:00', o: 8, c: 20, previousOpen: 10 },
+      { date: '2026-01-06', time: '15:00', o: 20, previousOpen: 10 },
+      { date: '2026-01-07', time: firstTime, o: 9, previousOpen: null }
+    ];
+    const refs = indicators.colorReferences(bars, 'openVsPreviousOpen', firstTime);
+    assert.deepEqual(refs.map(ref => ref.value), [10, 10, 10, null]);
+    assert.deepEqual(refs.map(ref => ref.comparisonValue), [11, 11, null, 9]);
+    assert.ok(refs.every(ref => ref.label === '昨日开盘' && ref.comparisonLabel === '今日开盘' && ref.kind === 'openVsPreviousOpen'));
+  }
+  for (const invalid of [undefined, null, 0, -1, NaN, Infinity]) {
+    const bars = [{ date: '2026-01-05', time: '10:00', o: invalid, previousOpen: invalid },
+      { date: '2026-01-05', time: '15:00', o: 12, previousOpen: invalid }];
+    const refs = indicators.colorReferences(bars, 'openVsPreviousOpen');
+    assert.deepEqual(refs.map(ref => ref.value), [null, null]);
+    assert.deepEqual(refs.map(ref => ref.comparisonValue), [null, null]);
+  }
+  const settings = { ...indicators.defaults(), colorMode: 'openVsPreviousOpen' };
+  assert.equal(indicators.normalizeSettings(settings).colorMode, 'openVsPreviousOpen');
+  const daily = [{ ...candle(9), date: '2026-01-05', time: '15:00', o: 11, previousOpen: 10 }];
+  assert.equal(indicators.calculate(daily, settings, { period: 'day' }).references[0].comparisonValue, 11);
+});
+
+test('weekly, monthly and cycle open comparisons use adjacent aggregated opens without daily substitutions', () => {
+  const bars = [{ ...candle(30), date: '2025-12-31', time: '15:00', o: 10, previousOpen: 99 },
+    { ...candle(9), date: '2026-01-30', time: '15:00', o: 11, previousOpen: 99 },
+    { ...candle(20), date: '2026-02-02', time: '15:00', o: 9, previousOpen: 99 }];
+  for (const [period, previous, current] of [['week', '上周', '本周'], ['month', '上月', '本月'], ['cycle', '上段', '本段']]) {
+    const settings = { ...indicators.defaults(), colorMode: 'openVsPreviousOpen' };
+    const refs = indicators.calculate(bars, settings, { period, recordBars: [{ ...bars[0], o: 99 }] }).references;
+    assert.deepEqual(refs.map(ref => ref.value), [null, 10, 11]);
+    assert.deepEqual(refs.map(ref => ref.comparisonValue), [10, 11, 9]);
+    assert.ok(refs.every(ref => ref.label === previous + '开盘' && ref.comparisonLabel === current + '开盘'));
+    assert.equal(indicators.colorLabelsForPeriod(period).openVsPreviousOpen, current + '开盘比' + previous + '开盘');
+    assert.match(indicators.colorNamesForPeriod(period).openVsPreviousOpen, new RegExp(current + '开盘价比较' + previous + '开盘价'));
+    for (const invalid of [undefined, null, 0, -1, NaN, Infinity]) {
+      const refs = indicators.calculate([{ ...bars[0], o: invalid }, bars[1]], settings, { period }).references;
+      assert.equal(refs[0].comparisonValue, null);
+      assert.equal(refs[1].value, null);
+    }
+  }
+});
+
+test('open versus previous close uses the daily opening and reliable prior close at every minute timeframe', () => {
+  const settings = { ...indicators.defaults(), colorMode: 'openVsPreviousClose' };
+  assert.equal(indicators.normalizeSettings(settings).colorMode, 'openVsPreviousClose');
+  for (const firstTime of ['09:35', '09:45', '10:00', '10:30', '11:30']) {
+    const bars = [
+      { date: '2026-01-05', time: firstTime, o: 11, c: 9, previousClose: 10, previousOpen: 20 },
+      { date: '2026-01-05', time: '15:00', o: 8, c: 20, previousClose: 10, previousOpen: 20 },
+      { date: '2026-01-06', time: '15:00', o: 20, previousClose: 10 },
+      { date: '2026-01-07', time: firstTime, o: 9, previousClose: null, previousOpen: 10 }
+    ];
+    const refs = indicators.colorReferences(bars, settings.colorMode, firstTime);
+    assert.deepEqual(refs.map(ref => ref.value), [10, 10, 10, null]);
+    assert.deepEqual(refs.map(ref => ref.comparisonValue), [11, 11, null, 9]);
+    assert.ok(refs.every(ref => ref.label === '昨日收盘' && ref.comparisonLabel === '今日开盘' && ref.kind === settings.colorMode));
+  }
+  for (const invalid of [undefined, null, 0, -1, NaN, Infinity]) {
+    const bars = [{ date: '2026-01-05', time: '10:00', o: invalid, previousClose: invalid, previousOpen: 10 },
+      { date: '2026-01-05', time: '15:00', o: 12, previousClose: invalid, previousOpen: 10 }];
+    const refs = indicators.colorReferences(bars, settings.colorMode);
+    assert.deepEqual(refs.map(ref => ref.value), [null, null]);
+    assert.deepEqual(refs.map(ref => ref.comparisonValue), [null, null]);
+  }
+  const daily = [{ ...candle(9), date: '2026-01-05', time: '15:00', o: 11, previousClose: 10, previousOpen: 20 }];
+  const ref = indicators.calculate(daily, settings, { period: 'day' }).references[0];
+  assert.equal(ref.value, 10);
+  assert.equal(ref.comparisonValue, 11);
+});
+
+test('long-period open versus close uses the same reliable baseline as previous-close coloring', () => {
+  const bars = [{ ...candle(12), date: '2025-12-31', time: '15:00', o: 10, previousClose: 99, previousPeriodClose: 9 },
+    { ...candle(14), date: '2026-01-30', time: '15:00', o: 13, previousClose: 99, previousPeriodClose: 20 },
+    { ...candle(17), date: '2026-02-02', time: '15:00', o: 15, previousClose: 99, previousPeriodClose: 21 }];
+  const settings = { ...indicators.defaults(), colorMode: 'openVsPreviousClose' };
+  for (const [period, previous, current] of [['week', '上周', '本周'], ['month', '上月', '本月'], ['cycle', '上段', '本段']]) {
+    const refs = indicators.calculate(bars, settings, { period }).references;
+    const standard = indicators.calculate(bars, { ...settings, colorMode: 'previousClose' }, { period }).references;
+    assert.deepEqual(refs.map(ref => ref.value), standard.map(ref => ref.value));
+    assert.deepEqual(refs.map(ref => ref.value), period === 'cycle' ? [9, 20, 21] : [9, 12, 14]);
+    assert.deepEqual(refs.map(ref => ref.comparisonValue), [10, 13, 15]);
+    assert.ok(refs.every(ref => ref.label === previous + '收盘' && ref.comparisonLabel === current + '开盘'));
+    assert.equal(indicators.colorLabelsForPeriod(period).openVsPreviousClose, current + '开盘比' + previous + '收盘');
+    assert.match(indicators.colorNamesForPeriod(period).openVsPreviousClose, new RegExp(current + '开盘价比较' + previous + '收盘价'));
+    for (const invalid of [undefined, null, 0, -1, NaN, Infinity]) {
+      const refs = indicators.calculate([{ ...bars[0], o: invalid, c: invalid, previousPeriodClose: invalid },
+        { ...bars[1], previousPeriodClose: invalid }], settings, { period }).references;
+      assert.deepEqual(refs.map(ref => ref.value), [null, null]);
+      assert.equal(refs[0].comparisonValue, null);
+    }
+  }
 });
 
 test('today open uses the current candle open on daily, weekly and monthly charts', () => {
