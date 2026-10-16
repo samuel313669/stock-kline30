@@ -1496,3 +1496,18 @@ body[data-workspace-view="trading"] .stock-view .analysis-section { display: non
 @media (max-width:620px) { .chart-cycle-toggle { min-height:44px; } }
 .cycle-controls select { max-width:180px; padding:6px; border:1px solid var(--border); border-radius:5px; background:var(--panel); color:var(--text); }
 .cycle-controls span, .cycle-reading { color:var(--muted); line-height:1.6; overflow-wrap:anywhere; }
+/* Price sources are shared across timeframes and same-kind subpanes. */
+.indicator-price-settings { margin-block: 10px; }
+.chart-price-source-editor, .trading-price-source-editor { min-width: 0; padding: 10px 0; }
+.price-global-label, .chart-settings-body .price-source-group label, .trading-price-source-editor .price-source-group label { display: grid; gap: 5px; margin-block: 8px; min-width: 0; }
+.price-global-label select, .price-source-group select { width: 100%; min-width: 0; max-width: 100%; min-height: 34px; }
+.price-source-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 10px; margin-block: 10px; }
+.price-source-group { min-width: 0; margin: 0; }
+.price-source-group legend { overflow-wrap: anywhere; }
+.price-source-group small { color: var(--muted, #91a1b8); }
+.price-source-group details { margin-top: 8px; }
+.price-source-group summary, .price-overrides > summary { cursor: pointer; }
+.candle-price-rule { flex-basis: 100%; }
+@media (max-width: 620px) {
+  .price-global-label select, .price-source-group select, .candle-color-style, .price-source-reset { min-height: 44px; }
+}

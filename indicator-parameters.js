@@ -150,7 +150,75 @@
     const group = groupFor(kind);
     return names[kind] + (group ? " (" + summary(group, parameters[group]) + ")" : "");
   }
-  const api = { ratios, periodNames, definitions, defaults, groupFor, normalizeGroup, normalizeDaily, normalizeOverrides, migrate, resolveParameters, applyParameters, clearOverrides, summary, name };
+  // Price roles are independent of duration parameters and shared by all consumers.
+  const priceNames = { original: "原定义", inherit: "跟随全局", high: "最高价", low: "最低价", open: "开盘价", close: "收盘价" };
+  const priceFields = { high: "h", low: "l", open: "o", close: "c" };
+  const roleNames = { price: "当前价格", price2: "第二条回归价格", high: "高价输入", low: "低价输入" };
+  const priceRoles = Object.fromEntries(["sma", "ema", "wma", "hma", "dema", "tema", "gmma", "vwma", "bbi", "boll", "macd", "rsi", "roc", "mtm", "trix", "psy", "obv", "bias", "rangeReturn", "pullback", "squeeze", "indexTrend", "frameTrend", "selectedPrice", "color"].map(kind => [kind, { price: "close" }]));
+  priceRoles.regression = { price: "close", price2: "close" };
+  for (const kind of ["kdj", "wr", "atr", "dmi", "cci", "mfi", "cmf", "donchian", "supertrend", "chandelier", "stall"]) priceRoles[kind] = { price: "close", high: "high", low: "low" };
+  priceRoles.recordHigh = { price: "high" }; priceRoles.recordLow = { price: "low" };
+  const defaultPriceSources = () => ({ default: "original", overrides: {} });
+  function normalizePriceSources(value = defaultPriceSources()) {
+    const object = item => item && typeof item === "object" && !Array.isArray(item);
+    if (!object(value) || Object.keys(value).some(key => !["default", "overrides"].includes(key))) throw new Error("价格来源配置无效。");
+    const source = value.default === undefined ? "original" : value.default, overrides = value.overrides === undefined ? {} : value.overrides;
+    if (!["original", ...Object.keys(priceFields)].includes(source) || !object(overrides)) throw new Error("全局价格来源须选择沿用原定义、最高、最低、开盘或收盘。");
+    const result = {};
+    for (const kind of Object.keys(overrides).sort()) {
+      const roles = overrides[kind];
+      if (!Object.hasOwn(priceRoles, kind) || !object(roles)) throw new Error("指标价格来源无效：" + kind);
+      result[kind] = {};
+      for (const role of Object.keys(roles).sort()) {
+        if (!Object.hasOwn(priceRoles[kind], role) || typeof roles[role] !== "string" || !Object.hasOwn(priceNames, roles[role])) throw new Error("指标价格角色或来源无效：" + kind + " · " + role);
+        result[kind][role] = roles[role];
+      }
+    }
+    return { default: source, overrides: result };
+  }
+  function resolvePriceSource(settings, kind, role = "price") {
+    const original = Object.hasOwn(priceRoles, kind) ? priceRoles[kind][role] : null;
+    if (!original) throw new Error("指标价格角色无效：" + kind + " · " + role);
+    const config = settings.priceSources || defaultPriceSources();
+    let source = config.overrides?.[kind]?.[role] ?? (["high", "low"].includes(role) ? "original" : "inherit");
+    if (source === "inherit") source = config.default ?? "original";
+    return source === "original" ? original : source;
+  }
+  function priceValues(bars, settings, kind, role = "price") {
+    const field = priceFields[resolvePriceSource(settings, kind, role)];
+    return bars.map(bar => Number.isFinite(bar[field]) ? bar[field] : null);
+  }
+  function priceBars(bars, settings, kind) {
+    const roles = priceRoles[kind], source = resolvePriceSource(settings, kind);
+    if (!roles.high && source === "close") return bars;
+    const current = priceValues(bars, settings, kind);
+    const high = roles.high ? priceValues(bars, settings, kind, "high") : null;
+    const low = roles.low ? priceValues(bars, settings, kind, "low") : null;
+    const previousField = { close: "Close", open: "Open", high: "High", low: "Low" }[source];
+    return bars.map((bar, i) => {
+      const invalid = high && low && (!Number.isFinite(high[i]) || !Number.isFinite(low[i]) || high[i] < low[i]);
+      return { ...bar, c: invalid ? null : current[i], previousClose: bar["previous" + previousField] ?? null,
+        previousPeriodClose: bar["previousPeriod" + previousField] ?? null,
+        ...(high ? { h: invalid ? null : high[i], l: invalid ? null : low[i] } : {}) };
+    });
+  }
+  function priceSummary(settings, kind) {
+    if (!Object.hasOwn(priceRoles, kind)) return "";
+    return Object.keys(priceRoles[kind]).map(role => (Object.keys(priceRoles[kind]).length > 1 ? roleNames[role] + "：" : "") + priceNames[resolvePriceSource(settings, kind, role)]).join(" / ");
+  }
+  function priceWarnings(bars, settings, kind) {
+    if (!priceRoles[kind]?.high) return [];
+    const high = priceValues(bars, settings, kind, "high"), low = priceValues(bars, settings, kind, "low");
+    return high.some((value, i) => Number.isFinite(value) && Number.isFinite(low[i]) && value < low[i])
+      ? ["高价输入低于低价输入，该指标对应样本留空；请检查价格来源。"] : [];
+  }
+  function regressionLines(settings, p) {
+    const rows = [p.regression.period, p.regression.period2].map((period, index) => ({ period, index, role: index ? "price2" : "price",
+      source: resolvePriceSource(settings, "regression", index ? "price2" : "price") }));
+    return rows.filter((row, i) => !i || row.period !== rows[0].period || row.source !== rows[0].source).sort((a, b) => a.period - b.period || a.index - b.index);
+  }
+  const api = { ratios, periodNames, definitions, defaults, groupFor, normalizeGroup, normalizeDaily, normalizeOverrides, migrate, resolveParameters, applyParameters, clearOverrides, summary, name,
+    priceNames, priceFields, roleNames, priceRoles, defaultPriceSources, normalizePriceSources, resolvePriceSource, priceValues, priceBars, priceSummary, priceWarnings, regressionLines };
   globalThis.KlineIndicatorParameters = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

@@ -304,7 +304,7 @@ class IndicatorStats:
         if period not in CHART_PERIODS | {"cycle"} or adjustment not in ("none", "qfq", "hfq"):
             raise DataError("K线周期或复权方式无效。")
         parameters, lookbacks = payload.get("parameters", {}), payload.get("lookbacks", [5, 20, 60])
-        if (not isinstance(parameters, dict) or set(parameters) - {"dailyParameters", "periodOverrides"}
+        if (not isinstance(parameters, dict) or set(parameters) - {"dailyParameters", "periodOverrides", "priceSources"}
                 or not isinstance(lookbacks, list) or not 1 <= len(lookbacks) <= 8 or any(type(n) is not int for n in lookbacks)):
             raise DataError("指标参数或新高新低窗口无效。")
         try:
@@ -336,7 +336,7 @@ class IndicatorStats:
         if metric_ids is not None:
             config["metricIds"] = metric_ids
         identity = digest([config, clock.year, str(self.provider.home.resolve()), self.formula_version, consumer])
-        spec_parts = [description["parameters"], period, adjustment, description["lookbacks"], self.formula_version]
+        spec_parts = [description["parameters"], description["priceSources"], period, adjustment, description["lookbacks"], self.formula_version]
         if period == "cycle":
             spec_parts.append(config["cycleContext"])
         if metric_ids is not None:
@@ -676,7 +676,7 @@ class IndicatorStats:
                 positions = {point: index for index, point in enumerate(points)}
                 aggregate = np.zeros((len(points), len(description["metrics"]), len(AXES)), dtype="<u4")
                 self._progress(job_id, phase="计算所选指标" if config.get("metricIds") else "计算全部指标", processed=0, total=len(stocks))
-                full_parts = [description["parameters"], config["period"], config["adjust"], config["lookbacks"], self.formula_version]
+                full_parts = [description["parameters"], description["priceSources"], config["period"], config["adjust"], config["lookbacks"], self.formula_version]
                 if config["period"] == "cycle":
                     full_parts.append(config["cycleContext"])
                 full_spec = digest(full_parts)
@@ -753,7 +753,7 @@ class IndicatorStats:
                 if stocks and not success:
                     raise DataError("没有股票具备可计算行情。" + next(iter(entries.values())).get("error", "请检查行情及复权因子。"))
                 snapshot = {"id": job_id, "year": clock.year, "config": config, "stocks": stocks, "entries": entries,
-                            "metrics": description["metrics"], "parameters": description["parameters"], "points": points,
+                            "metrics": description["metrics"], "parameters": description["parameters"], "priceSources": description["priceSources"], "points": points,
                             "times": [calendar[point] for point in points], "aggregate": aggregate, "fingerprints": fingerprints,
                             "catalogHash": catalog_hash, "recheckAt": min(rechecks) if rechecks else None, "at": config["at"],
                             "identity": self.jobs[job_id]["identity"], "spec": self.jobs[job_id]["spec"]}
@@ -769,7 +769,7 @@ class IndicatorStats:
                 snapshot["factorFiles"] = self._factor_files(stocks, clock.year, config["adjust"], factor_days)
                 completed = {"status": "complete", "phase": "完成", "version": job_id, "current": None,
                              "dataStart": snapshot["times"][0] if points else None, "dataEnd": snapshot["times"][-1] if points else None,
-                             "metrics": description["metrics"], "parameters": description["parameters"]}
+                             "metrics": description["metrics"], "parameters": description["parameters"], "priceSources": description["priceSources"]}
                 with self.lock:
                     self._check(job_id)
                     finished_job = {**self.jobs[job_id], **completed}
@@ -1129,7 +1129,7 @@ class IndicatorStats:
         return {**daily, "version": snapshot["id"], "period": snapshot["config"]["period"], "adjust": snapshot["config"]["adjust"],
                 "at": snapshot["times"][target] if target is not None else None, "times": snapshot["times"], "summary": summary,
                 "series": series, "metric": metric_id, "start": start, "end": end, "coverage": coverage,
-                "parameters": snapshot["parameters"], "warnings": self.status(snapshot["id"])["warnings"],
+                "parameters": snapshot["parameters"], "priceSources": snapshot["priceSources"], "warnings": self.status(snapshot["id"])["warnings"],
                 "periodNotice": "周/月线包含截至所选日期的已收盘日线；当前自然周期可能尚未结束。" if snapshot["config"]["period"] in ("week", "month") else ""}
 
     def _stock_matches(self, db, snapshot, scope, metric, state, point, search):

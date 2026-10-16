@@ -23,7 +23,7 @@
       add(kind, `${kind === "sma" ? "MA" : kind.toUpperCase()} (${periods.join("/")})`, "均线与趋势", "短到长严格递减为多头，递增为空头；至少两条不同周期线。交叉比较最短与最长周期。", crossed);
     }
     add("gmma", `GMMA (${p.gmma.short.join("/")} · ${p.gmma.long.join("/")})`, "均线与趋势", "全部短期线高于全部长期线为多头，全部低于为空头。");
-    add("regression", `双回归 (${p.regression.period}/${p.regression.period2})`, "均线与趋势", "短周期回归值高于长周期为多头，低于为空头；须为不同周期。", crossed);
+    add("regression", `双回归 (${p.regression.period}/${p.regression.period2})`, "均线与趋势", "短周期回归值高于长周期为多头，低于为空头；同周期按第一、第二条比较，周期和实际来源相同才合并。", crossed);
     add("bbi", `BBI (${p.bbi.periods.join("/")})`, "均线与趋势", "收盘价高于BBI为多头，低于为空头。", crossed);
     for (const kind of ["boll", "donchian"]) add(kind, `${kind === "boll" ? "BOLL" : "DC"} (${p[kind].period})`, "价格通道", "收盘价高于中轨为多头，低于为空头。", crossed);
     add("macd", `MACD (${p.macd.fast}/${p.macd.slow}/${p.macd.signal})`, "交叉与动量", "DIF高于DEA为多头，低于为空头。", crossed);
@@ -39,7 +39,12 @@
     add("cmf", `CMF (${p.cmf.period})`, "成交量与资金", "高于0为多头，低于为空头。");
     for (const kind of ["bias", "rangeReturn"]) for (const n of [...new Set(p[kind].periods)]) add(`${kind}:${n}`, `${kind === "bias" ? "BIAS" : "区间涨幅"} (${n}根)`, "摆动与强弱", "高于0为多头，低于为空头。");
     for (const n of [...new Set(lookbacks)].sort((a, b) => a - b)) add(`record:${n}`, `${n}根新高新低 / 量能`, "新高新低与量能", `严格突破此前${n}根完整有效K线，不包含当前K线；价格用最高/最低，量能用成交量。`, ["high", "low", "volumeHigh", "volumeLow"]);
-    return { metrics: result, parameters: p, period, lookbacks: [...new Set(lookbacks)].sort((a, b) => a - b) };
+    for (const row of result) {
+      const kind = row.id.split(":")[0], source = kind === "record" ? "新高：" + parameters.priceSummary(settings, "recordHigh") + " / 新低：" + parameters.priceSummary(settings, "recordLow") : parameters.priceSummary(settings, kind);
+      row.priceSource = source;
+      if (source) { row.name += " · " + source; row.rule += " 生效价格：" + source + "。高低价输入倒置的样本留空。"; }
+    }
+    return { metrics: result, priceSources: settings.priceSources, parameters: p, period, lookbacks: [...new Set(lookbacks)].sort((a, b) => a - b) };
   }
   function adjacent(bars, index, period) {
     if (!index) return false;
@@ -53,9 +58,11 @@
   function calculate({ bars = [], parameters: raw = {}, period = "day", lookbacks = [5, 20, 60], metricIds = null, detailsAt = null }) {
     const description = catalog(raw, period, lookbacks), p = description.parameters;
     const metrics = description.metrics.filter(row => !metricIds || metricIds.includes(row.id));
-    const wanted = new Set(metrics.map(row => row.id)), states = {}, values = {}, closes = bars.map(bar => bar.c), memo = new Map();
+    const wanted = new Set(metrics.map(row => row.id)), states = {}, values = {}, settings = settingsFor(raw), memo = new Map();
+    const input = kind => cached("input:" + kind, () => parameters.priceBars(bars, settings, kind));
+    const prices = kind => input(kind).map(bar => bar.c);
     const cached = (key, create) => { if (!memo.has(key)) memo.set(key, create()); return memo.get(key); };
-    const line = (kind, n) => cached(`${kind}:${n}`, () => kind === "vwma" ? indicators.vwma(bars, n) : indicators[kind](closes, n));
+    const line = (kind, n, group = kind) => cached(`${group}:${kind}:${n}`, () => kind === "vwma" ? indicators.vwma(input(group), n) : indicators[kind](prices(group), n));
     const detailIndex = detailsAt === null ? bars.length - 1 : detailsAt;
     const save = (id, codes, lines) => {
       states[id] = codes;
@@ -92,65 +99,56 @@
       save(kind, codes, Object.fromEntries(ns.map((n, j) => [`${kind.toUpperCase()}${n}`, lines[j]])));
     }
     if (wanted.has("gmma")) {
-      const short = [...new Set(p.gmma.short)].map(n => line("ema", n)), long = [...new Set(p.gmma.long)].map(n => line("ema", n));
+      const short = [...new Set(p.gmma.short)].map(n => line("ema", n, "gmma")), long = [...new Set(p.gmma.long)].map(n => line("ema", n, "gmma"));
       const codes = new Uint16Array(bars.length);
       for (let index = 0; index < bars.length; index++) {
         if (![...short, ...long].every(data => Number.isFinite(data[index]))) continue;
         const a = short.map(data => data[index]), b = long.map(data => data[index]);
         codes[index] = bits.ready | (Math.min(...a) > Math.max(...b) ? bits.bull : Math.max(...a) < Math.min(...b) ? bits.bear : bits.neutral);
       }
-      save("gmma", codes, Object.fromEntries([...new Set([...p.gmma.short, ...p.gmma.long])].map(n => [`EMA${n}`, line("ema", n)])));
+      save("gmma", codes, Object.fromEntries([...new Set([...p.gmma.short, ...p.gmma.long])].map(n => [`EMA${n}`, line("ema", n, "gmma")])));
     }
     if (wanted.has("regression")) {
-      const ns = [...new Set([p.regression.period, p.regression.period2])].sort((a, b) => a - b);
-      if (ns.length > 1) compare("regression", indicators.regression(closes, ns[0]), indicators.regression(closes, ns[1]), [`回归${ns[0]}`, `回归${ns[1]}`], null, true);
+      const rows = parameters.regressionLines(settings, p);
+      if (rows.length > 1) compare("regression", ...rows.map(row => indicators.regression(parameters.priceValues(bars, settings, "regression", row.role), row.period)), rows.map(row => `回归${row.period} · ${parameters.priceNames[row.source]}`), null, true);
       else save("regression", new Uint16Array(bars.length), {});
     }
-    if (wanted.has("bbi")) compare("bbi", closes, indicators.bbi(closes, p.bbi.periods), ["收盘", "BBI"], null, true);
-    for (const kind of ["boll", "donchian"]) if (wanted.has(kind)) compare(kind, closes, indicators[kind](kind === "boll" ? closes : bars, p[kind].period).middle, ["收盘", "中轨"], null, true);
-    if (wanted.has("macd")) { const data = indicators.macd(closes, p.macd.fast, p.macd.slow, p.macd.signal); compare("macd", data.dif, data.dea, ["DIF", "DEA"], null, true); }
-    if (wanted.has("kdj")) { const data = indicators.kdj(bars, p.kdj.period, p.kdj.k, p.kdj.d); compare("kdj", data.k, data.d, ["K", "D"], [20, 80], true); }
-    if (wanted.has("dmi")) { const data = indicators.dmi(bars, p.dmi.period); compare("dmi", data.pdi, data.mdi, ["+DI", "−DI"], null, true); }
-    if (wanted.has("obv")) { const data = indicators.obv(bars); compare("obv", data, indicators.sma(data, p.obv.signal), ["OBV", "均线"], null, true); }
+    if (wanted.has("bbi")) compare("bbi", prices("bbi"), indicators.bbi(prices("bbi"), p.bbi.periods), [parameters.priceNames[parameters.resolvePriceSource(settings, "bbi")], "BBI"], null, true);
+    for (const kind of ["boll", "donchian"]) if (wanted.has(kind)) compare(kind, prices(kind), indicators[kind](kind === "boll" ? prices(kind) : input(kind), p[kind].period).middle, [parameters.priceNames[parameters.resolvePriceSource(settings, kind)], "中轨"], null, true);
+    if (wanted.has("macd")) { const data = indicators.macd(prices("macd"), p.macd.fast, p.macd.slow, p.macd.signal); compare("macd", data.dif, data.dea, ["DIF", "DEA"], null, true); }
+    if (wanted.has("kdj")) { const data = indicators.kdj(input("kdj"), p.kdj.period, p.kdj.k, p.kdj.d); compare("kdj", data.k, data.d, ["K", "D"], [20, 80], true); }
+    if (wanted.has("dmi")) { const data = indicators.dmi(input("dmi"), p.dmi.period); compare("dmi", data.pdi, data.mdi, ["+DI", "−DI"], null, true); }
+    if (wanted.has("obv")) { const data = indicators.obv(input("obv")); compare("obv", data, indicators.sma(data, p.obv.signal), ["OBV", "均线"], null, true); }
     for (const kind of ["roc", "mtm", "psy"]) if (wanted.has(kind)) {
-      const data = indicators[kind](closes, p[kind].period);
+      const data = indicators[kind](prices(kind), p[kind].period);
       compare(kind, data, indicators.sma(data, p[kind].signal), [kind.toUpperCase(), "信号线"], kind === "psy" ? [25, 75] : null, true);
     }
-    if (wanted.has("trix")) { const data = indicators.trix(closes, p.trix.period, p.trix.signal); compare("trix", data.trix, data.signal, ["TRIX", "信号线"], null, true); }
-    for (const n of [...new Set(p.rsi.periods)]) if (wanted.has(`rsi:${n}`)) centered(`rsi:${n}`, indicators.rsi(closes, n), 50, [30, 70]);
-    for (const n of [...new Set(p.wr.periods)]) if (wanted.has(`wr:${n}`)) centered(`wr:${n}`, indicators.williams(bars, n), -50, [-80, -20]);
-    if (wanted.has("cci")) centered("cci", indicators.cci(bars, p.cci.period), 0, [-100, 100]);
-    if (wanted.has("mfi")) centered("mfi", indicators.mfi(bars, p.mfi.period), 50, [20, 80]);
-    if (wanted.has("cmf")) centered("cmf", indicators.cmf(bars, p.cmf.period), 0);
-    for (const kind of ["bias", "rangeReturn"]) for (const n of [...new Set(p[kind].periods)]) if (wanted.has(`${kind}:${n}`)) centered(`${kind}:${n}`, indicators[kind === "bias" ? "bias" : "roc"](closes, n), 0);
+    if (wanted.has("trix")) { const data = indicators.trix(prices("trix"), p.trix.period, p.trix.signal); compare("trix", data.trix, data.signal, ["TRIX", "信号线"], null, true); }
+    for (const n of [...new Set(p.rsi.periods)]) if (wanted.has(`rsi:${n}`)) centered(`rsi:${n}`, indicators.rsi(prices("rsi"), n), 50, [30, 70]);
+    for (const n of [...new Set(p.wr.periods)]) if (wanted.has(`wr:${n}`)) centered(`wr:${n}`, indicators.williams(input("wr"), n), -50, [-80, -20]);
+    if (wanted.has("cci")) centered("cci", indicators.cci(input("cci"), p.cci.period), 0, [-100, 100]);
+    if (wanted.has("mfi")) centered("mfi", indicators.mfi(input("mfi"), p.mfi.period), 50, [20, 80]);
+    if (wanted.has("cmf")) centered("cmf", indicators.cmf(input("cmf"), p.cmf.period), 0);
+    for (const kind of ["bias", "rangeReturn"]) for (const n of [...new Set(p[kind].periods)]) if (wanted.has(`${kind}:${n}`)) centered(`${kind}:${n}`, indicators[kind === "bias" ? "bias" : "roc"](prices(kind), n), 0);
     for (const n of description.lookbacks) if (wanted.has(`record:${n}`)) {
       const codes = new Uint16Array(bars.length);
-      // Monotone queues keep all-window price/volume records linear in history length.
-      const queues = [[], [], [], []], heads = [0, 0, 0, 0], fields = ["h", "l", "v", "v"], highest = [true, false, true, false];
-      let valid = 0;
-      for (let index = 0; index < bars.length; index++) {
-        const bar = bars[index], good = [bar.h, bar.l, bar.c, bar.v].every(Number.isFinite) && bar.h >= bar.l && bar.v >= 0;
-        if (good && valid >= n) {
-          let code = bits.ready;
-          for (let j = 0; j < 4; j++) {
-            while (heads[j] < queues[j].length && queues[j][heads[j]] < index - n) heads[j]++;
-            const extreme = bars[queues[j][heads[j]]][fields[j]], value = bar[fields[j]];
-            if (highest[j] ? value > extreme : value < extreme) code |= [bits.high, bits.low, bits.volumeHigh, bits.volumeLow][j];
-          }
-          codes[index] = code;
-        }
-        if (!good) { valid = 0; queues.forEach(queue => queue.length = 0); heads.fill(0); continue; }
-        valid++;
+      // Each price record compares one selected source with its own earlier samples.
+      const data = [parameters.priceValues(bars, settings, "recordHigh"), parameters.priceValues(bars, settings, "recordLow"), bars.map(bar => bar.v), bars.map(bar => bar.v)];
+      const highest = [true, false, true, false], flags = [bits.high, bits.low, bits.volumeHigh, bits.volumeLow];
+      const good = bars.map((bar, i) => [bar.h, bar.l, bar.c, bar.v].every(Number.isFinite) && bar.h >= bar.l && bar.v >= 0 && data.every(values => Number.isFinite(values[i])));
+      const previous = data.map((values, j) => indicators.rollingExtreme(values.map((value, i) => good[i] && Number.isFinite(value) ? value : null), n, highest[j]));
+      for (let index = 1; index < bars.length; index++) {
+        if (!good[index] || previous.some(values => !Number.isFinite(values[index - 1]))) continue;
+        let code = bits.ready;
         for (let j = 0; j < 4; j++) {
-          const queue = queues[j];
-          while (queue.length > heads[j] && (highest[j] ? bars[queue.at(-1)][fields[j]] <= bar[fields[j]] : bars[queue.at(-1)][fields[j]] >= bar[fields[j]])) queue.pop();
-          queue.push(index);
+          const value = data[j][index], extreme = previous[j][index - 1];
+          if (highest[j] ? value > extreme : value < extreme) code |= flags[j];
         }
+        codes[index] = code;
       }
-      const from = Math.max(0, detailIndex - n), previous = bars.slice(from, detailIndex), complete = previous.length === n && previous.every(bar => [bar.h, bar.l, bar.v].every(Number.isFinite) && bar.h >= bar.l && bar.v >= 0);
-      save(`record:${n}`, codes, { 最高价: bars.map(bar => bar.h), 最低价: bars.map(bar => bar.l), 成交量: bars.map(bar => bar.v),
-        此前最高: Array(bars.length).fill(complete ? Math.max(...previous.map(bar => bar.h)) : null), 此前最低: Array(bars.length).fill(complete ? Math.min(...previous.map(bar => bar.l)) : null),
-        此前天量: Array(bars.length).fill(complete ? Math.max(...previous.map(bar => bar.v)) : null), 此前地量: Array(bars.length).fill(complete ? Math.min(...previous.map(bar => bar.v)) : null) });
+      const prior = j => Array(bars.length).fill(previous[j][detailIndex - 1] ?? null);
+      save(`record:${n}`, codes, { 最高价: data[0], 最低价: data[1], 成交量: data[2],
+        此前最高: prior(0), 此前最低: prior(1), 此前天量: prior(2), 此前地量: prior(3) });
     }
     return { ...description, metrics, states, values };
   }

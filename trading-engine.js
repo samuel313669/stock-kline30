@@ -15,20 +15,20 @@
   templateGroups["均线与趋势"].push("trendPullback"); templateGroups["突破与通道"].push("squeezeBreak");
   const templateDescriptions = {
     ma: "MA20上穿MA60买入，下穿卖出。", ema: "EMA20上穿EMA60买入，下穿卖出。", tripleMa: "MA5上穿MA20且MA20高于MA60买入；MA5下穿MA20卖出。",
-    gmma: "EMA15上穿EMA30且EMA3高于EMA60买入；EMA15下穿EMA30卖出。", bbi: "收盘上穿BBI买入，下穿卖出。", regression: "20根回归线在价格确认下上穿60根回归线买入，下穿卖出。",
-    vwma: "VWMA20上穿VWMA60买入，下穿卖出。", macd: "DIF上穿DEA买入，下穿卖出。", rsi: "RSI14上穿30买入，下穿70卖出。", breakout: "收盘突破此前20根最高价买入，跌破此前10根最低价卖出。",
-    bollBreak: "收盘高于BOLL20上轨买入，低于中轨卖出。", bollReversion: "收盘上穿BOLL20下轨买入，达到中轨卖出。", rsiMulti: "RSI6上穿RSI12且RSI12高于RSI24买入；RSI6下穿RSI12卖出。",
+    gmma: "EMA15上穿EMA30且EMA3高于EMA60买入；EMA15下穿EMA30卖出。", bbi: "所选价格上穿BBI买入，下穿卖出。", regression: "20根回归线在价格确认下上穿60根回归线买入，下穿卖出。",
+    vwma: "VWMA20上穿VWMA60买入，下穿卖出。", macd: "DIF上穿DEA买入，下穿卖出。", rsi: "RSI14上穿30买入，下穿70卖出。", breakout: "所选价格突破此前20根最高价买入，跌破此前10根最低价卖出。",
+    bollBreak: "所选价格高于BOLL20上轨买入，低于中轨卖出。", bollReversion: "所选价格上穿BOLL20下轨买入，达到中轨卖出。", rsiMulti: "RSI6上穿RSI12且RSI12高于RSI24买入；RSI6下穿RSI12卖出。",
     kdj: "K在30以下上穿D买入，K下穿D卖出。", dmi: "+DI上穿−DI且ADX大于20买入；+DI下穿−DI卖出。", cci: "CCI20上穿100买入，下穿0卖出。", wr: "W&R14上穿−80买入，下穿−20卖出。",
-    roc: "ROC12上穿其MA6信号线买入，下穿卖出。", trix: "TRIX12上穿EMA9信号线买入，下穿卖出。", obv: "OBV上穿MA30且收盘高于MA20买入；OBV下穿MA30卖出。",
-    cmf: "CMF20上穿0且收盘高于MA20买入；CMF20下穿0卖出。", mfi: "MFI14上穿20买入，下穿80卖出。", psy: "PSY12上穿50买入，下穿50卖出。",
-    volumeBreak: "收盘突破此前20根最高价且成交量高于20根均量买入；跌破此前10根最低价卖出。",
-    trendPullback: "MA20高于MA60，收盘上穿MA20买入，下穿卖出。", rsiBollReversion: "收盘上穿布林下轨且RSI14低于40买入；达到中轨或RSI达到70卖出。",
+    roc: "ROC12上穿其MA6信号线买入，下穿卖出。", trix: "TRIX12上穿EMA9信号线买入，下穿卖出。", obv: "OBV上穿MA30且所选价格高于MA20买入；OBV下穿MA30卖出。",
+    cmf: "CMF20上穿0且所选价格高于MA20买入；CMF20下穿0卖出。", mfi: "MFI14上穿20买入，下穿80卖出。", psy: "PSY12上穿50买入，下穿50卖出。",
+    volumeBreak: "所选价格突破此前20根最高价且成交量高于20根均量买入；跌破此前10根最低价卖出。",
+    trendPullback: "MA20高于MA60，所选价格上穿MA20买入，下穿卖出。", rsiBollReversion: "所选价格上穿布林下轨且RSI14低于40买入；达到中轨或RSI达到70卖出。",
     biasReversion: "BIAS24上穿−6%买入，回到0%卖出。", rangeMomentum: "5日涨幅上穿0，且20、30日涨幅为正买入；短期下穿0或中长期转负卖出。",
-    extremaStall: "此前20日区间新低后，3日不创新低，且较早高点到低点跌幅至少10%、收盘从低点反弹至少5%买入。成交当根计数0，之后5日不创新高卖出，创新高归零；每轮反弹只买一次，卖出后等待新低。",
+    extremaStall: "此前20日区间新低后，3日不创新低，且较早高点到低点跌幅至少10%、所选价格从低点反弹至少5%买入。成交当根计数0，之后5日不创新高卖出，创新高归零；每轮反弹只买一次，卖出后等待新低。",
     volumePullback: "上升趋势中缩量回踩MA20，5日内放量上穿确认；下穿MA20卖出。", squeezeBreak: "布林带宽接近此前120日最低值，10日内放量上穿上轨；跌破中轨卖出。",
     supertrend: "ATR10×3的Supertrend方向由下转上买入，由上转下卖出。", chandelierBreak: "突破此前20日最高价买入；跌破最近22日最高价−3×ATR14卖出。吊灯线属于卖出条件。",
-    indexResonance: "收盘上穿MA20，且对应大盘与行业日线EMA20高于EMA60；价格下穿或任一参考趋势转弱卖出。",
-    timeframeResonance: "收盘上穿MA20，且高一级已完成周期EMA快线高于慢线；价格下穿或参考趋势转弱卖出。分钟→日，日→周，周→月，月线不支持。"
+    indexResonance: "所选价格上穿MA20，且对应大盘与行业日线EMA20高于EMA60；价格下穿或任一参考趋势转弱卖出。",
+    timeframeResonance: "所选价格上穿MA20，且高一级已完成周期EMA快线高于慢线；价格下穿或参考趋势转弱卖出。分钟→日，日→周，周→月，月线不支持。"
   };
   const volumeEventNames = { volumeBear: "放量阴线", volumeBull: "放量阳线", volumeHigh: "天量 · 量能新高", volumeLow: "地量 · 量能新低", shrinkBear: "缩量阴线", shrinkBull: "缩量阳线" };
   const volumeDefaults = () => ({ volumePeriod: 20, volumeRecordPeriod: 60, volumeMultiplier: 2, shrinkMultiplier: .5, eventRelation: "any",
@@ -47,15 +47,15 @@
       ma: [condition("sma:0", "crossUp", "sma:1"), condition("sma:0", "crossDown", "sma:1")],
       macd: [condition("macd:dif", "crossUp", "macd:dea"), condition("macd:dif", "crossDown", "macd:dea")],
       rsi: [condition("rsi:0", "crossUp", 30), condition("rsi:0", "crossDown", 70)],
-      breakout: [condition("price:c", "gt", "highest:1"), condition("price:c", "lt", "lowest:0")],
+      breakout: [condition("price:selected", "gt", "highest:1"), condition("price:selected", "lt", "lowest:0")],
       ema: [condition("ema:0", "crossUp", "ema:1"), condition("ema:0", "crossDown", "ema:1")],
       tripleMa: [[condition("sma:0", "crossUp", "sma:1"), condition("sma:1", "gt", "sma:2")], condition("sma:0", "crossDown", "sma:1")],
       gmma: [[condition("gmma:short5", "crossUp", "gmma:long0"), condition("gmma:short0", "gt", "gmma:long5")], condition("gmma:short5", "crossDown", "gmma:long0")],
-      bbi: [condition("price:c", "crossUp", "bbi:value"), condition("price:c", "crossDown", "bbi:value")],
-      regression: [[condition("regression:0", "crossUp", "regression:1"), condition("price:c", "gt", "regression:0")], condition("regression:0", "crossDown", "regression:1")],
+      bbi: [condition("price:selected", "crossUp", "bbi:value"), condition("price:selected", "crossDown", "bbi:value")],
+      regression: [[condition("regression:0", "crossUp", "regression:1"), condition("price:selected", "gt", "regression:0")], condition("regression:0", "crossDown", "regression:1")],
       vwma: [condition("vwma:0", "crossUp", "vwma:1"), condition("vwma:0", "crossDown", "vwma:1")],
-      bollBreak: [condition("price:c", "gt", "boll:upper"), condition("price:c", "lt", "boll:middle")],
-      bollReversion: [condition("price:c", "crossUp", "boll:lower"), condition("price:c", "gte", "boll:middle")],
+      bollBreak: [condition("price:selected", "gt", "boll:upper"), condition("price:selected", "lt", "boll:middle")],
+      bollReversion: [condition("price:selected", "crossUp", "boll:lower"), condition("price:selected", "gte", "boll:middle")],
       rsiMulti: [[condition("rsi:0", "crossUp", "rsi:1"), condition("rsi:1", "gt", "rsi:2")], condition("rsi:0", "crossDown", "rsi:1")],
       kdj: [[condition("kdj:k", "crossUp", "kdj:d"), condition("kdj:k", "lt", 30)], condition("kdj:k", "crossDown", "kdj:d")],
       dmi: [[condition("dmi:pdi", "crossUp", "dmi:mdi"), condition("dmi:adx", "gt", 20)], condition("dmi:pdi", "crossDown", "dmi:mdi")],
@@ -63,24 +63,24 @@
       wr: [condition("wr:0", "crossUp", -80), condition("wr:0", "crossDown", -20)],
       roc: [condition("roc:value", "crossUp", "roc:signal"), condition("roc:value", "crossDown", "roc:signal")],
       trix: [condition("trix:value", "crossUp", "trix:signal"), condition("trix:value", "crossDown", "trix:signal")],
-      obv: [[condition("obv:value", "crossUp", "obv:ma"), condition("price:c", "gt", "sma:0")], condition("obv:value", "crossDown", "obv:ma")],
-      cmf: [[condition("cmf:value", "crossUp", 0), condition("price:c", "gt", "sma:0")], condition("cmf:value", "crossDown", 0)],
+      obv: [[condition("obv:value", "crossUp", "obv:ma"), condition("price:selected", "gt", "sma:0")], condition("obv:value", "crossDown", "obv:ma")],
+      cmf: [[condition("cmf:value", "crossUp", 0), condition("price:selected", "gt", "sma:0")], condition("cmf:value", "crossDown", 0)],
       mfi: [condition("mfi:value", "crossUp", 20), condition("mfi:value", "crossDown", 80)],
       psy: [condition("psy:value", "crossUp", 50), condition("psy:value", "crossDown", 50)],
-      volumeBreak: [[condition("price:c", "gt", "highest:1"), condition("volume:value", "gt", "volume:0")], condition("price:c", "lt", "lowest:0")],
-      trendPullback: [[condition("sma:0", "gt", "sma:1"), condition("price:c", "crossUp", "sma:0")], condition("price:c", "crossDown", "sma:0")],
-      rsiBollReversion: [[condition("price:c", "crossUp", "boll:lower"), condition("rsi:0", "lt", 40)], [condition("price:c", "gte", "boll:middle"), condition("rsi:0", "gte", 70)]],
+      volumeBreak: [[condition("price:selected", "gt", "highest:1"), condition("volume:value", "gt", "volume:0")], condition("price:selected", "lt", "lowest:0")],
+      trendPullback: [[condition("sma:0", "gt", "sma:1"), condition("price:selected", "crossUp", "sma:0")], condition("price:selected", "crossDown", "sma:0")],
+      rsiBollReversion: [[condition("price:selected", "crossUp", "boll:lower"), condition("rsi:0", "lt", 40)], [condition("price:selected", "gte", "boll:middle"), condition("rsi:0", "gte", 70)]],
       biasReversion: [condition("bias:2", "crossUp", -6), condition("bias:2", "gte", 0)],
       extremaStall: [condition("stall:buy", "gt", .5), condition("stall:sell", "gt", .5)],
       rangeMomentum: [[condition("rangeReturn:0", "crossUp", 0), condition("rangeReturn:2", "gt", 0), condition("rangeReturn:3", "gt", 0)], [condition("rangeReturn:0", "crossDown", 0), condition("rangeReturn:2", "lt", 0), condition("rangeReturn:3", "lt", 0)]],
-      volumePullback: [condition("pullback:entry", "gt", .5), condition("price:c", "crossDown", "sma:0")],
-      squeezeBreak: [condition("squeeze:entry", "gt", .5), condition("price:c", "lt", "boll:middle")],
+      volumePullback: [condition("pullback:entry", "gt", .5), condition("price:selected", "crossDown", "sma:0")],
+      squeezeBreak: [condition("squeeze:entry", "gt", .5), condition("price:selected", "lt", "boll:middle")],
       supertrend: [condition("supertrend:direction", "crossUp", 0), condition("supertrend:direction", "crossDown", 0)],
-      chandelierBreak: [condition("price:c", "gt", "highest:0"), condition("price:c", "lt", "chandelier:line")],
-      indexResonance: [[condition("price:c", "crossUp", "sma:0"), condition("market:fast", "gt", "market:slow"), condition("industry:fast", "gt", "industry:slow")], [condition("price:c", "crossDown", "sma:0"), condition("market:fast", "lt", "market:slow"), condition("industry:fast", "lt", "industry:slow")]],
-      timeframeResonance: [[condition("price:c", "crossUp", "sma:0"), condition("higher:fast", "gt", "higher:slow")], [condition("price:c", "crossDown", "sma:0"), condition("higher:fast", "lt", "higher:slow")]]
+      chandelierBreak: [condition("price:selected", "gt", "highest:0"), condition("price:selected", "lt", "chandelier:line")],
+      indexResonance: [[condition("price:selected", "crossUp", "sma:0"), condition("market:fast", "gt", "market:slow"), condition("industry:fast", "gt", "industry:slow")], [condition("price:selected", "crossDown", "sma:0"), condition("market:fast", "lt", "market:slow"), condition("industry:fast", "lt", "industry:slow")]],
+      timeframeResonance: [[condition("price:selected", "crossUp", "sma:0"), condition("higher:fast", "gt", "higher:slow")], [condition("price:selected", "crossDown", "sma:0"), condition("higher:fast", "lt", "higher:slow")]]
     };
-    return { version: 1, name: templateNames[kind], parameters: { dailyParameters, periodOverrides: {} },
+    return { version: 1, name: templateNames[kind], parameters: { dailyParameters, periodOverrides: {}, priceSources: parameters.defaultPriceSources() },
       entry: { mode: "all", conditions: [pairs[kind][0]].flat() }, exit: { mode: ["rsiBollReversion", "rangeMomentum", "indexResonance", "timeframeResonance"].includes(kind) ? "any" : "all", conditions: [pairs[kind][1]].flat() },
       capital: 100000, position: 10, costs: { fee: .03, slippage: .05 }, risk: { stopLoss: null, takeProfit: null, maxBars: null, ...volumeDefaults() } };
   }
@@ -120,7 +120,7 @@
       if (risk.eventRelation === "all" && events.types.length && risk[key === "takeEvents" ? "takeProfit" : "stopLoss"] === null) throw new Error("共同触发模式须填写对应的止盈或止损百分比。");
     }
     if (!value.parameters?.dailyParameters) throw new Error("策略指标参数缺失。");
-    return { version: 1, name: value.name.trim(), parameters: { dailyParameters: parameters.normalizeDaily(value.parameters.dailyParameters), periodOverrides: parameters.normalizeOverrides(value.parameters.periodOverrides) },
+    return { version: 1, name: value.name.trim(), parameters: { dailyParameters: parameters.normalizeDaily(value.parameters.dailyParameters), periodOverrides: parameters.normalizeOverrides(value.parameters.periodOverrides), priceSources: parameters.normalizePriceSources(value.parameters.priceSources) },
       entry: side(value.entry, true), exit: side(value.exit, false), capital: number(value.capital, .01, 1e12, "初始资金"), position: number(value.position, .000001, 100, "仓位比例"),
       costs: { fee: number(value.costs?.fee, 0, 99, "模拟费率"), slippage: number(value.costs?.slippage, 0, 99, "模拟滑点") }, risk };
   }
@@ -131,7 +131,7 @@
   }
   function catalog(rawStrategy, period = "day", basePeriod = period) {
     const strategy = normalizeStrategy(rawStrategy);
-    return parameterCatalog(resolveStrategyParameters(strategy.parameters, period, basePeriod), period, basePeriod);
+    return parameterCatalog(resolveStrategyParameters(strategy.parameters, period, basePeriod), period, basePeriod, strategy.parameters);
   }
   const higherPeriod = period => ({ day: "week", week: "month", month: null })[period] ?? (period === "month" ? null : "day");
   const groupPeriod = (group, period, basePeriod = period) => group === "indexTrend" ? "day" : group === "frameTrend" ? higherPeriod(basePeriod) : period;
@@ -140,16 +140,18 @@
     for (const group of ["indexTrend", "frameTrend"]) result[group] = parameters.resolveParameters(settings, groupPeriod(group, period, basePeriod) || "day")[group];
     return result;
   }
-  function parameterCatalog(p, period = "day", basePeriod = period) {
+  function parameterCatalog(p, period = "day", basePeriod = period, settings = {}) {
     const result = [];
     const add = (key, label, kind, output, lookback, group, unit = "") => result.push({ key, label, kind, output, lookback, group, unit });
     for (const [key, label] of [["o", "开盘价"], ["h", "最高价"], ["l", "最低价"], ["c", "收盘价"]]) add("price:" + key, label, "price", key, null, null, "元");
+    add("price:selected", "所选价格", "price", "selected", null, null, "元");
     add("volume:value", "成交量", "volume", "value", null, "volume", "股");
     for (const kind of ["sma", "ema", "wma", "hma", "dema", "tema"]) p.ma.periods.forEach((n, i) => add(kind + ":" + i, (kind === "sma" ? "MA" : kind.toUpperCase()) + n, kind, "value", n, "ma", "元"));
     for (const kind of ["highest", "lowest"]) p.ma.periods.forEach((n, i) => add(kind + ":" + i, "此前" + n + "根" + (kind === "highest" ? "最高价" : "最低价"), kind, "value", n, "ma", "元"));
     p.vwma.periods.forEach((n, i) => add("vwma:" + i, "VWMA" + n, "vwma", "value", n, "vwma", "元"));
     for (const side of ["short", "long"]) p.gmma[side].forEach((n, i) => add("gmma:" + side + i, "顾比" + (side === "short" ? "短" : "长") + n, "ema", "value", n, "gmma", "元"));
-    [p.regression.period, p.regression.period2].forEach((n, i) => add("regression:" + i, "回归" + n, "regression", "value", n, "regression", "元"));
+    const regressions = [p.regression.period, p.regression.period2].map((n, i) => ({ n, role: i ? "price2" : "price" })).sort((a, b) => a.n - b.n);
+    regressions.forEach((row, i) => { add("regression:" + i, "回归" + row.n, "regression", "value", row.n, "regression", "元"); result.at(-1).priceRole = row.role; });
     add("bbi:value", "BBI", "bbi", "value", null, "bbi", "元");
     for (const kind of ["boll", "donchian"]) for (const output of ["upper", "middle", "lower"]) add(kind + ":" + output, (kind === "boll" ? "BOLL" : "DC") + p[kind].period + ({ upper: "上轨", middle: "中轨", lower: "下轨" })[output], kind, output, null, kind, "元");
     p.volume.periods.forEach((n, i) => add("volume:" + i, "均量" + n, "volume", "ma", n, "volume", "股"));
@@ -172,7 +174,13 @@
     for (const [source, label, group] of [["market", "大盘", "indexTrend"], ["industry", "行业", "indexTrend"], ["higher", "高一级", "frameTrend"]]) {
       for (const output of ["fast", "slow"]) add(source + ":" + output, label + " · " + (parameters.periodNames[groupPeriod(group, period, basePeriod)] || "不支持") + " EMA" + p[group][output], source, output, p[group][output], group);
     }
-    for (const row of result) row.period = groupPeriod(row.group, period);
+    for (const row of result) {
+      row.period = groupPeriod(row.group, period);
+      const priceKind = row.kind === "price" ? row.output === "selected" ? "selectedPrice" : null : row.kind === "highest" ? "recordHigh" : row.kind === "lowest" ? "recordLow" : row.group === "gmma" ? "gmma" : ["market", "industry", "higher"].includes(row.kind) ? row.group : row.kind === "dailyReturn" ? "rangeReturn" : row.kind;
+      row.priceKind = priceKind;
+      row.priceSource = row.kind === "regression" ? parameters.priceNames[parameters.resolvePriceSource(settings, "regression", row.priceRole)] : parameters.priceSummary(settings, priceKind);
+      if (row.priceSource) row.label += " · " + row.priceSource;
+    }
     return result;
   }
   function usedKeys(strategy) {
@@ -206,7 +214,7 @@
     if (bars.length) validateMarket({ bars, period: "day" });
     return bars;
   }
-  function referenceSeries(bars, source, p, period, prepared) {
+  function referenceSeries(bars, source, p, period, prepared, settings) {
     const frame = source === "higher" ? higherPeriod(prepared?.cycleContext?.basePeriod || period) : "day", group = source === "higher" ? "frameTrend" : "indexTrend";
     const data = prepared?.referenceData, cutoff = marketRange(bars, period).end;
     let rows = normalizeReferenceBars(source === "higher" ? data?.stockDaily?.bars : data?.references?.[source]?.bars).filter(row => row.date <= cutoff);
@@ -218,7 +226,7 @@
     const stamps = rows.map(row => availableAt(row.date, frame));
     const calendar = [...new Set([...(data?.calendar || []), ...(data?.stockDaily?.bars || []).map(row => row.date || row[0]), ...["market", "industry"].flatMap(key => (data?.references?.[key]?.bars || []).map(row => row.date || row[0])), ...bars.filter(row => row.time === "15:00").map(row => row.date)])].filter(date => date <= cutoff).sort();
     const expected = [...new Set(calendar.map(date => availableAt(date, frame)))].sort();
-    const values = Object.fromEntries(["fast", "slow"].map(side => [side, indicators.ema(rows.map(row => row.c), p[group][side])]));
+    const values = Object.fromEntries(["fast", "slow"].map(side => [side, indicators.ema(parameters.priceValues(rows, settings, group), p[group][side])]));
     const result = { fast: [], slow: [] }; let cursor = -1, calendarCursor = -1;
     for (const bar of bars) {
       const stamp = bar.cycle?.confirmedAt || bar.date + " " + bar.time;
@@ -228,16 +236,19 @@
     }
     return result;
   }
-  function setupSeries(bars, p, kind, period, adjacency, memo) {
+  function setupSeries(bars, p, kind, period, adjacency, memo, settings) {
+    const originalBars = bars;
+    bars = parameters.priceBars(bars, settings, kind);
     const config = p[kind], closes = bars.map(bar => bar.c), averages = memo("volume" + config.volumePeriod, () => indicators.sma(bars.map(bar => bar.v), config.volumePeriod)), result = [];
-    const fast = kind === "pullback" ? memo("sma" + p.ma.periods[0], () => indicators.sma(closes, p.ma.periods[0])) : null, slow = kind === "pullback" ? memo("sma" + p.ma.periods[1], () => indicators.sma(closes, p.ma.periods[1])) : null;
-    const band = kind === "squeeze" ? memo("boll" + p.boll.period, () => indicators.boll(closes, p.boll.period)) : null;
+    const fast = kind === "pullback" ? memo("sma" + p.ma.periods[0], () => indicators.sma(parameters.priceValues(originalBars, settings, "sma"), p.ma.periods[0]), "sma") : null, slow = kind === "pullback" ? memo("sma" + p.ma.periods[1], () => indicators.sma(parameters.priceValues(originalBars, settings, "sma"), p.ma.periods[1]), "sma") : null;
+    const band = kind === "squeeze" ? memo("boll" + p.boll.period, () => indicators.boll(parameters.priceValues(originalBars, settings, "boll"), p.boll.period), "boll") : null;
     const widths = band ? band.middle.map((value, i) => Number.isFinite(value) && value > 0 ? (band.upper[i] - band.lower[i]) / value * 100 : null) : null;
     const minima = []; let head = 0, armed = -Infinity;
     for (const [i, bar] of bars.entries()) {
+      if (!Number.isFinite(bar.c)) { armed = -Infinity; minima.length = 0; head = 0; result.push(null); continue; }
       const ratio = averages[i - 1] > 0 ? bar.v / averages[i - 1] : null;
       const line = kind === "pullback" ? fast[i] : band.upper[i], previousLine = kind === "pullback" ? fast[i - 1] : band.upper[i - 1];
-      const ready = Number.isFinite(ratio) && Number.isFinite(line) && (kind === "pullback" ? Number.isFinite(slow[i]) : i >= config.lookback + p.boll.period - 1);
+      const ready = Number.isFinite(bar.c) && Number.isFinite(ratio) && Number.isFinite(line) && (kind === "pullback" ? Number.isFinite(slow[i]) : i >= config.lookback + p.boll.period - 1);
       if (kind === "pullback" && (!ready || bar.c < slow[i])) armed = -Infinity;
       const cross = (adjacency ? adjacency[i] : adjacent(bars, i, period)) && Number.isFinite(previousLine) && bars[i - 1].c <= previousLine && bar.c > line;
       result.push(ready ? Number(i - armed <= config.window && cross && ratio >= config.expand && (kind !== "pullback" || fast[i] > slow[i])) : null);
@@ -260,11 +271,16 @@
   }
   function stallHistory(bars, config) {
     const result = { buy: [], sell: [], reboundReady: [], lowIndex: [], highIndex: [] };
-    const highs = [], lows = []; let highHead = 0, lowHead = 0, lowIndex = -1, highIndex = -1, peakIndex = -1;
+    const highs = [], lows = []; let highHead = 0, lowHead = 0, lowIndex = -1, highIndex = -1, peakIndex = -1, valid = 0;
     for (const [i, bar] of bars.entries()) {
       while (highHead < highs.length && highs[highHead] < i - config.lookback) highHead++;
       while (lowHead < lows.length && lows[lowHead] < i - config.lookback) lowHead++;
-      const ready = i >= config.lookback;
+      if (![bar.h, bar.l, bar.c].every(Number.isFinite)) {
+        highs.length = lows.length = 0; highHead = lowHead = valid = 0; lowIndex = highIndex = peakIndex = -1;
+        for (const key of Object.keys(result)) result[key].push(key.endsWith("Index") ? -1 : null);
+        continue;
+      }
+      const ready = valid++ >= config.lookback;
       if (ready && bar.h > bars[highs[highHead]].h) highIndex = i;
       if (ready && bar.l < bars[lows[lowHead]].l) {
         lowIndex = i;
@@ -290,32 +306,42 @@
     if (!prepared) strategy = normalizeStrategy(strategy);
     const issue = referenceIssue(strategy, prepared?.cycleContext?.basePeriod || period, prepared?.referenceData);
     if (issue) throw new Error(issue);
-    const p = resolveStrategyParameters(strategy.parameters, period, prepared?.cycleContext?.basePeriod || period), descriptors = new Map(parameterCatalog(p, period, prepared?.cycleContext?.basePeriod || period).map(row => [row.key, row]));
-    const closes = prepared?.closes || bars.map(bar => bar.c), volumes = prepared?.volumes || bars.map(bar => bar.v), cache = prepared?.seriesCache || new Map(), result = {};
-    const memo = (key, create) => memoSeries(cache, key, create);
+    const p = resolveStrategyParameters(strategy.parameters, period, prepared?.cycleContext?.basePeriod || period), descriptors = new Map(parameterCatalog(p, period, prepared?.cycleContext?.basePeriod || period, strategy.parameters).map(row => [row.key, row]));
+    const volumes = prepared?.volumes || bars.map(bar => bar.v), cache = prepared?.seriesCache || new Map(), result = {};
+    const priceSignature = JSON.stringify(strategy.parameters.priceSources);
+    const inputs = prepared ? (prepared.priceInputCache ||= new Map()) : new Map();
     for (const key of usedKeys(strategy)) {
       const row = descriptors.get(key);
       if (!row) throw new Error("策略条件中的指标已不存在，请重新选择：" + key);
       const { kind, output, lookback: n } = row;
-      if (kind === "price") result[key] = bars.map(bar => bar[output]);
+      const priceInput = memoSeries(inputs, priceSignature + ":" + row.priceKind + ":" + (row.priceRole || ""), () => {
+        const input = parameters.priceRoles[row.priceKind] ? parameters.priceBars(bars, strategy.parameters, row.priceKind) : bars;
+        return { input, closes: kind === "regression" ? parameters.priceValues(bars, strategy.parameters, "regression", row.priceRole) : input.map(bar => bar.c) };
+      });
+      const { input, closes } = priceInput;
+      const memo = (key, create, priceKind = row.priceKind) => {
+        const identity = priceKind === "regression" ? parameters.priceNames[parameters.resolvePriceSource(strategy.parameters, "regression", row.priceRole)] : parameters.priceSummary(strategy.parameters, priceKind);
+        return memoSeries(cache, period + ":" + priceSignature + ":" + identity + ":" + key, create);
+      };
+      if (kind === "price") result[key] = output === "selected" ? parameters.priceValues(bars, strategy.parameters, "selectedPrice") : bars.map(bar => bar[output]);
       else if (["sma", "ema", "wma", "hma", "dema", "tema", "regression"].includes(kind)) result[key] = memo(kind + n, () => indicators[kind](closes, n));
       else if (kind === "volume") result[key] = output === "value" ? volumes : memo("volume" + n, () => indicators.sma(volumes, n));
-      else if (kind === "vwma") result[key] = memo(kind + n, () => indicators.vwma(bars, n));
-      else if (["highest", "lowest"].includes(kind)) result[key] = memo("channel" + n, () => indicators.donchian(bars, n))[kind === "highest" ? "upper" : "lower"];
+      else if (kind === "vwma") result[key] = memo(kind + n, () => indicators.vwma(input, n));
+      else if (["highest", "lowest"].includes(kind)) result[key] = memo("record" + n, () => { const extremes = indicators.rollingExtreme(closes, n, kind === "highest"); return closes.map((value, i) => Number.isFinite(value) && i ? extremes[i - 1] : null); });
       else if (kind === "bbi") result[key] = memo(kind + JSON.stringify(p.bbi), () => indicators.bbi(closes, p.bbi.periods));
       else if (kind === "boll") result[key] = memo(kind + p.boll.period, () => indicators.boll(closes, p.boll.period))[output];
-      else if (kind === "donchian") result[key] = memo("channel" + p.donchian.period, () => indicators.donchian(bars, p.donchian.period))[output];
-      else if (["supertrend", "chandelier"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[kind]), () => kind === "supertrend" ? indicators.supertrend(bars, p[kind].period, p[kind].multiplier) : { line: indicators.chandelier(bars, p[kind].period, p[kind].atrPeriod, p[kind].multiplier) })[output];
-      else if (["pullback", "squeeze"].includes(kind)) result[key] = memo(kind + JSON.stringify([p[kind], p.ma, p.boll]), () => setupSeries(bars, p, kind, period, prepared?.adjacency, memo));
-      else if (kind === "stall") result[key] = memo("stall" + JSON.stringify(p.stall), () => stallHistory(bars, p.stall))[output];
-      else if (["market", "industry", "higher"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[row.group]), () => referenceSeries(bars, kind, p, period, prepared))[output];
+      else if (kind === "donchian") result[key] = memo("channel" + p.donchian.period, () => indicators.donchian(input, p.donchian.period))[output];
+      else if (["supertrend", "chandelier"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[kind]), () => kind === "supertrend" ? indicators.supertrend(input, p[kind].period, p[kind].multiplier) : { line: indicators.chandelier(input, p[kind].period, p[kind].atrPeriod, p[kind].multiplier) })[output];
+      else if (["pullback", "squeeze"].includes(kind)) result[key] = memo(kind + JSON.stringify([p[kind], p.ma, p.boll]), () => setupSeries(bars, p, kind, period, prepared?.adjacency, memo, strategy.parameters));
+      else if (kind === "stall") result[key] = memo("stall" + JSON.stringify(p.stall), () => stallHistory(input, p.stall))[output];
+      else if (["market", "industry", "higher"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[row.group]), () => referenceSeries(bars, kind, p, period, prepared, strategy.parameters))[output];
       else if (kind === "macd") result[key] = memo(kind + JSON.stringify(p.macd), () => indicators.macd(closes, p.macd.fast, p.macd.slow, p.macd.signal))[output];
-      else if (kind === "kdj") result[key] = memo(kind + JSON.stringify(p.kdj), () => indicators.kdj(bars, p.kdj.period, p.kdj.k, p.kdj.d))[output];
-      else if (["rsi", "wr", "bias", "rangeReturn"].includes(kind)) result[key] = memo(kind + n, () => kind === "wr" ? indicators.williams(bars, n) : indicators[{ rsi: "rsi", bias: "bias", rangeReturn: "roc" }[kind]](closes, n));
-      else if (kind === "dailyReturn") result[key] = memo(kind, () => bars.map(bar => Number.isFinite(bar.previousClose) && bar.previousClose > 0 ? (bar.c / bar.previousClose - 1) * 100 : null));
-      else if (["cci", "atr", "mfi", "cmf"].includes(kind)) result[key] = memo(kind + p[kind].period, () => indicators[kind](bars, p[kind].period));
-      else if (kind === "obv") { const raw = memo("obv", () => indicators.obv(bars)); result[key] = output === "value" ? raw : memo("obvMa" + p.obv.signal, () => indicators.sma(raw, p.obv.signal)); }
-      else if (kind === "dmi") result[key] = memo(kind + p.dmi.period, () => indicators.dmi(bars, p.dmi.period))[output];
+      else if (kind === "kdj") result[key] = memo(kind + JSON.stringify(p.kdj), () => indicators.kdj(input, p.kdj.period, p.kdj.k, p.kdj.d))[output];
+      else if (["rsi", "wr", "bias", "rangeReturn"].includes(kind)) result[key] = memo(kind + n, () => kind === "wr" ? indicators.williams(input, n) : indicators[{ rsi: "rsi", bias: "bias", rangeReturn: "roc" }[kind]](closes, n));
+      else if (kind === "dailyReturn") result[key] = memo(kind, () => bars.map((bar, i) => { const prior = indicators.previousPrice(bar, strategy.parameters, "rangeReturn"); return Number.isFinite(prior) && prior > 0 && Number.isFinite(closes[i]) ? (closes[i] / prior - 1) * 100 : null; }));
+      else if (["cci", "atr", "mfi", "cmf"].includes(kind)) result[key] = memo(kind + p[kind].period, () => indicators[kind](input, p[kind].period));
+      else if (kind === "obv") { const raw = memo("obv", () => indicators.obv(input)); result[key] = output === "value" ? raw : memo("obvMa" + p.obv.signal, () => indicators.sma(raw, p.obv.signal)); }
+      else if (kind === "dmi") result[key] = memo(kind + p.dmi.period, () => indicators.dmi(input, p.dmi.period))[output];
       else if (kind === "trix") result[key] = memo(kind + JSON.stringify(p.trix), () => indicators.trix(closes, p.trix.period, p.trix.signal))[output === "value" ? "trix" : "signal"];
       else { const raw = memo(kind + p[kind].period, () => indicators[kind](closes, p[kind].period)); result[key] = output === "value" ? raw : memo(kind + JSON.stringify(p[kind]) + "signal", () => indicators.sma(raw, p[kind].signal)); }
     }
@@ -503,7 +529,7 @@
     const stallKeys = Object.keys(series).filter(key => key.startsWith("stall:"));
     const stallConfig = stallKeys.length ? resolveStrategyParameters(strategy.parameters, period).stall : null;
     const stall = stallConfig ? memoSeries(prepared.seriesCache,
-      "stall" + JSON.stringify(stallConfig), () => stallHistory(signalBars, stallConfig)) : null;
+      "stallSimulation" + JSON.stringify([stallConfig, strategy.parameters.priceSources]), () => stallHistory(parameters.priceBars(signalBars, strategy.parameters, "stall"), stallConfig)) : null;
     const stallSideKeys = stall ? Object.fromEntries(["entry", "exit"].map(side => [side,
       new Set(strategy[side].conditions.flatMap(row => [row.left, row.right.series].filter(Boolean)))])) : null;
     if (stall && !summaryOnly) for (const key of stallKeys) series[key] = [...series[key]];
@@ -550,7 +576,7 @@
       if (!summaryOnly) curve.push(last);
       let entryContext = null, exitContext = null;
       if (stall && signalIndex !== undefined) {
-        const ready = signalIndex >= stallConfig.lookback;
+        const ready = Number.isFinite(stall.buy[signalIndex]);
         const entryValues = {
           "stall:buy": ready ? Number(Boolean(stall.buy[signalIndex]) && stall.lowIndex[signalIndex] > usedLow && stall.lowIndex[signalIndex] >= rearmStart) : null,
           "stall:sell": ready ? Number(signalIndex - Math.max(stallConfig.lookback, stall.highIndex[signalIndex], rearmStart) >= stallConfig.sellWait) : null
@@ -624,6 +650,7 @@
     }
     return { ...cycleOutput, version: 1, strategy, period, start, end, observedStart: first.date + " " + first.time, observedEnd: bars[indices.at(-1)].date + " " + bars[indices.at(-1)].time,
       signals, trades, curve, series, volumeStates: volume, seriesLabels: Object.fromEntries(catalog(strategy, period, prepared.cycleContext?.basePeriod || period).filter(row => Object.hasOwn(series, row.key)).map(row => [row.key, row.label])),
+      priceWarnings: [...new Set(catalog(strategy, period).filter(row => usedKeys(strategy).includes(row.key) && parameters.priceRoles[row.priceKind]).flatMap(row => parameters.priceWarnings(signalBars, strategy.parameters, row.priceKind)))],
       summary, exitCounts, effectiveParameters: resolveStrategyParameters(strategy.parameters, period, prepared.cycleContext?.basePeriod || period),
       referenceMeta: { signature: prepared.referenceData?.signature || null, frame: higherPeriod(prepared.cycleContext?.basePeriod || period),
         sources: Object.fromEntries(referenceRequirements(strategy).map(source => {
@@ -716,7 +743,7 @@
     for (const row of catalog(strategy, period, basePeriod).filter(row => keys.has(row.key))) {
       const { group, kind, output } = row;
       if (!group || kind === "dailyReturn" || (kind === "volume" && output === "value") || (kind === "obv" && output === "value")) continue;
-      if (group === "regression") { add(group, row.key.endsWith(":0") ? "period" : "period2"); continue; }
+      if (group === "regression") { add(group, row.priceRole === "price" ? "period" : "period2"); continue; }
       if (group === "gmma") {
         const [, field, index] = row.key.match(/^gmma:(short|long)(\d+)$/);
         add(group, field, Number(index)); continue;
@@ -771,7 +798,7 @@
           if (usedKeys(strategy).some(key => !available.has(key))) { if (factor === 1) throw new Error("策略条件中的指标已不存在，请重新选择。"); continue; }
         } catch (error) { if (factor === 1) throw error; continue; }
         const resolved = resolveStrategyParameters(strategy.parameters, period, basePeriod);
-        const signature = JSON.stringify([strategy.entry, strategy.exit, groups.map(group => [group, resolved[group]])]);
+        const signature = JSON.stringify([strategy.entry, strategy.exit, strategy.parameters.priceSources, groups.map(group => [group, resolved[group]])]);
         if (deduplicate && signatures.has(signature)) continue;
         signatures.add(signature);
         const variant = factor === 1 ? "原参数" : target

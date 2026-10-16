@@ -66,6 +66,39 @@ class IndicatorStatisticsTests(unittest.TestCase):
     def query(self, job, **options):
         return self.manager.query({'version': job['version'], **options})
 
+    def test_price_sources_isolate_full_subset_and_restart_caches_and_label_exports(self):
+        self.file(1).write_bytes(b''.join(
+            daily(day, 1000 + i * 50, opening=1600 - i * 50, high=1700, low=900)
+            for i, day in enumerate(self.days)))
+        original = self.build(codes=['000001'])
+        sources = {'default': 'open', 'overrides': {'regression': {'price2': 'close'}}}
+        selected = self.build(codes=['000001'], metricIds=['sma', 'record:3'],
+                              parameters={**self.params, 'priceSources': sources})
+        self.assertNotEqual(original['id'], selected['id'])
+        self.assertEqual(selected['cached'], 0, 'a subset must not reuse full results from another price source')
+        before = next(row for row in self.query(original)['summary'] if row['id'] == 'sma')
+        after = next(row for row in self.query(selected)['summary'] if row['id'] == 'sma')
+        self.assertEqual(before['counts']['bull'], 1)
+        self.assertEqual(after['counts']['bear'], 1)
+        self.assertEqual(self.query(selected)['priceSources'], sources)
+        self.assertIn('开盘价', after['name'])
+        exported = self.manager.export({'type': 'indicator-summary', 'query': {'version': selected['version']}})
+        self.assertIn('开盘价', exported.decode('utf-8-sig'))
+        self.manager.close()
+        self.manager = IndicatorStats(self.provider, self.home / 'breadth.sqlite', clock=lambda: self.clock)
+        self.addCleanup(self.manager.close)
+        with patch.object(self.manager, '_prepare', side_effect=AssertionError('restart rebuilt configured prices')):
+            restored = self.build(codes=['000001'], metricIds=['sma', 'record:3'],
+                                  parameters={**self.params, 'priceSources': sources})
+        self.assertTrue(restored['cacheHit'])
+        self.assertEqual(next(row for row in self.query(restored)['summary'] if row['id'] == 'sma')['counts']['bear'], 1)
+
+    def test_price_source_validation_reports_chinese_errors(self):
+        for sources in (None, [], {'default': 'bad'}, {'overrides': {'sma': {'wrong': 'close'}}},
+                        {'overrides': {'kdj': {'high': 'bad'}}}, {'period': {'day': 'close'}}):
+            with self.subTest(sources=sources), self.assertRaisesRegex(DataError, '价格|来源'):
+                self.manager.start({'period': 'day', 'adjust': 'none', 'parameters': {**self.params, 'priceSources': sources}})
+
     def test_common_snapshot_excludes_stale_and_missing_stocks_without_counting_as_bear(self):
         job = self.build()
         result = self.query(job, metric='record:3')

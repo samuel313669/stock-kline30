@@ -7,7 +7,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
   const colors = { bull: "#f16c89", bear: "#42c7ad", neutral: "#929db4", golden: "#efad46", dead: "#8d92ef", overbought: "#ee9172", oversold: "#69a4ff", high: "#f16c89", low: "#42c7ad", volumeHigh: "#efad46", volumeLow: "#8d92ef" };
   let active = false, started = false, building = false, version = 0, result = null, detail = null, job = null;
   let timer = null, poll = null, controller = null, detailController = null, exportController = null, queryGeneration = 0, detailGeneration = 0;
-  let selectedAt = null, selectedMetric = null, selectedState = null, page = 1, scopeSignature = "", settingsSignature = JSON.stringify([getSettings().dailyParameters, getSettings().periodOverrides, getAdjustment()]);
+  let selectedAt = null, selectedMetric = null, selectedState = null, page = 1, scopeSignature = "", settingsSignature = JSON.stringify([getSettings().dailyParameters, getSettings().periodOverrides, getSettings().priceSources, getAdjustment()]);
   let plotted = [], hoverIndex = null, plottedStates = [];
   let pendingStart = Promise.resolve();
   let pendingCancel = Promise.resolve();
@@ -121,7 +121,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
       if (generation !== version) { finishStart(); return; }
       let created;
       try { created = await request("/api/indicator-stats/jobs", { method: "POST", body: {
-        codes: scope(), period: state.period, ...(state.period === "cycle" ? { cycleContext: getCycleContext() } : {}), adjust: getAdjustment(), parameters: { dailyParameters: settings.dailyParameters, periodOverrides: settings.periodOverrides },
+        codes: scope(), period: state.period, ...(state.period === "cycle" ? { cycleContext: getCycleContext() } : {}), adjust: getAdjustment(), parameters: { dailyParameters: settings.dailyParameters, periodOverrides: settings.periodOverrides, priceSources: settings.priceSources },
         lookbacks: state.lookbacks, at: state.cutoff ? state.cutoff + " " + state.cutoffTime : null, refresh
       } });
         if (generation !== version) { await request(`/api/indicator-stats/jobs/${encodeURIComponent(created.id)}/cancel`, { method: "POST", body: {} }); return; }
@@ -282,7 +282,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
   return {
     activate(value = true) { active = value; if (!active) { editor.suspend(); return; } syncControls(); if (!started) compute(); },
     scopeChanged() { const signature = getScope().codes.join(","); syncControls(); if (signature !== scopeSignature) { scopeSignature = signature; if (state.scope === "list") schedule(); } },
-    settingsChanged() { el("marker-style").value = window.KlineIndicators.markerStyleFor(getSettings(), "indicator"); const settings = getSettings(), signature = JSON.stringify([settings.dailyParameters, settings.periodOverrides, getAdjustment(), state.period === "cycle" ? getCycleContext() : null]); if (signature !== settingsSignature) { settingsSignature = signature; schedule(); } },
+    settingsChanged() { el("marker-style").value = window.KlineIndicators.markerStyleFor(getSettings(), "indicator"); const settings = getSettings(), signature = JSON.stringify([settings.dailyParameters, settings.periodOverrides, settings.priceSources, getAdjustment(), state.period === "cycle" ? getCycleContext() : null]); if (signature !== settingsSignature) { settingsSignature = signature; schedule(); } },
     shortcut(key) { if (key === "r") { compute(true); return true; } if (key === "/") { el("search").focus(); return true; } return false; },
     captureState() { return JSON.parse(JSON.stringify(state)); },
     validateState(value) { if (!validState(value)) throw new Error("方案指标统计设置无效。"); },

@@ -26,6 +26,31 @@ function statisticsFixture() {
   };
 }
 const change = (ui, selector, value) => { ui.$(selector).value = value; ui.$(selector).dispatchEvent(new ui.window.Event('change', { bubbles: true })); };
+
+test('price-source edits invalidate statistics jobs and late responses cannot replace the selected source', async t => {
+  const fixture = statisticsFixture(); let pending, oldVersion;
+  const ui = setup(t, req => {
+    const response = fixture(req);
+    if (req.route === '/api/indicator-stats/query' && !oldVersion) {
+      oldVersion = req.body.version;
+      return new Promise(resolve => { pending = () => resolve(response); });
+    }
+    return response;
+  });
+  await waitFor(() => ui.$('.stock-view'));
+  ui.$('[data-view="statistics"]').click(); ui.$('[data-statistics-tab="indicators"]').click();
+  await waitFor(() => pending);
+  change(ui, '#chart-indicators [data-price-default]', 'open');
+  await waitFor(() => ui.requests.filter(req => req.route === '/api/indicator-stats/jobs').length === 2 && !ui.$('[data-indicator-results]').hidden);
+  const jobs = ui.requests.filter(req => req.route === '/api/indicator-stats/jobs');
+  assert.equal(jobs[1].body.parameters.priceSources.default, 'open');
+  assert.match(ui.$('[data-indicator-summary]').textContent, /开盘价/);
+  pending();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.match(ui.$('[data-indicator-summary]').textContent, /开盘价/);
+  assert.notEqual(ui.requests.filter(req => req.route === '/api/indicator-stats/query').at(-1).body.version, oldVersion);
+  assert.deepEqual(ui.errors, []);
+});
 async function enter(ui) {
   await waitFor(() => ui.$('.stock-view'));
   ui.$('[data-view="statistics"]').click(); ui.$('[data-statistics-tab="indicators"]').click();

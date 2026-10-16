@@ -180,7 +180,7 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
   function config() {
     const context = getContext();
     return { period: context.period, cycleContext: context.cycleContext, adjust: context.adjustment, codes: settings.scope === "all" ? null : [...getScope().codes].sort(),
-      parameters: { dailyParameters: context.settings.dailyParameters, periodOverrides: context.settings.periodOverrides },
+      parameters: { dailyParameters: context.settings.dailyParameters, periodOverrides: context.settings.periodOverrides, priceSources: context.settings.priceSources },
       lookbacks: [settings.lookback], metricIds: ["record:" + settings.lookback, settings.metric] };
   }
   function contextChanged(refresh = false) {

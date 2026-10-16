@@ -1,6 +1,48 @@
 /* Parameter drafts belong to an editor context, indicator group and target timeframe. */
 (() => {
   "use strict";
+  window.createPriceSourceEditor = ({ root, getSettings, onApply, onStatus }) => {
+    const p = window.KlineIndicatorParameters;
+    const names = { ...window.KlineIndicators.overlayNames, ...window.KlineIndicators.subNames,
+      recordHigh: "新高", recordLow: "新低", selectedPrice: "策略 · 所选价格", color: "普通配色 · 所选价格",
+      supertrend: "Supertrend", chandelier: "ATR吊灯线", stall: "高低点停滞反转", pullback: "缩量回踩后放量", squeeze: "布林收窄突破",
+      indexTrend: "大盘与行业趋势", frameTrend: "高一级周期趋势" };
+    let signature = "";
+    function render() {
+      const settings = getSettings(), config = p.normalizePriceSources(settings.priceSources), next = JSON.stringify(config);
+      if (signature === next) return;
+      signature = next;
+      if (!root.children.length) {
+        const options = inherit => Object.entries(p.priceNames).filter(([source]) => inherit || source !== "inherit")
+          .map(([source, label]) => `<option value="${source}">${source === "original" && !inherit ? "沿用原定义" : label}</option>`).join("");
+        const select = (kind, role) => `<label>${p.roleNames[role]}<select data-price-kind="${kind}" data-price-role="${role}" aria-label="${names[kind]} ${p.roleNames[role]}价格来源">${options(true)}</select><small data-price-effective="${kind}:${role}"></small></label>`;
+        root.innerHTML = `<label class="price-global-label">全局价格来源<select data-price-default aria-label="全局价格来源">${options(false)}</select></label>
+          <p class="section-note">所有周期共用。单项可覆盖全局；高、低价角色默认保留原定义。修改后立即生效，重置恢复原定义。</p>
+          <details class="price-overrides"><summary>各指标价格来源与高级输入</summary><div class="price-source-groups">${Object.entries(p.priceRoles).map(([kind, roles]) =>
+            `<fieldset class="price-source-group"><legend>${names[kind]}</legend>${select(kind, "price")}${roles.price2 ? select(kind, "price2") : ""}${roles.high ? `<details><summary>高级：高低价公式输入</summary>${select(kind, "high")}${select(kind, "low")}<p class="section-note">高价低于低价的样本留空；零区间沿用原公式，有限结果不裁剪。</p></details>` : ""}</fieldset>`).join("")}</div></details>
+          <button class="text-button price-source-reset" type="button">重置全部价格来源</button>`;
+      }
+      root.querySelector("[data-price-default]").value = config.default;
+      for (const input of root.querySelectorAll("[data-price-kind]")) {
+        const kind = input.dataset.priceKind, role = input.dataset.priceRole;
+        input.value = config.overrides[kind]?.[role] ?? (["high", "low"].includes(role) ? "original" : "inherit");
+        root.querySelector(`[data-price-effective="${kind}:${role}"]`).textContent = "实际：" + p.priceNames[p.resolvePriceSource({ priceSources: config }, kind, role)];
+      }
+    }
+    root.addEventListener("change", event => {
+      if (!event.target.matches("[data-price-default], [data-price-kind]")) return;
+      try {
+        const settings = getSettings(), config = p.normalizePriceSources(settings.priceSources), input = event.target;
+        if (input.matches("[data-price-default]")) config.default = input.value;
+        else config.overrides[input.dataset.priceKind] = { ...config.overrides[input.dataset.priceKind], [input.dataset.priceRole]: input.value };
+        onApply({ ...settings, priceSources: p.normalizePriceSources(config) }, "价格来源已保存，全部周期重新计算"); render();
+      } catch (error) { onStatus(error.message); }
+    });
+    root.addEventListener("click", event => {
+      if (event.target.closest(".price-source-reset")) { onApply({ ...getSettings(), priceSources: p.defaultPriceSources() }, "价格来源已恢复原定义"); render(); }
+    });
+    return { render };
+  };
   window.createIndicatorParameterEditor = ({ root, getSettings, getPeriod, getGroups, getGroupPeriod, getContext = () => "", getLabel, onApply, onStatus }) => {
     const p = window.KlineIndicatorParameters, drafts = new Map();
     let target = "current", lastPeriod = getPeriod(), signature = "";

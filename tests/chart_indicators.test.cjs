@@ -200,7 +200,7 @@ test('range return columns compare closes 5, 9, 20 and 30 days earlier with inde
   closes[24] = 10;
   closes[25] = closes[20];
   const sub = indicators.calculate(closes.map(c => candle(c)), { ...indicators.defaults(), subIndicator: 'rangeReturn' }, { period: 'day' }).sub;
-  assert.equal(sub.name, '区间涨幅 (5/9/20/30)');
+  assert.equal(sub.name, '区间涨幅 (5/9/20/30) · 收盘价');
   assert.deepEqual(sub.lines, []);
   assert.deepEqual(sub.references, [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50]);
   assert.deepEqual(sub.histograms.map(series => series.label), ['5日涨幅', '9日涨幅', '20日涨幅', '30日涨幅']);
@@ -307,7 +307,7 @@ test('VWMA weights actual volume, warms up and restarts after invalid data', () 
     assert.deepEqual(values, [null, 15, null, null, 35]);
   }
   const settings = { ...legacySettings(), overlays: ['sma', 'vwma'], periods: [2], vwmaPeriods: [3] };
-  assert.deepEqual(indicators.calculate(bars, settings, { period: 'day' }).overlays.map(line => line.label), ['MA2', 'VWMA3']);
+  assert.deepEqual(indicators.calculate(bars, settings, { period: 'day' }).overlays.map(line => line.label), ['MA2 · 收盘价', 'VWMA3 · 收盘价']);
   const full = indicators.vwma(bars, 2);
   assert.deepEqual(full.slice(0, 3), indicators.vwma(bars.slice(0, 3), 2));
 });
@@ -373,7 +373,7 @@ test('two independent regression lines retain legacy settings and their own warm
   const bars = [1, 2, 4, 3, 6, 8].map(value => candle(value));
   const lines = indicators.calculate(bars, settings, { period: 'day' }).overlays;
   assert.deepEqual(lines.map(line => line.key), ['regression', 'regression2']);
-  assert.deepEqual(lines.map(line => line.label), ['回归3', '回归5']);
+  assert.deepEqual(lines.map(line => line.label), ['回归3 · 收盘价', '回归5 · 收盘价']);
   assert.notEqual(lines[0].color, lines[1].color);
   assert.deepEqual(lines[0].values.slice(0, 2), [null, null]);
   assert.deepEqual(lines[1].values.slice(0, 4), [null, null, null, null]);

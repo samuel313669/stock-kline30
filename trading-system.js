@@ -78,7 +78,7 @@
         <div class="trading-save-actions"><button class="btn trading-save" type="button">保存</button><button class="btn trading-copy" type="button">另存</button><button class="text-button trading-delete" type="button">删除</button></div>
         <p class="trading-storage section-note" role="status"></p>
         <div class="trading-rules"></div>
-        <details class="trading-parameters"><summary>策略指标参数</summary><p class="section-note">独立于图表；周期数按日线基准换算。</p><button class="btn trading-import" type="button">从当前图表导入参数</button><div class="trading-parameter-editor"></div></details>
+        <details class="trading-parameters"><summary>策略指标参数</summary><p class="section-note">独立于图表；周期数按日线基准换算。</p><button class="btn trading-import" type="button">从当前图表导入参数</button><details><summary>策略价格来源</summary><div class="trading-price-source-editor"></div></details><div class="trading-parameter-editor"></div></details>
         <fieldset class="trading-range"><legend>回测日期</legend><label>开始日期<input type="date" class="trading-start" aria-label="回测开始日期"></label><label>结束日期<input type="date" class="trading-end" aria-label="回测结束日期"></label><button class="text-button trading-full-range" type="button">全部已载入行情</button><p class="trading-coverage section-note"></p></fieldset>
         <fieldset><legend>资金与仓位</legend><label>初始资金 / 元<input class="trading-capital" type="number" min="0.01" step="1000" aria-label="回测初始资金"></label><label>单次仓位 / %<input class="trading-position" type="number" min="0.01" max="100" step="1" aria-label="单次仓位百分比"></label></fieldset>
         <fieldset><legend>可选退出控制</legend><label>止损 / %<input class="trading-stopLoss" type="number" min="0.01" max="99.99" step="0.1" placeholder="不启用" aria-label="回测止损百分比"></label><label>止盈 / %<input class="trading-takeProfit" type="number" min="0.01" step="0.1" placeholder="不启用" aria-label="回测止盈百分比"></label><label>最长持有 / 根<input class="trading-maxBars" type="number" min="1" step="1" placeholder="不启用" aria-label="最长持有K线根数"></label></fieldset>
@@ -143,11 +143,13 @@
     function editorSettings() {
       return { ...window.KlineIndicators.defaults(), ...draft.parameters };
     }
+    const priceSourceEditor = window.createPriceSourceEditor({ root: $("price-source-editor"), getSettings: editorSettings,
+      onApply(next, message) { draft.parameters.priceSources = next.priceSources; renderRules(); changed(); note(message); return true; }, onStatus: note });
     const parameterEditor = window.createIndicatorParameterEditor({ root: $("parameter-editor"), getSettings: editorSettings, getPeriod: () => context?.period || "30",
       getGroupPeriod: group => engine.groupPeriod(group, context?.period || "30", context?.stock.meta?.basePeriod || context?.period || "30") || "day",
       getGroups: () => active ? [...new Set(catalog().filter(row => engine.usedKeys(draft).includes(row.key)).map(row => row.group).filter(Boolean))] : [],
       onApply(next, message) {
-        draft.parameters = { dailyParameters: next.dailyParameters, periodOverrides: next.periodOverrides };
+        draft.parameters = { dailyParameters: next.dailyParameters, periodOverrides: next.periodOverrides, priceSources: next.priceSources };
         renderRules(); changed(); note("策略" + message); return true;
       }, onStatus: note });
     function renderSaved() {
@@ -167,6 +169,7 @@
       renderSaved(); renderRules(); parameterEditor.discardDrafts();
     }
     function renderRules() {
+      priceSourceEditor.render();
       const choices = catalog(), options = key => (choices.some(row => row.key === key) ? "" : `<option value="${esc(key)}">已失效：${esc(key)}</option>`) + choices.map(row => `<option value="${esc(row.key)}" ${row.key === key ? "selected" : ""}>${esc(row.label + (row.unit ? " / " + row.unit : ""))}</option>`).join("");
       $("rules").innerHTML = ["entry", "exit"].map(side => `<fieldset class="trading-rule-group" data-side="${side}"><legend>${side === "entry" ? "买入条件" : "卖出条件"}</legend><label>条件组合<select class="trading-rule-mode" aria-label="${side === "entry" ? "买入" : "卖出"}条件组合"><option value="all" ${draft[side].mode === "all" ? "selected" : ""}>全部满足</option><option value="any" ${draft[side].mode === "any" ? "selected" : ""}>任一满足</option></select></label>
         ${draft[side].conditions.map((row, index) => `<div class="trading-condition" data-condition="${index}"><div class="trading-condition-heading"><b>条件 ${index + 1}</b><button type="button" class="text-button trading-remove-condition" aria-label="删除${side === "entry" ? "买入" : "卖出"}条件${index + 1}">移除</button></div>
@@ -295,7 +298,7 @@
     $("save").addEventListener("click", () => save(false)); $("copy").addEventListener("click", () => save(true));
     $("delete").addEventListener("click", () => { if (["search", "batch"].includes(taskMode)) cancel(false); invalidateSearch(); records = records.filter(row => row.id !== selectedId); selectedId = ""; renderSaved(); persist(); note("已删除保存记录，当前草稿保留。" ); });
     $("import").addEventListener("click", () => {
-      const source = getChartSettings(); draft.parameters = clone({ dailyParameters: source.dailyParameters, periodOverrides: source.periodOverrides });
+      const source = getChartSettings(); draft.parameters = clone({ dailyParameters: source.dailyParameters, periodOverrides: source.periodOverrides, priceSources: source.priceSources });
       renderRules(); parameterEditor.discardDrafts(); changed(); note("已导入图表参数；后续独立编辑，请核对条件中的周期。" );
     });
     function updateRange() {
@@ -389,7 +392,7 @@
         const input = clone({ bars: context.stock.bars, strategy, period: context.period, start: $("start").value, end: $("end").value, riskOptimization });
         launch(input, "backtest", value => {
           publishResult(value);
-          note(`回测完成：${result.trades.length}笔入场，${result.summary.closedTrades}笔已平仓。${result.summary.unavailable ? "其中" + result.summary.unavailable + "根买入条件预热不足或数据缺失。" : ""}${result.summary.pendingSignals ? "末根信号待执行。" : ""}`);
+          note(`回测完成：${result.trades.length}笔入场，${result.summary.closedTrades}笔已平仓。${result.summary.unavailable ? "其中" + result.summary.unavailable + "根买入条件预热不足或数据缺失。" : ""}${result.summary.pendingSignals ? "末根信号待执行。" : ""}${result.priceWarnings?.join("；") || ""}`);
         });
       } catch (error) { running = false; syncRunButtons(); note(error.message); }
     }
@@ -461,7 +464,7 @@
       const rule = side => strategy[side].conditions.map(item => `${name(item.left)} ${engine.operators[item.operator]} ${item.right.series ? name(item.right.series) : item.right.value}`).join(strategy[side].mode === "all" ? "；且 " : "；或 ") || "使用退出控制";
       const volumeRules = ["takeEvents", "stopEvents"].map(side => (side === "takeEvents" ? "止盈：" : "止损：") + (strategy.risk[side].types.map(type => engine.volumeEventNames[type]).join(strategy.risk[side].mode === "all" ? "且" : "或") || "未启用")).join("；");
       const volumeSettings = `百分比与量价${strategy.risk.eventRelation === "all" ? "共同" : "任一"}触发；均量${strategy.risk.volumePeriod}日、天量地量${strategy.risk.volumeRecordPeriod}日；放量${strategy.risk.volumeMultiplier}倍、缩量${strategy.risk.shrinkMultiplier}倍（日线基准，按当前周期换算）`;
-      return `<details class="trading-candidate-parameters"><summary>展开参数与条件</summary><dl>${groups.map(group => `<dt>${esc(parameters.definitions[group].label)}</dt><dd>日线基准：${esc(parameters.summary(group, strategy.parameters.dailyParameters[group]))}<br>当前周期 · ${parameters.periodNames[engine.groupPeriod(group, period, context?.stock.meta?.basePeriod || period)] || "不支持"}：${esc(parameters.summary(group, current[group]))}${strategy.parameters.periodOverrides[engine.groupPeriod(group, period, context?.stock.meta?.basePeriod || period)]?.[group] ? "（独立覆盖）" : ""}</dd>`).join("")}<dt>买入条件</dt><dd>${esc(rule("entry"))}</dd><dt>卖出条件</dt><dd>${esc(rule("exit"))}</dd><dt>资金 / 仓位 / 成本</dt><dd>${fmt(strategy.capital, "元")} / ${fmt(strategy.position, "%")} / 费率${fmt(strategy.costs.fee, "%")} / 滑点${fmt(strategy.costs.slippage, "%")}</dd><dt>止盈 / 止损 / 最长持有</dt><dd>${fmt(strategy.risk.takeProfit, "%")} / ${fmt(strategy.risk.stopLoss, "%")} / ${strategy.risk.maxBars ?? "—"}根</dd><dt>量价退出</dt><dd>${esc(volumeRules)}<br>${esc(volumeSettings)}</dd></dl></details>${riskEffectDetails(row.result?.riskEffect || row.riskEffect, strategy, Boolean(row.result))}`;
+      return `<details class="trading-candidate-parameters"><summary>展开参数与条件</summary><dl>${groups.map(group => `<dt>${esc(parameters.definitions[group].label)}</dt><dd>日线基准：${esc(parameters.summary(group, strategy.parameters.dailyParameters[group]))}<br>当前周期 · ${parameters.periodNames[engine.groupPeriod(group, period, context?.stock.meta?.basePeriod || period)] || "不支持"}：${esc(parameters.summary(group, current[group]))}${strategy.parameters.periodOverrides[engine.groupPeriod(group, period, context?.stock.meta?.basePeriod || period)]?.[group] ? "（独立覆盖）" : ""}</dd>`).join("")}<dt>价格来源</dt><dd>${esc(engine.catalog(strategy, period, context?.stock.meta?.basePeriod || period).filter(row => engine.usedKeys(strategy).includes(row.key)).map(row => row.label).join("；"))}</dd><dt>买入条件</dt><dd>${esc(rule("entry"))}</dd><dt>卖出条件</dt><dd>${esc(rule("exit"))}</dd><dt>资金 / 仓位 / 成本</dt><dd>${fmt(strategy.capital, "元")} / ${fmt(strategy.position, "%")} / 费率${fmt(strategy.costs.fee, "%")} / 滑点${fmt(strategy.costs.slippage, "%")}</dd><dt>止盈 / 止损 / 最长持有</dt><dd>${fmt(strategy.risk.takeProfit, "%")} / ${fmt(strategy.risk.stopLoss, "%")} / ${strategy.risk.maxBars ?? "—"}根</dd><dt>量价退出</dt><dd>${esc(volumeRules)}<br>${esc(volumeSettings)}</dd></dl></details>${riskEffectDetails(row.result?.riskEffect || row.riskEffect, strategy, Boolean(row.result))}`;
     }
     function renderRejected() {
       const root = searchData.querySelector(".trading-rejected-data"); if (!root || !optimization) return;

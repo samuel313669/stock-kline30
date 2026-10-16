@@ -118,7 +118,7 @@
   const defaultSubPanes = () => subPaneOrder.map((subIndicator, index) => ({ subIndicator, visible: index === 0,
     dailyParameters: parameters.defaults(), periodOverrides: {}, subDisplay: { references: true, states: true },
     changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 } }));
-  const defaults = () => ({ version: 4, overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  const defaults = () => ({ version: 4, priceSources: parameters.defaultPriceSources(), colorStyle: "segments", overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
   function normalizeSubPane(value) {
     if (!value || !Object.hasOwn(subNames, value.subIndicator) || typeof value.visible !== "boolean") throw new Error("副图指标或显隐设置无效。");
     const subDisplay = value.subDisplay ?? { references: true, states: true };
@@ -364,6 +364,9 @@
       || !Object.hasOwn(subNames, value.subIndicator) || !Object.hasOwn(colorNames, value.colorMode)) {
       throw new Error("图表指标设置无效。");
     }
+    const priceSources = parameters.normalizePriceSources(value.priceSources);
+    const colorStyle = value.colorStyle === undefined ? "segments" : value.colorStyle;
+    if (!["segments", "whole"].includes(colorStyle)) throw new Error("普通配色须选择跨基准分段着色或按所选价格整根着色。");
     const legacyTrend = openingTrendModes[value.colorMode];
     const openingTrends = normalizeOpeningTrends(legacyTrend ? [legacyTrend] : value.openingTrends);
     const colorMode = legacyTrend ? "openingTrend" : value.colorMode;
@@ -396,7 +399,7 @@
       activeSubPane = subPaneOrder.indexOf(value.subIndicator) + 1 || 9;
       subPanes[activeSubPane - 1] = normalizeSubPane({ ...value, ...parameters.migrate(value), version: 3, visible: true });
     }
-    return { version: 4, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
+    return { version: 4, priceSources, colorStyle, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
       subPanes, activeSubPane,
       subIndicator: value.subIndicator, colorMode, openingTrends, candleStyle, showBackgroundBlocks,
       subDisplay: { references: subDisplay.references, states: subDisplay.states },
@@ -436,26 +439,28 @@
   }
   const recordUnit = period => ({ day: "日", week: "周", month: "月", cycle: "段" }[period] || "根");
   // Nearest equal-or-more-extreme predecessors bound the strict record length.
-  function priceRecords(bars, rawSettings = recordDefaults(), times = dayTimes) {
+  function priceRecords(bars, rawSettings = recordDefaults(), times = dayTimes, priceSettings = {}) {
+    const prices = { high: parameters.priceValues(bars, priceSettings, "recordHigh"), low: parameters.priceValues(bars, priceSettings, "recordLow") };
     const settings = normalizeRecords(rawSettings);
     const result = bars.map(() => ({ high: null, low: null, limited: { high: false, low: false } }));
     if (!settings.enabled) return result;
     const stacks = { high: [], low: [] };
-    let start = 0;
+    const start = { high: 0, low: 0 };
     for (let i = 0; i < bars.length; i++) {
       const bar = bars[i], previous = bars[i - 1];
       const contiguous = !previous || (bar.adjacent !== undefined ? bar.adjacent : times.length === 1
         ? previous.date < bar.date : (previous.date === bar.date ? times.indexOf(bar.time) === times.indexOf(previous.time) + 1
           : previous.date < bar.date && previous.time === times.at(-1) && bar.time === times[0]));
-      if (!contiguous) { stacks.high.length = stacks.low.length = 0; start = i; }
+      if (!contiguous) { stacks.high.length = stacks.low.length = 0; start.high = start.low = i; }
       if (![bar.h, bar.l, bar.c, bar.v].every(finite) || bar.h < bar.l || bar.v < 0 || !times.includes(bar.time)) {
-        stacks.high.length = stacks.low.length = 0; start = i + 1; continue;
+        stacks.high.length = stacks.low.length = 0; start.high = start.low = i + 1; continue;
       }
       for (const [type, field] of [["high", "h"], ["low", "l"]]) {
         if (!settings.types.includes(type)) continue;
-        const stack = stacks[type], range = settings.priceRanges[type];
-        while (stack.length && (type === "high" ? bars[stack.at(-1)][field] < bar[field] : bars[stack.at(-1)][field] > bar[field])) stack.pop();
-        const length = i - (stack.at(-1) ?? start - 1) - 1;
+        const stack = stacks[type], range = settings.priceRanges[type], values = prices[type];
+        if (!finite(values[i])) { stack.length = 0; start[type] = i + 1; continue; }
+        while (stack.length && (type === "high" ? values[stack.at(-1)] < values[i] : values[stack.at(-1)] > values[i])) stack.pop();
+        const length = i - (stack.at(-1) ?? start[type] - 1) - 1;
         if (length >= range.min) {
           result[i][type] = Math.min(length, range.max);
           result[i].limited[type] = !stack.length && length < range.max;
@@ -621,13 +626,9 @@
   }
   function chandelier(bars, period = 22, atrPeriod = 14, multiplier = 3) {
     checkPeriod(period);
-    const ranges = atr(bars, atrPeriod), queue = []; let head = 0;
-    return bars.map((bar, i) => {
-      while (head < queue.length && queue[head] <= i - period) head++;
-      while (queue.length > head && bars[queue.at(-1)].h <= bar.h) queue.pop();
-      queue.push(i);
-      return i >= period - 1 && finite(ranges[i]) ? bars[queue[head]].h - multiplier * ranges[i] : null;
-    });
+    const ranges = atr(bars, atrPeriod);
+    const highs = rollingExtreme(bars.map(bar => [bar.h, bar.l, bar.c].every(finite) && bar.h >= bar.l ? bar.h : null), period, true);
+    return highs.map((high, i) => finite(high) && finite(ranges[i]) ? high - multiplier * ranges[i] : null);
   }
   function ema(values, period) {
     checkPeriod(period);
@@ -890,7 +891,7 @@
       else if (sub.id === "cci") zone(-100, 100, "≤−100", "≥100");
       else if (sub.id === "obv") cross(first, lines[1]);
       else if (sub.id === "atr") {
-        metrics.push({ key: "atrPercent", label: "ATR/收盘", value: finite(value) && finite(bar.c) && bar.c > 0 ? value / bar.c * 100 : null, unit: "%" });
+        metrics.push({ key: "atrPercent", label: "ATR/" + (sub.priceLabel || "收盘"), value: finite(value) && finite(bar.c) && bar.c > 0 ? value / bar.c * 100 : null, unit: "%" });
         if (adjacent(i) && finite(value) && finite(first.values[i - 1])) {
           const change = value - first.values[i - 1];
           labels.push("ATR" + (change > 0 ? "扩大" : change < 0 ? "缩小" : "持平"));
@@ -925,7 +926,7 @@
         .replaceAll("今日", { week: "本周", month: "本月", cycle: "本段" }[period] || "今日")
         .replaceAll("全天", { week: "本周", month: "本月", cycle: "本段" }[period] || "全天")]));
   }
-  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30", openingTrends = []) {
+  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30", openingTrends = [], priceSettings = {}) {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
     const longPeriod = ["week", "month", "cycle"].includes(period), labels = colorLabelsForPeriod(period);
     const firstBars = new Map(bars.filter(bar => bar.time === firstTime).map(bar => [bar.date, bar]));
@@ -933,7 +934,7 @@
     const openingTrend = mode === "openingTrend" || Object.hasOwn(openingTrendModes, mode);
     const selectedTrends = new Set(normalizeOpeningTrends(Object.hasOwn(openingTrendModes, mode) ? [openingTrendModes[mode]] : openingTrends));
     const openingBars = (mode === "todayOpen" || openingComparison || openingTrend) && dailyBars ? new Map(dailyBars.map(bar => [bar.date, bar])) : firstBars;
-    return bars.map((bar, index) => {
+    const references = bars.map((bar, index) => {
       if (openingTrend) {
         const prior = !longPeriod ? bar.previousClose : period === "cycle" || index === 0 ? bar.previousPeriodClose : bars[index - 1].c;
         const opening = longPeriod ? bar.o : openingBars.get(bar.date)?.o;
@@ -975,14 +976,26 @@
       return { value: finite(value) && value > 0 ? value : null,
         label: useClose ? "昨收" : mode === "firstHigh" ? "首根最高" : "首根最低", kind: useClose ? "previousClose" : mode };
     });
+    if (priceSettings.colorStyle === "whole" && !openingTrend && !openingComparison) {
+      const values = parameters.priceValues(bars, priceSettings, "color"), label = parameters.priceSummary(priceSettings, "color");
+      return references.map((reference, i) => ({ ...reference, comparisonValue: values[i], comparisonLabel: label }));
+    }
+    return references;
+  }
+  function previousPrice(bar, settings, kind) {
+    const source = parameters.resolvePriceSource(settings, kind);
+    const field = { close: "previousClose", open: "previousOpen", high: "previousHigh", low: "previousLow" }[source];
+    return finite(bar[field]) ? bar[field] : null;
   }
   function calculate(bars, rawSettings, { times = dayTimes, recordBars = null, chipRows = [], period = "30", includeSub = true } = {}) {
-    const settings = normalizeSettings(rawSettings), closes = bars.map(bar => bar.c), overlays = [];
+    const settings = normalizeSettings(rawSettings), overlays = [];
     const p = parameters.resolveParameters(settings, period), unique = values => [...new Set(values)];
     const chips = settings.overlays.includes("chipCost") ? chipRecords(bars, chipRows, period) : [];
     const series = (key, label, values, color) => ({ key, label, values, color });
     for (const kind of settings.overlays) {
-      if (kind === "vwma") unique(p.vwma.periods).forEach((period, i) => overlays.push(series("vwma" + period, "VWMA" + period, vwma(bars, period), colors[i])));
+      const input = parameters.priceRoles[kind] ? parameters.priceBars(bars, settings, kind) : bars;
+      const closes = input.map(bar => bar.c), before = overlays.length;
+      if (kind === "vwma") unique(p.vwma.periods).forEach((period, i) => overlays.push(series("vwma" + period, "VWMA" + period, vwma(input, period), colors[i])));
       if (kind === "chipCost") for (const [i, key] of settings.chipLines.entries()) overlays.push({
         ...series("chipCost" + key, (settings.chipSource === "local" ? "筹码估算" : "筹码") + chipLines[key], chips.map(row => finite(row?.[key]) ? row[key] : null),
           colors[i]),
@@ -994,29 +1007,36 @@
         unique(p.gmma.long).forEach((period, i) => overlays.push({ ...series("gmmaLong" + period, "顾比长" + period, ema(closes, period), colors[i]), dash: "5,3" }));
       }
       if (kind === "regression") {
-        const periods = unique([p.regression.period, p.regression.period2]).sort((a, b) => a - b);
-        periods.forEach((period, i) => overlays.push(series(period === p.regression.period ? "regression" : "regression2", "回归" + period, regression(closes, period), colors[i])));
+        parameters.regressionLines(settings, p).forEach((row, i) => overlays.push(series(row.index ? "regression2" : "regression", "回归" + row.period + " · " + parameters.priceNames[row.source], regression(parameters.priceValues(bars, settings, "regression", row.role), row.period), colors[i])));
       }
       if (kind === "bbi") overlays.push(series("bbi", "BBI(" + p.bbi.periods.join("/") + ")", bbi(closes, p.bbi.periods), colors[0]));
       if (kind === "donchian") {
-        const channel = donchian(bars, p.donchian.period);
+        const channel = donchian(input, p.donchian.period);
         for (const [key, label, color] of [["middle", "DC中", colors[0]], ["upper", "DC上", colors[1]], ["lower", "DC下", colors[2]]]) overlays.push(series("donchian" + key, label + p.donchian.period, channel[key], color));
       }
       if (kind === "boll") {
         const bands = boll(closes, p.boll.period);
         for (const [key, label, color] of [["middle", "BOLL中", colors[0]], ["upper", "BOLL上", colors[1]], ["lower", "BOLL下", colors[2]]]) overlays.push(series("boll" + key, label + p.boll.period, bands[key], color));
       }
+      for (const line of overlays.slice(before)) {
+        line.priceSource = parameters.priceSummary(settings, kind);
+        if (kind !== "regression" && line.priceSource) line.label += " · " + line.priceSource;
+        line.warnings = parameters.priceRoles[kind] ? parameters.priceWarnings(bars, settings, kind) : [];
+      }
     }
     const sub = includeSub ? calculateSub(bars, settings, { times, period }) : null;
     const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
-      period === "day" ? bars : null, period, settings.openingTrends),
-      priceRecords: priceRecords(bars, settings.records, recordTimes),
+      period === "day" ? bars : null, period, settings.openingTrends, settings),
+      priceRecords: priceRecords(bars, settings.records, recordTimes, settings),
       records: !recordBars && ["week", "month", "cycle"].includes(period) ? new Map()
         : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
   }
-  function calculateSub(bars, pane, { times = dayTimes, period = "30" } = {}) {
-    const settings = normalizeSubPane({ ...pane, visible: pane.visible ?? true });
+  function calculateSub(bars, pane, { times = dayTimes, period = "30", priceSources = pane.priceSources } = {}) {
+    const settings = { ...normalizeSubPane({ ...pane, visible: pane.visible ?? true }), priceSources: parameters.normalizePriceSources(priceSources) };
+    const sourceBars = bars, kind = settings.subIndicator;
+    const warnings = parameters.priceRoles[kind] ? parameters.priceWarnings(bars, settings, kind) : [];
+    if (parameters.priceRoles[kind]) bars = parameters.priceBars(bars, settings, kind);
     const p = parameters.resolveParameters(settings, period), closes = bars.map(bar => bar.c), unique = values => [...new Set(values)];
     const series = (key, label, values, color) => ({ key, label, values, color });
     const sub = { id: settings.subIndicator, name: parameters.name(settings.subIndicator, subNames, p), unit: subUnits[settings.subIndicator], lines: [], histogram: null, histograms: [], dailyHistogram: null, references: [], bounds: null };
@@ -1068,8 +1088,8 @@
       sub.histograms = unique(p.rangeReturn.periods).map((lookback, i) => ({
         ...series("rangeReturn" + lookback, lookback + unit + "涨幅", roc(closes, lookback), colors[i]), period: lookback }));
       sub.dailyHistogram = { ...series("dailyReturn", ["week", "month", "cycle"].includes(period) ? "期末日涨跌" : "当日涨跌",
-        bars.map(bar => finite(bar.c) && bar.c > 0 && finite(bar.previousClose) && bar.previousClose > 0
-          ? (bar.c / bar.previousClose - 1) * 100 : null), "#ff4d4f") };
+        bars.map((bar, i) => { const prior = previousPrice(sourceBars[i], settings, "rangeReturn");
+          return finite(bar.c) && bar.c > 0 && finite(prior) && prior > 0 ? (bar.c / prior - 1) * 100 : null; }), "#ff4d4f") };
       sub.references = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50];
     } else if (sub.id === "dmi") {
       const values = dmi(bars, p.dmi.period);
@@ -1089,13 +1109,17 @@
     } else if (sub.id === "cmf") {
       sub.lines = [series("cmf", "CMF" + p.cmf.period, cmf(bars, p.cmf.period), colors[0])]; sub.references = [-.05, 0, .05];
     }
+    sub.priceSource = parameters.priceSummary(settings, sub.id);
+    if (parameters.priceRoles[sub.id]) sub.priceLabel = parameters.priceNames[parameters.resolvePriceSource(settings, sub.id)].replace(/价$/, "");
+    sub.warnings = warnings;
+    if (sub.priceSource) sub.name += " · " + sub.priceSource;
     sub.states = subStates(sub, bars, times);
     return sub;
   }
   const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, colorModes, candleStyleNames, candleStyleDescriptions, openingTrendNames, openingTrendModes, openingTrendOrder, classifyOpeningTrend, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
     subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub,
     calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
-    sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
+    rollingExtreme, previousPrice, sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();
