@@ -37,8 +37,17 @@
   }
   const isIndexCategory = kind => ["industryIndices", "conceptIndices"].includes(kind);
   const DEFAULT_WINDOW_DAYS = 60;
-  const TODAY = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const dateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
+  const TODAY = dateFormatter.format(new Date());
   const YEAR = TODAY.slice(0, 4);
+  let pageTitle = document.title;
+  function setPageTitle(title = pageTitle) {
+    pageTitle = title;
+    document.title = pageTitle + " · " + dateFormatter.format(new Date());
+  }
+  setPageTitle();
+  window.setInterval(() => setPageTitle(), 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setPageTitle(); });
   const app = document.getElementById("app");
   const stockList = document.getElementById("stock-list");
   const search = document.getElementById("stock-search");
@@ -1157,13 +1166,13 @@
     document.getElementById("stats-shortcuts").hidden = view !== "statistics";
     for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
     if (view === "comparison") {
-      document.title = "股票对比 · K线研究台";
+      setPageTitle("股票对比 · K线研究台");
     } else if (view === "statistics") {
-      document.title = (statisticsTab === "indicators" ? "多周期指标统计" : "全市场时段统计") + " · K线研究台";
+      setPageTitle((statisticsTab === "indicators" ? "多周期指标统计" : "全市场时段统计") + " · K线研究台");
       if (statisticsTab === "slots") marketStatistics?.activate();
     } else {
       const stock = instrumentForKey(activeKey);
-      document.title = (stock ? stock.name + " · " : "") + (view === "trading" ? "交易系统 · " : "") + chartPeriodLabel() + "K线分析";
+      setPageTitle((stock ? stock.name + " · " : "") + (view === "trading" ? "交易系统 · " : "") + chartPeriodLabel() + "K线分析");
       app.querySelector(".stock-view")?.syncVisibility?.();
     }
     syncChipCosts();
@@ -1247,7 +1256,7 @@
       chartMarkers.setDateRange(view.getDateWindow?.());
       chartMarkers.setStockContext(stock, groups.industry.filter(group => group.members.has(key)), preserveMarkerSources);
       chartStatisticsMarkers?.contextChanged(refresh);
-      if (isChartView()) document.title = stock.name + " · " + (activeView === "trading" ? "交易系统 · " : "") + chartPeriodLabel() + "K线分析";
+      if (isChartView()) setPageTitle(stock.name + " · " + (activeView === "trading" ? "交易系统 · " : "") + chartPeriodLabel() + "K线分析");
       tradingSystem?.setContext({ stock: view.stockData, period, adjustment: mode }, { runAll: activeView === "trading" && Boolean(retainedSelection && retainedSelection.key !== key) });
       indicatorStatistics?.settingsChanged();
       syncChipCosts(refresh, true);
@@ -1279,7 +1288,7 @@
         sharedWindowDays = retainedWindowDays || requestedWindows.get(timeframe) || DEFAULT_WINDOW_DAYS; adjustmentSelect.value = adjustment; fallbackPeriod.value = timeframe; syncCycleControls();
         views.set(retainedCacheKey, retainedView); if (retainedSummary) summaries.set(retainedCacheKey, retainedSummary); if (retainedState) viewStates.set(retainedCacheKey, retainedState);
         window.KlineDataStatus?.setContext({ stock: activeKey });
-        document.title = retainedView.stockData.name + " · " + (activeView === "trading" ? "交易系统 · " : "") + chartPeriodLabel() + "K线分析";
+        setPageTitle(retainedView.stockData.name + " · " + (activeView === "trading" ? "交易系统 · " : "") + chartPeriodLabel() + "K线分析");
         renderChartSettings(false); renderNavigation(); retainedView.syncVisibility?.();
         stockLoadToast.setAttribute("role", "alert"); stockLoadToast.dataset.state = "error";
         stockLoadToast.hidden = false;
@@ -1296,7 +1305,7 @@
       return false;
     } finally {
       cancelLoadingTimer(); signal.removeEventListener("abort", cancelLoadingTimer);
-      if (version === selectionVersion) { if (retainedView) for (const node of retainedView.children) node.inert = false; app.setAttribute("aria-busy", "false"); tradingSystem?.setLoading(false); mountLayoutControls(); stockComparison?.contextChanged(); stockEventMarkers?.contextChanged(refresh); if (activeView === "comparison") document.title = "股票对比 · K线研究台"; }
+      if (version === selectionVersion) { if (retainedView) for (const node of retainedView.children) node.inert = false; app.setAttribute("aria-busy", "false"); tradingSystem?.setLoading(false); mountLayoutControls(); stockComparison?.contextChanged(); stockEventMarkers?.contextChanged(refresh); if (activeView === "comparison") setPageTitle("股票对比 · K线研究台"); }
     }
   }
 
