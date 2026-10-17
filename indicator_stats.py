@@ -82,6 +82,10 @@ class IndicatorStats:
         self.workers = []
         from industry_breadth import IndustryBreadth
         self.industry_breadth = IndustryBreadth(self)
+        from list_breadth import ListBreadth
+        self.list_breadth = ListBreadth(self)
+        from industry_indices import IndustryIndices
+        self.industry_indices = IndustryIndices(self)
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
                                       ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js", "cycle_periods.py")])
 
@@ -97,6 +101,22 @@ class IndicatorStats:
             CREATE INDEX IF NOT EXISTS results_spec ON results(spec);
             CREATE TABLE IF NOT EXISTS factors (code TEXT, date TEXT, value REAL, fetched TEXT, PRIMARY KEY(code,date));
             CREATE INDEX IF NOT EXISTS factors_date_cover ON factors(date,code,value,fetched);
+            CREATE TABLE IF NOT EXISTS factor_revisions (code TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS factors_revision_insert AFTER INSERT ON factors BEGIN
+                INSERT INTO factor_revisions VALUES (NEW.code,1)
+                ON CONFLICT(code) DO UPDATE SET revision=revision+1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS factors_revision_update AFTER UPDATE ON factors
+                WHEN OLD.code IS NOT NEW.code OR OLD.date IS NOT NEW.date OR OLD.value IS NOT NEW.value BEGIN
+                INSERT INTO factor_revisions VALUES (OLD.code,1)
+                ON CONFLICT(code) DO UPDATE SET revision=revision+1;
+                INSERT INTO factor_revisions VALUES (NEW.code,1)
+                ON CONFLICT(code) DO UPDATE SET revision=revision+1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS factors_revision_delete AFTER DELETE ON factors BEGIN
+                INSERT INTO factor_revisions VALUES (OLD.code,1)
+                ON CONFLICT(code) DO UPDATE SET revision=revision+1;
+            END;
             CREATE TABLE IF NOT EXISTS factor_imports (path TEXT PRIMARY KEY, signature TEXT, dates TEXT);
             CREATE TABLE IF NOT EXISTS factor_sources (date TEXT PRIMARY KEY, signature TEXT);
             CREATE TABLE IF NOT EXISTS completed_snapshots
@@ -296,6 +316,10 @@ class IndicatorStats:
             raise DataError("统计参数必须为JSON对象。")
         if payload.get("consumer") == "industry-breadth":
             return self.industry_breadth.start(payload)
+        if payload.get("consumer") == "list-breadth":
+            return self.list_breadth.start(payload)
+        if payload.get("consumer") == "industry-index":
+            return self.industry_indices.start(payload)
         clock = self.clock()
         period, adjustment = str(payload.get("period", "day")), payload.get("adjust", "qfq")
         consumer = payload.get("consumer", "statistics")
@@ -530,12 +554,13 @@ class IndicatorStats:
                 required.setdefault(date, set()).add(stocks[key]["code"])
             if config["codes"] is not None:
                 existing = self._factors(db, stocks[key]["code"], dates)
-                if dates <= existing.keys() and (not allow_updates or dates <= {
+                if not config.get("refresh") and dates <= existing.keys() and (not allow_updates or dates <= {
                         date for date, fetched in db.execute("SELECT date,fetched FROM factors WHERE code=?", (stocks[key]["code"],))
                         if is_current(fetched)}):
                     continue
                 try:
-                    factors, meta = self.provider.factors(stocks[key]["code"], clock.year, dates, as_of=clock)
+                    factors, meta = self.provider.factors(stocks[key]["code"], clock.year, dates, as_of=clock,
+                                                          **({"refresh": True} if config.get("refresh") else {}))
                     fetched = str(meta.get("factorFetchedAt") or "") if meta.get("factorWarning") else stamp
                     with db:
                         db.execute("DELETE FROM factor_imports")
@@ -1048,6 +1073,12 @@ class IndicatorStats:
                 "rates": {state: counts[state] / denominators[state] * 100 if denominators[state] else None for state in counts}}
 
     def query(self, payload):
+        if isinstance(payload, dict) and (payload.get("consumer") == "industry-index"
+                or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "industry-index"):
+            return self.industry_indices.query(payload)
+        if isinstance(payload, dict) and (payload.get("consumer") == "list-breadth"
+                or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "list-breadth"):
+            return self.list_breadth.query(payload)
         if isinstance(payload, dict) and (payload.get("consumer") == "industry-breadth"
                 or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "industry-breadth"):
             return self.industry_breadth.query(payload)

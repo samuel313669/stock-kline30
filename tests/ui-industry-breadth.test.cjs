@@ -106,7 +106,9 @@ test('whole history summaries stay available and cached while Top, cursor, windo
   await waitFor(() => ready(ui));
   const group = () => ui.$('[data-tooltip-sub-pane="2"]');
   const original = group().summarySub.overallStatistics;
-  assert.equal(ui.$('[data-tooltip-sub-pane="4"]').summarySub.overallStatistics, original);
+  const duplicate = ui.$('[data-tooltip-sub-pane="4"]').summarySub.overallStatistics;
+  assert.deepEqual(duplicate, original);
+  assert.notEqual(duplicate, original, 'whole-history caches are isolated by pane number');
   assert.ok(group().querySelector('[data-change-summary="整体"]'));
   assert.ok(group().querySelector('[data-top-disabled]'));
   const mode = ui.$('.change-amplitude-top-mode'); mode.value = 'both'; mode.dispatchEvent(new ui.window.Event('change', { bubbles: true }));
@@ -115,6 +117,7 @@ test('whole history summaries stay available and cached while Top, cursor, windo
   await frame(ui);
   ui.$('.range-preset[data-days="5"]').click(); await frame(ui);
   assert.equal(group().summarySub.overallStatistics, original);
+  assert.equal(ui.$('[data-tooltip-sub-pane="4"]').summarySub.overallStatistics, duplicate);
   const sub = group().summarySub;
   assert.equal(sub.topStatistics.count, sub.histogram.filter(Number.isFinite).length);
   assert.equal(sub.topStatistics.segments.up.reduce((n, row) => n + row.count, 0), sub.topStatistics.up.count);

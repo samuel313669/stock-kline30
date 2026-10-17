@@ -95,7 +95,7 @@ test('invalid thresholds preserve the last applied values, clear resets both, an
   assert.equal($('[data-change-amplitude-threshold="change"]').value, '10');
   assert.equal($('[data-change-amplitude-threshold="amplitude"]').value, '20');
   $('.sub-parameter-edit').click();
-  await waitFor(() => window.document.activeElement === $('[data-change-amplitude-threshold="change"]'));
+  await waitFor(() => window.document.activeElement === $('.change-amplitude-periods'));
   $('.main-indicator-button[data-main-mode="sma"]').click();
   await waitFor(() => $('.indicator-periods'));
   $('.indicator-periods').value = '3,6';
@@ -150,7 +150,7 @@ test('fully filtered windows and missing baselines show distinct messages and ra
   await choose(missing.$);
   assert.match(missing.$('[data-sub-empty="changeAmplitude"]').textContent, /前收或行情缺失/);
   cursor(missing, 0);
-  assert.match(missing.$('[data-sub-reading="amplitude"]').textContent, /—（前收或行情缺失）/);
+  assert.match(missing.$('[data-sub-reading="amplitude"]').textContent, /—（历史不足1日、前收或行情缺失）/);
   assert.doesNotMatch(missing.$('.chart-svg').innerHTML, /NaN|Infinity/);
   assert.deepEqual(ui.errors, []); assert.deepEqual(missing.errors, []);
 });

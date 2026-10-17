@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from factor_cache import import_factor_files
+from factor_cache import historical_factor_fingerprints, import_factor_files
 from runtime_support import file_fingerprints
 
 
@@ -34,6 +34,26 @@ class FactorImportTests(unittest.TestCase):
 
     def values(self):
         return dict(self.db.execute('SELECT date,value FROM factors'))
+
+    def test_historical_dependencies_scan_once_and_track_additions_updates_and_removal(self):
+        old = self.directory / '000001.SZ-2010.json'
+        old.write_text('old', encoding='utf-8')
+        unrelated = self.directory / '000002.SZ-2026.json'
+        unrelated.write_text('unrelated', encoding='utf-8')
+        import os
+        scandir = os.scandir
+        with patch('factor_cache.os.scandir', wraps=scandir) as scans:
+            first = historical_factor_fingerprints(self.directory, ['000001.SZ', '000003.SZ'])
+        self.assertEqual(scans.call_count, 1)
+        self.assertEqual(set(first), {str(old), str(self.path)})
+        old.write_text('updated content', encoding='utf-8')
+        created = self.directory / '000003.SZ-2009.json'
+        created.write_text('new', encoding='utf-8')
+        self.path.unlink()
+        second = historical_factor_fingerprints(self.directory, ['000001.SZ', '000003.SZ'])
+        self.assertNotEqual(first[str(old)], second[str(old)])
+        self.assertEqual(set(second), {str(old), str(created)})
+        self.assertEqual(historical_factor_fingerprints(self.directory / 'missing', ['000001.SZ']), {})
 
     def test_unchanged_imports_skip_parsing_and_writes_after_reopening_database(self):
         self.run_import()

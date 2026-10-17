@@ -36,7 +36,7 @@ async function toggle(ui, value, sidebar = false) {
 }
 const layers = ui => [...ui.window.document.querySelectorAll('[data-background-layer]')];
 function assertVisibility(ui, visible) {
-  assert.ok(layers(ui).length >= 3);
+  assert.ok(layers(ui).length >= 2);
   for (const layer of layers(ui)) {
     assert.equal(layer.getAttribute('display'), visible ? 'inline' : 'none');
     assert.equal(layer.getAttribute('aria-hidden'), String(!visible));
@@ -44,11 +44,11 @@ function assertVisibility(ui, visible) {
   assert.equal(ui.$('[data-chart-backgrounds]').getAttribute('aria-pressed'), String(visible));
   assert.equal(ui.$('[data-chart-backgrounds]').textContent, '背景色块：' + (visible ? '开' : '关'));
   assert.equal(ui.$('.chart-background-enabled').checked, visible);
-  assert.equal(ui.$('.gap-up-dot').parentElement.hidden, !visible);
-  assert.equal(ui.$('.gap-down-dot').parentElement.hidden, !visible);
+  assert.equal(ui.$('.gap-up-dot').parentElement.hidden, false);
+  assert.equal(ui.$('.gap-down-dot').parentElement.hidden, false);
 }
 
-test('master switch hides all background blocks and labels together without changing data, calculations, geometry or gap selection', async t => {
+test('background switch hides record and signal blocks while keeping independent gaps without changing data, calculations, geometry or gap selection', async t => {
   const ui = setup(t, fixture, null, storage()), { $, window } = ui;
   await ready(ui);
   $('.stock-view').setDateWindow(20, 20); await waitFor(() => $('.zoom-size').textContent.startsWith('20 /'));
@@ -85,7 +85,7 @@ test('master switch hides all background blocks and labels together without chan
   }
   assert.deepEqual(calculations, { main: 0, sub: 0 }); assert.equal(ui.requests.length, requests);
   const svgChildren = [...$('.chart-svg').children];
-  assert.ok(svgChildren.indexOf($('[data-background-layer="gaps"]')) < svgChildren.indexOf(candle), 'gaps remain behind candles');
+  assert.ok(svgChildren.indexOf($('[data-gap-layer="gaps"]')) < svgChildren.indexOf(candle), 'gaps remain behind candles');
   assert.deepEqual(ui.errors, []);
 });
 
@@ -106,7 +106,7 @@ test('background switch persists in browser and schemes, restores old schemes to
   assert.equal($('.record-enabled').checked, false); assert.equal($('.chart-background-enabled').checked, false);
   await toggle(ui, true); assert.equal($('.record-enabled').checked, false); assert.equal($('.record-legend').hidden, true);
   await waitFor(() => !$('.chart-svg [data-record-type]'));
-  assert.equal($('[data-background-layer="gaps"]').getAttribute('display'), 'inline');
+  assert.equal($('[data-gap-layer="gaps"]').getAttribute('display'), 'inline');
   $('.indicator-reset').click(); await waitFor(() => $('.record-enabled').checked && $('.chart-svg [data-record-type]'));
   assertVisibility(ui, true);
   delete scheme.settings.chart.indicators.showBackgroundBlocks;

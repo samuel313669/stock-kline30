@@ -27,6 +27,7 @@ MINUTE_PERIODS = (5, 15, 30, 60, 120)
 CHART_PERIODS = {str(value) for value in MINUTE_PERIODS} | {"day", "week", "month"}
 MAX_DAILY_HISTORY = 3840
 BACKFILL_COOLDOWN = dt.timedelta(minutes=5)
+FACTOR_PAGE_SIZE = 6000
 
 
 class DataError(Exception):
@@ -275,22 +276,36 @@ class MarketData:
                 try:
                     import tushare as ts
                     # Include the prior-year close used by the first daily return.
-                    start_date = min([f"{year}-01-01", *dates, *factors]).replace("-", "")
-                    with self.network_gate.request():
-                        table = ts.pro_api(token, timeout=20).adj_factor(
-                            ts_code=code, start_date=start_date, end_date=clock.strftime("%Y%m%d"),
-                            fields="ts_code,trade_date,adj_factor")
+                    start_date = min([f"{year}-01-01", *dates, *factors])
+                    end_date = clock.date().isoformat()
+                    client = ts.pro_api(token, timeout=20)
                     downloaded = {}
-                    for row in table.to_dict("records"):
-                        day, value = str(row["trade_date"]), row["adj_factor"]
-                        date = f"{day[:4]}-{day[4:6]}-{day[6:]}"
-                        if (row.get("ts_code") != code or not re.fullmatch(r"\d{8}", day)
-                                or not valid_factor(date, value) or date > clock.date().isoformat()
-                                or (date in downloaded and downloaded[date] != value)):
-                            raise DataError("Tushare 返回了无效的复权因子。")
-                        downloaded[date] = float(value)
-                    if not set(dates) <= downloaded.keys():
-                        raise DataError("Tushare 返回的复权因子未覆盖全部行情日期；可切换不复权查看。")
+                    while True:
+                        with self.network_gate.request():
+                            table = client.adj_factor(
+                                ts_code=code, start_date=start_date.replace("-", ""),
+                                end_date=end_date.replace("-", ""), fields="ts_code,trade_date,adj_factor")
+                        records = table.to_dict("records")
+                        page_dates = []
+                        for row in records:
+                            day, value = str(row["trade_date"]), row["adj_factor"]
+                            date = f"{day[:4]}-{day[4:6]}-{day[6:]}"
+                            if (row.get("ts_code") != code or not re.fullmatch(r"\d{8}", day)
+                                    or not valid_factor(date, value) or date > end_date
+                                    or (date in downloaded and downloaded[date] != value)):
+                                raise DataError("Tushare 返回了无效的复权因子。")
+                            downloaded[date] = float(value)
+                            page_dates.append(date)
+                        if len(records) < FACTOR_PAGE_SIZE or min(page_dates) <= start_date:
+                            break
+                        # A capped response omits older records. Move the upper
+                        # bound strictly backwards, independent of response order.
+                        end_date = (dt.date.fromisoformat(min(page_dates)) - dt.timedelta(days=1)).isoformat()
+                    missing = sorted(set(dates) - downloaded.keys())
+                    if missing:
+                        sample = "、".join(missing[:3])
+                        raise DataError(f"Tushare 返回的复权因子未覆盖全部行情日期：{code} 缺少 {len(missing)} 个交易日（{sample}"
+                                        + ("等" if len(missing) > 3 else "") + "）；可切换不复权查看。")
                     factors = {**factors, **downloaded}
                     stamp = local_time(as_of or now()).isoformat(timespec="seconds")
                     payload.update(fetchedAt=stamp, fetchedDate=stamp[:10], factors=factors)
@@ -407,7 +422,7 @@ class MarketData:
         since_date = dt.date(int(since) // 10000, int(since) // 100 % 100, int(since) % 100)
         return parse_daily(tail, cutoff, since=since_date)[-history_days - 1:]
 
-    def _daily_rows(self, stock, as_of, history_days=None, *, all_history=False, since=None):
+    def _daily_rows(self, stock, as_of, history_days=None, *, all_history=False, since=None, skip_invalid=False):
         from board_indices import parse_daily
         path = self.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{stock['key']}.day"
         before = path.stat()
@@ -415,7 +430,7 @@ class MarketData:
         try:
             blob = path.read_bytes()
             daily = self._parse_daily_history(blob, cutoff, history_days) if history_days is not None else parse_daily(
-                blob, cutoff, since=since if since is not None else None if all_history else dt.date(as_of.year, 1, 1))
+                blob, cutoff, since=since if since is not None else None if all_history else dt.date(as_of.year, 1, 1), skip_invalid=skip_invalid)
         except DataError as exc:
             raise DataError(str(exc).replace("指数", "个股")) from None
         after = path.stat()

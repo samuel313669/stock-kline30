@@ -32,6 +32,7 @@
   <script src="indicator-parameters.js" defer></script>
   <script src="chart-indicators.js" defer></script>
   <script src="industry-breadth.js" defer></script>
+  <script src="list-breadth.js" defer></script>
   <script src="indicator-parameter-editor.js" defer></script>
   <script src="indicator-stats-core.js" defer></script>
   <script src="indicator-statistics.js" defer></script>
@@ -43,6 +44,7 @@
   <script src="stock-comparison.js" defer></script>
   <script src="comparison-filter.js" defer></script>
   <script src="stock-event-markers.js" defer></script>
+  <script src="custom-time-markers.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -51,16 +53,31 @@
       <button class="btn sidebar-close" data-close-sidebar="left" type="button" aria-label="关闭股票导航">关闭 ×</button>
       <div class="nav-heading"><h2>股票</h2><span id="stock-count" class="badge">—</span></div>
       <label class="search-label" for="stock-search">搜索股票</label>
-      <input id="stock-search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" title="全市场搜索，不受分类和沪深北筛选限制；支持拼音全拼和首字母，如 pinganyinhang / payh；↑/↓切换股票并保留搜索词，回车确认当前股票（不在结果中时选择第一只）后清空搜索、收起列表，恢复原筛选第一页" autocomplete="off" aria-keyshortcuts="/ ArrowUp ArrowDown Enter Escape" aria-describedby="stock-search-status" disabled>
+      <input id="stock-search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" title="全局搜索股票、大盘指数、行业指数、概念指数及等权／中位数合成行业指数，不受分类、自选组和沪深北筛选限制；支持拼音全拼和首字母，如 pinganyinhang / payh；↑/↓切换股票并保留搜索词，回车确认当前股票（不在结果中时选择第一只）后清空搜索、收起列表，恢复原筛选第一页" autocomplete="off" aria-keyshortcuts="/ ArrowUp ArrowDown Enter Escape" aria-describedby="stock-search-status" disabled>
       <p id="stock-search-status" class="stock-search-status section-note" role="status" hidden></p>
-      <div class="category-tabs" role="group" aria-label="股票分类">
-        <button type="button" data-category="all" aria-pressed="true">全部</button><button type="button" data-category="favorites" aria-pressed="false">自选 <span id="favorites-count">0</span></button><button type="button" data-category="industry" aria-pressed="false">行业</button><button type="button" data-category="concept" aria-pressed="false">概念</button><button type="button" data-category="board" aria-pressed="false">板块</button><button type="button" data-category="style" aria-pressed="false">风格</button><button type="button" data-category="industryIndices" aria-pressed="false">行业指数</button><button type="button" data-category="conceptIndices" aria-pressed="false">概念指数</button>
+      <button id="retry-search-indices" class="text-button" type="button" hidden>重试读取指数目录</button>
+      <div class="stock-navigation-tabs" role="tablist" aria-label="股票导航选项卡" aria-keyshortcuts="Alt+L Alt+Shift+L" title="Alt+L循环切换列表分类，Alt+Shift+L反向切换">
+        <button id="stock-favorites-tab" type="button" role="tab" data-navigation-tab="favorites" data-category="favorites" aria-selected="false" aria-pressed="false" aria-controls="stock-favorites-panel" tabindex="-1">自选 <span id="favorites-count">0</span></button><button id="stock-other-tab" type="button" role="tab" data-navigation-tab="other" aria-selected="true" aria-controls="stock-other-panel" tabindex="0">其他</button>
       </div>
-      <div id="industry-index-controls" hidden><p id="industry-index-status" class="section-note" role="status"></p><button id="reload-industry-indices" class="text-button" type="button">刷新行业指数</button></div>
+      <section id="stock-favorites-panel" class="stock-navigation-panel" role="tabpanel" aria-labelledby="stock-favorites-tab" tabindex="0" hidden>
+        <div class="favorite-group-controls"><label for="favorite-group">自选组</label><select id="favorite-group" aria-label="当前自选组" aria-keyshortcuts="Alt+G Alt+Shift+G" title="Alt+G切换下一自选组，Alt+Shift+G反向切换；编辑下拉框时暂停快捷键"></select><button id="manage-favorites" class="btn" type="button" aria-haspopup="dialog" aria-controls="favorite-manager-dialog">管理 / 批量添加</button></div>
+      </section>
+      <section id="stock-other-panel" class="stock-navigation-panel" role="tabpanel" aria-labelledby="stock-other-tab" tabindex="0">
+      <div class="category-tabs" role="group" aria-label="股票分类">
+        <button type="button" data-category="all" aria-pressed="true">全部</button><button type="button" data-category="industry" aria-pressed="false">行业</button><button type="button" data-category="concept" aria-pressed="false">概念</button><button type="button" data-category="board" aria-pressed="false">板块</button><button type="button" data-category="style" aria-pressed="false">风格</button><button type="button" data-category="marketIndices" aria-pressed="false">大盘指数</button><button type="button" data-category="industryIndices" aria-pressed="false">行业指数</button><button type="button" data-category="conceptIndices" aria-pressed="false">概念指数</button>
+      </div>
+      <div id="industry-index-controls" hidden>
+        <div id="industry-index-settings" hidden>
+          <label>指数类型<select id="industry-index-type"><option value="original">原始</option><option value="equal">行业等权</option><option value="median">行业中位数</option></select></label>
+          <div id="industry-baseline-controls" hidden><label>统一基准日期<input id="industry-baseline-date" type="date"></label><button id="apply-industry-baseline" class="btn" type="button">应用</button><p id="industry-baseline-status" class="section-note" role="status"></p></div>
+        </div>
+        <p id="industry-index-status" class="section-note" role="status"></p><p id="industry-task-status" class="section-note" role="status" hidden></p><button id="cancel-industry-task" class="text-button" type="button" hidden>取消计算</button><button id="reload-industry-indices" class="text-button" type="button">刷新行业指数</button>
+      </div>
       <section id="group-panel" class="group-panel" aria-label="分类筛选" hidden>
         <div id="group-picker"><label id="group-label" for="stock-group">选择分类</label><input id="group-search" type="search" aria-label="搜索分类名称" placeholder="搜索分类名称" autocomplete="off"><select id="stock-group" disabled><option value="">正在读取分类…</option></select></div>
         <p id="group-note" class="section-note" role="status"></p>
         <div class="group-actions"><button id="import-watchlist" type="button" class="btn" hidden>导入通达信自选</button><button id="reload-groups" type="button" class="btn">刷新分类</button></div>
+      </section>
       </section>
       <div class="market-tabs" role="group" aria-label="筛选交易市场"><button type="button" data-market="all" aria-pressed="true">全部</button><button type="button" data-market="sh" aria-pressed="false">沪市</button><button type="button" data-market="sz" aria-pressed="false">深市</button><button type="button" data-market="bj" aria-pressed="false">北市</button></div>
       <div class="list-filter-summary"><p id="market-counts" class="section-note"></p><button id="clear-list-filters" class="text-button" type="button">清除筛选</button></div>
@@ -95,14 +112,17 @@
         </div>
         <aside id="chart-tools" class="workspace-tools" aria-label="图表设置与筛选">
           <button class="btn sidebar-close" data-close-sidebar="right" type="button" aria-label="关闭图表设置">关闭 ×</button>
-          <div class="tool-tabs" role="tablist" aria-label="图表工具"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" aria-selected="true" aria-controls="primary-tools">图表</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">标记</button><button class="btn" id="tool-tab-information" type="button" role="tab" data-tool-tab="information" aria-selected="false" aria-controls="chart-information" tabindex="-1">图表信息</button></div>
+          <div class="tool-tabs" role="tablist" aria-label="图表工具"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" aria-selected="true" aria-controls="primary-tools">图表</button><button class="btn" id="tool-tab-sub-indicators" type="button" role="tab" data-tool-tab="subIndicators" aria-label="副图指标配置" aria-selected="false" aria-controls="sub-indicator-tools" tabindex="-1">副图</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">标记</button><button class="btn" id="tool-tab-information" type="button" role="tab" data-tool-tab="information" aria-selected="false" aria-controls="chart-information" tabindex="-1">图表信息</button></div>
+          <div id="chart-setting-panels">
           <div id="primary-tools" role="tabpanel" aria-labelledby="tool-tab-primary">
           <div class="data-toolbar"><div><label for="adjustment">复权</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="favorite-current" type="button" class="btn" aria-pressed="false" disabled>☆ 自选</button></div><button id="resume-chart-shortcuts" class="text-button" type="button" aria-controls="app" title="启用快捷键并返回图表">键盘控制：已开启</button></div>
-          <section id="chart-indicators" class="chart-settings" aria-label="图表指标与配色"></section>
-          <section id="comparison-help" class="comparison-help" hidden><h3>列表对象同图对比</h3><p class="section-note">比较左侧筛选范围的全部对象，包含所有分页，可混合加入股票、行业指数和概念指数。切换筛选保留手动加入对象；起点缺行情或复权因子不足会在覆盖明细中说明。</p><p class="section-note">点击“股票列表”或按 / 展开列表并搜索，再按 / 收起。全屏内打开列表会退出全屏。</p><p class="section-note">覆盖明细跟随光标日期，点击固定时点，Esc恢复窗口末点。未来1、3、5、10、20日按基准收盘至后续交易日收盘计算，缺数据留空。</p><p class="section-note">Shift＋滚轮或左右拖动平移；Ctrl＋滚轮或手机双指缩放。滚轮停止后更新日期窗口，双击放大或还原整个图表；“全区间”恢复全部行情。</p><p class="section-note">左右键移动光标，Shift＋左右键平移，上下键或＋／－键缩放。周期、预设、滑块及前后移动按钮与行情分析同步。</p><p class="section-note">“标记设置”配置指数、行业和统计标记。“图表信息”显示所选对象的开高低收、成交量和涨跌幅；悬停查看，点击或左右键固定，Esc取消固定。</p></section>
+          <section id="chart-indicators" class="chart-settings" aria-label="主图指标与配色"></section>
+          <section id="comparison-help" class="comparison-help" hidden><h3>列表对象同图对比</h3><p class="section-note">比较左侧筛选范围的全部对象，包含所有分页，可混合加入股票、大盘指数、行业指数和概念指数。切换筛选保留手动加入对象；起点缺行情或复权因子不足会在覆盖明细中说明。</p><p class="section-note">点击“股票列表”或按 / 展开列表并搜索，再按 / 收起。全屏内打开列表会退出全屏。</p><p class="section-note">覆盖明细跟随光标日期，点击固定时点，Esc恢复窗口末点。未来1、3、5、10、20日按基准收盘至后续交易日收盘计算，缺数据留空。</p><p class="section-note">Shift＋滚轮或左右拖动平移；Ctrl＋滚轮或手机双指缩放。滚轮停止后更新日期窗口，双击放大或还原整个图表；“全区间”恢复全部行情。</p><p class="section-note">左右键移动光标，Shift＋左右键平移，上下键或＋／－键缩放。周期、预设、滑块及前后移动按钮与行情分析同步。</p><p class="section-note">“标记设置”配置指数、行业和统计标记。“图表信息”显示所选对象的开高低收、成交量和涨跌幅；悬停查看，点击或左右键固定，Esc取消固定。</p></section>
           <section id="trading-settings" class="panel" aria-label="交易策略配置" hidden></section>
           <details class="panel research-panel"><summary>研究方案</summary><section id="research-tools" class="research-toolbar" aria-label="研究方案"></section></details>
           <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
+          </div>
+          <section id="sub-indicator-tools" class="chart-settings" role="tabpanel" aria-labelledby="tool-tab-sub-indicators" hidden></section>
           </div>
           <section id="chart-reference-markers" class="panel reference-markers" role="tabpanel" aria-labelledby="tool-tab-references" aria-label="参考事件、个股公告与统计信息标记" hidden></section>
           <section id="chart-information" role="tabpanel" aria-labelledby="tool-tab-information" hidden><p class="section-note chart-information-empty">行情加载后，可在这里查看统计信息和K线详情。</p></section>
@@ -114,7 +134,7 @@
   <dialog id="comparison-add-dialog" aria-labelledby="comparison-add-title" aria-describedby="comparison-add-note">
     <div class="section-heading"><h3 id="comparison-add-title">添加对比对象</h3><button id="comparison-add-close" type="button" class="btn">完成</button></div>
     <p id="comparison-add-note" class="section-note">当前列表全部参与；手动加入的对象在切换列表后保留。“保留对比”可保留当前列表中的对象。</p>
-    <div class="comparison-picker-controls"><label>对象类型<select id="comparison-add-type"><option value="industryIndices">行业指数</option><option value="conceptIndices">概念指数</option><option value="stocks">股票</option></select></label><label>搜索<input id="comparison-add-search" type="search" placeholder="名称 / 代码 / 拼音" autocomplete="off"></label></div>
+    <div class="comparison-picker-controls"><label>对象类型<select id="comparison-add-type"><option value="industryIndices">行业指数</option><option value="conceptIndices">概念指数</option><option value="marketIndices">大盘指数</option><option value="stocks">股票</option></select></label><label id="comparison-industry-type-label">行业指数类型<select id="comparison-industry-type"><option value="original">原始</option><option value="equal">行业等权</option><option value="median">行业中位数</option></select></label><label>搜索<input id="comparison-add-search" type="search" placeholder="名称 / 代码 / 拼音" autocomplete="off"></label></div>
     <div class="comparison-picker-status"><p id="comparison-add-status" class="section-note" role="status" aria-live="polite"></p><button id="comparison-add-refresh" type="button" class="text-button">刷新指数目录</button></div>
     <div id="comparison-add-results"></div>
     <div class="comparison-pagination"><button id="comparison-add-prev" type="button" class="btn">上一页</button><button id="comparison-add-next" type="button" class="btn">下一页</button></div>
@@ -161,6 +181,7 @@
         <div><dt><kbd>C</kbd></dt><dd>循环K线配色</dd></div>
         <div><dt><kbd>Shift</kbd> + <kbd>M</kbd> / <kbd>I</kbd> / <kbd>C</kbd></dt><dd>反向循环对应指标或配色</dd></div>
         <div><dt><kbd>E</kbd></dt><dd>展开右侧设置并编辑当前周期的指标参数；Enter应用，Esc退出编辑</dd></div>
+        <div><dt><kbd>Alt</kbd> + <kbd>S</kbd></dt><dd>编辑当前副图的参数；Enter应用，Esc退出并保留草稿，策略图也可使用</dd></div>
         <div><dt><kbd>B</kbd> / <kbd>Shift</kbd> + <kbd>B</kbd></dt><dd>当前编辑副图切到区间涨幅 / 成交量并显示，保留参数及主图叠加</dd></div>
         <div><dt><kbd>P</kbd> / <kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>向后 / 向前切换窗口分析：每日涨跌、价格缺口、时段统计</dd></div>
         <div><dt><kbd>D</kbd></dt><dd>显示 / 隐藏日背景</dd></div>
@@ -168,6 +189,8 @@
       </dl><p class="section-note">主图循环按单指标选择；多指标组合可在右侧配置。窄屏参数面板按Esc关闭，保留未应用的输入。</p></section>
       <section><h3>侧栏、视图与帮助</h3><dl class="shortcut-list">
         <div><dt><kbd>L</kbd> / <kbd>S</kbd></dt><dd>开关左侧股票栏 / 右侧设置栏</dd></div>
+        <div><dt><kbd>Alt</kbd> + <kbd>L</kbd></dt><dd>循环切换列表分类；加Shift反向，顺序为自选、全部、行业、概念、板块、风格及三类指数</dd></div>
+        <div><dt><kbd>Alt</kbd> + <kbd>G</kbd></dt><dd>切换下一自选组并进入自选列表；加Shift切上一组，1—9组循环</dd></div>
         <div><dt><kbd>V</kbd></dt><dd>切换个股图表 / 全市场统计</dd></div>
         <div><dt><kbd>/</kbd></dt><dd>行情/对比/回测页展开或收起股票列表，展开后聚焦搜索；统计页搜索排名</dd></div>
         <div><dt><kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>股票搜索框聚焦时切上一只 / 下一只，保留搜索内容与焦点</dd></div>
@@ -178,5 +201,6 @@
     </div>
     <label class="shortcut-setting"><input id="shortcuts-enabled" type="checkbox" checked> 启用键盘快捷键</label>
   </dialog>
+  <dialog id="favorite-manager-dialog" class="favorite-manager-dialog" aria-labelledby="favorite-manager-title"></dialog>
 </body>
 </html>

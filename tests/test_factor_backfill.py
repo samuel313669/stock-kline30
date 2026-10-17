@@ -9,7 +9,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from market_data import CHART_PERIODS, DataError, MarketData, TZ
+from market_data import CHART_PERIODS, FACTOR_PAGE_SIZE, DataError, MarketData, TZ
 from runtime_support import NetworkGate
 from server import LocalHTTPServer, make_handler
 from test_board_indices import daily
@@ -54,6 +54,76 @@ class BackfillFixture(unittest.TestCase):
 
 
 class FactorBackfillTests(BackfillFixture):
+    def test_long_history_fetches_all_capped_pages_regardless_of_row_order(self):
+        dates = [(self.clock.date() - dt.timedelta(days=i)).isoformat() for i in range(FACTOR_PAGE_SIZE * 2 + 1)]
+        records = [{'ts_code': self.code, 'trade_date': day.replace('-', ''), 'adj_factor': i + 1.}
+                   for i, day in enumerate(dates)]
+
+        def download(**kwargs):
+            selected = [row for row in records if kwargs['start_date'] <= row['trade_date'] <= kwargs['end_date']][:FACTOR_PAGE_SIZE]
+            # Neither the first nor the last record is the page's oldest date.
+            selected = selected[len(selected) // 2:] + selected[:len(selected) // 2]
+            return types.SimpleNamespace(to_dict=lambda _: selected)
+
+        self.fetch.side_effect = download
+        result, meta = self.factors(dates=set(dates))
+        self.assertEqual(len(result), len(dates))
+        self.assertEqual(result[dates[-1]], len(dates))
+        self.assertEqual(result[dates[0]], 1.)
+        self.assertFalse(meta['factorCache'])
+        self.assertEqual(self.fetch.call_count, 3)
+        self.assertEqual([call.kwargs['end_date'] for call in self.fetch.call_args_list],
+                         [dates[0].replace('-', ''), dates[FACTOR_PAGE_SIZE].replace('-', ''),
+                          dates[FACTOR_PAGE_SIZE * 2].replace('-', '')])
+        self.assertTrue(all(call.kwargs['start_date'] == dates[-1].replace('-', '')
+                            for call in self.fetch.call_args_list))
+        self.assertEqual(self.payload()['factors'], result)
+        self.assertEqual(self.factors(self.new_provider(), dates=set(dates), refresh=True)[0], result)
+        self.assertEqual(self.fetch.call_count, 3)
+
+    def test_exact_page_limit_and_empty_tail_preserve_older_cached_factors(self):
+        self.seed({'1990-01-02': 2.})
+        records = [{'ts_code': self.code, 'trade_date': (self.clock.date() - dt.timedelta(days=i)).strftime('%Y%m%d'),
+                    'adj_factor': 4.} for i in range(FACTOR_PAGE_SIZE)]
+        self.fetch.side_effect = [types.SimpleNamespace(to_dict=lambda _: records),
+                                 types.SimpleNamespace(to_dict=lambda _: [])]
+        result, _ = self.factors()
+        self.assertEqual(len(result), FACTOR_PAGE_SIZE + 1)
+        self.assertEqual(result['1990-01-02'], 2.)
+        self.assertEqual(result[self.day], 4.)
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_later_page_failure_keeps_cache_atomic_and_failure_cooldown(self):
+        self.seed({'2024-12-31': 1.})
+        self.fetch.side_effect = [types.SimpleNamespace(to_dict=lambda _: self.records),
+                                 RuntimeError('backfill-secret older page unavailable')]
+        with patch('market_data.FACTOR_PAGE_SIZE', 1):
+            with self.assertRaisesRegex(DataError, 'older page unavailable'):
+                self.factors(dates={self.day, '2025-12-31'})
+        self.assertEqual(self.payload()['factors'], {'2024-12-31': 1.})
+        self.assertNotIn('backfill-secret', self.cache.read_text(encoding='utf-8'))
+        with self.assertRaisesRegex(DataError, '冷却5分钟'):
+            self.factors(self.new_provider(), dates={self.day, '2025-12-31'})
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_page_ignoring_its_end_date_fails_without_looping_or_publishing(self):
+        self.seed({'2024-12-31': 1.})
+        with patch('market_data.FACTOR_PAGE_SIZE', 1):
+            with self.assertRaisesRegex(DataError, '无效的复权因子'):
+                self.factors(dates={self.day, '2025-12-31'})
+        self.assertEqual(self.fetch.call_count, 2)
+        self.assertEqual(self.payload()['factors'], {'2024-12-31': 1.})
+
+    def test_invalid_factor_in_later_page_does_not_publish_earlier_page(self):
+        self.seed({'2024-12-31': 1.})
+        invalid = [{'ts_code': self.code, 'trade_date': '20251231', 'adj_factor': 0.}]
+        self.fetch.side_effect = [types.SimpleNamespace(to_dict=lambda _: self.records),
+                                 types.SimpleNamespace(to_dict=lambda _: invalid)]
+        with patch('market_data.FACTOR_PAGE_SIZE', 1):
+            with self.assertRaisesRegex(DataError, '无效的复权因子'):
+                self.factors(dates={self.day, '2025-12-31'})
+        self.assertEqual(self.payload()['factors'], {'2024-12-31': 1.})
+
     def test_missing_cache_before_18_is_filled_and_complete_cache_never_requests_again(self):
         result, meta = self.factors()
         self.assertEqual(result, {self.day: 4.})
@@ -174,7 +244,7 @@ class FactorBackfillTests(BackfillFixture):
 
     def test_incomplete_response_keeps_history_and_cannot_satisfy_required_dates(self):
         self.seed({'2024-12-31': 1., self.day: 2.})
-        with self.assertRaisesRegex(DataError, '未覆盖全部行情日期'):
+        with self.assertRaisesRegex(DataError, '未覆盖全部行情日期：600900.SH 缺少 1 个交易日（2025-12-31）'):
             self.factors(dates={self.day, '2025-12-31'})
         self.assertEqual(self.payload()['factors'], {'2024-12-31': 1., self.day: 2.})
         self.assertNotIn('attemptedAt', self.payload())
@@ -328,6 +398,25 @@ class StockBackfillTests(BackfillFixture):
                     else:
                         expected_start = '20260101' if period.isdigit() else '20251231'
                         self.assertEqual(self.fetch.call_args.kwargs['start_date'], expected_start)
+
+    def test_week_and_month_charts_use_complete_paged_history_and_adjusted_baselines(self):
+        def download(**kwargs):
+            selected = [row for row in reversed(self.all_records)
+                        if kwargs['start_date'] <= row['trade_date'] <= kwargs['end_date']][:2]
+            return types.SimpleNamespace(to_dict=lambda _: selected)
+
+        self.fetch.side_effect = download
+        with patch('market_data.FACTOR_PAGE_SIZE', 2):
+            for period in ('week', 'month'):
+                for adjustment in ('qfq', 'hfq'):
+                    with self.subTest(period=period, adjustment=adjustment):
+                        self.cache.unlink(missing_ok=True)
+                        self.fetch.reset_mock()
+                        result = self.stock_data(period=period, adjustment=adjustment)
+                        self.assertEqual(self.fetch.call_count, 2)
+                        self.assertEqual(len(self.payload()['factors']), 4)
+                        self.assertEqual(result['bars'][-1][5], 10. if adjustment == 'qfq' else 40.)
+                        self.assertEqual(result['previousCloses'][self.day]['close'], 10. if adjustment == 'qfq' else 40.)
 
     def test_switching_minute_daily_adjustments_and_evening_update_keeps_history(self):
         self.records = self.all_records[-2:]

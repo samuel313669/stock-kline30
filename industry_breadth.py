@@ -5,7 +5,6 @@ from decimal import Decimal
 import copy
 import datetime as dt
 import math
-from pathlib import Path
 import threading
 import uuid
 
@@ -127,8 +126,8 @@ class IndustryBreadth:
         # Include older-year factor files when available; long charts span years.
         directory = getattr(owner.provider, "cache_dir", None)
         if directory and config["adjust"] != "none":
-            for stock in stocks.values():
-                factors.update(file_fingerprints(str(path) for path in Path(directory).glob(stock["code"] + "-*.json")))
+            from factor_cache import historical_factor_fingerprints
+            factors.update(historical_factor_fingerprints(directory, (stock["code"] for stock in stocks.values())))
         return {"id": industry["id"], "name": industry["name"], "codes": sorted(stocks)}, stocks, prices, factors
 
     @staticmethod

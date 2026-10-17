@@ -42,7 +42,7 @@
     indexTrend: { label: "大盘与行业 · 日线EMA", reference: true, fields: { fast: field("快周期", 20), slow: field("慢周期", 60) } },
     frameTrend: { label: "高一级周期 · EMA", reference: true, fields: { fast: field("快周期", 20), slow: field("慢周期", 60) } }
   };
-  const groupFor = kind => ["sma", "ema", "wma", "hma", "dema", "tema"].includes(kind) ? "ma" : Object.hasOwn(definitions, kind) ? kind : null;
+  const groupFor = kind => kind === "listMacd" ? "macd" : ["sma", "ema", "wma", "hma", "dema", "tema"].includes(kind) ? "ma" : Object.hasOwn(definitions, kind) ? kind : null;
   const defaults = () => Object.fromEntries(Object.entries(definitions).map(([group, info]) => [group,
     Object.fromEntries(Object.entries(info.fields).map(([key, info]) => [key, Array.isArray(info.value) ? [...info.value] : info.value]))]));
   function normalizeGroup(group, value, maximum) {

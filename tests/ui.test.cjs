@@ -421,8 +421,8 @@ test('indicator and analysis shortcuts open hidden settings, retain drafts, swit
   press('Escape', $('.indicator-periods')); assert.equal($('#chart-tools').hidden, true);
   assert.deepEqual(settings().periodOverrides, before.periodOverrides);
   $('.main-indicator-button[data-main-mode="none"]').click();
-  press('e'); assert.equal(window.document.activeElement, $('[data-parameter-group="volume"]'));
-  press('Escape', $('[data-parameter-group="volume"]'));
+  press('e'); assert.equal(window.document.activeElement, $('.main-indicator-select'));
+  press('Escape', $('.main-indicator-select'));
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(ui.errors, []);
 });
@@ -882,7 +882,7 @@ test('daily indicator parameters, isolated timeframe drafts and overrides surviv
      $(`.chart-period-button[data-period="${period}"]`).click();
     await waitFor(() => $('.chart-period-button[aria-pressed="true"]')?.dataset.period === period && $('#app').getAttribute('aria-busy') === 'false');
   };
-  assert.equal($('.parameter-empty').hidden, true);
+  assert.equal($('.sub-parameter-editor .parameter-empty').hidden, true);
   assert.ok($('[data-parameter-group="volume"]'));
   $('.main-indicator-button[data-main-mode="sma"]').click();
   $('.sub-indicator-button[data-sub-mode="macd"]').click();

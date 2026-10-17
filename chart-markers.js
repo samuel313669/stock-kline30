@@ -224,7 +224,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     try {
       const result = await request("/api/board-indices");
       if (!Array.isArray(result.indices)) throw new Error("参考指数目录无效。");
-      boards = result.indices;
+      boards = result.indices.filter(board => !board.synthetic);
       const valid = new Set(boards.map(board => board.id));
       if (stockContext && automaticSources) settings.boardIds = stockBoardIds();
       else if (settings.boardIds === null) settings.boardIds = [];

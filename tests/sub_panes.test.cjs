@@ -3,6 +3,23 @@ const assert = require('node:assert/strict');
 const indicators = require('../chart-indicators.js');
 const parameters = require('../indicator-parameters.js');
 
+test('list price settings migrate with independent defaults and survive pane serialization', () => {
+  const legacy = indicators.defaults();
+  for (const pane of legacy.subPanes) delete pane.listPriceStats;
+  const migrated = indicators.normalizeSettings(legacy);
+  assert.deepEqual(migrated.subPanes[2].listPriceStats, { comparisonMode: 'relative', windows: [1, 3, 6, 10, 20], changeThreshold: 0, amplitudeThreshold: 0 });
+  migrated.subPanes[2].listPriceStats.windows.push(30);
+  assert.equal(migrated.subPanes[3].listPriceStats.windows.length, 5);
+  const next = indicators.updateSubPane(migrated, 3, { subIndicator: 'listChange', listPriceStats: {
+    comparisonMode: 'fixed', windows: [20, 1], changeThreshold: 3, amplitudeThreshold: 5 }, listBaselineDate: '2026-01-05' });
+  const restored = indicators.activateSubPane(indicators.normalizeSettings(JSON.parse(JSON.stringify(next))), 3);
+  assert.deepEqual(restored.listPriceStats.windows, [1, 20]);
+  assert.equal(restored.listPriceStats.amplitudeThreshold, 5);
+  for (const patch of [{ windows: [] }, { windows: [1, 1] }, { windows: [3841] }, { changeThreshold: Infinity }]) {
+    assert.throws(() => indicators.normalizeListPriceStats({ ...restored.listPriceStats, ...patch }), /列表统计/);
+  }
+});
+
 test('nine defaults have stable numbers, independent objects and only amount visible', () => {
   const settings = indicators.defaults();
   assert.deepEqual(settings.subPanes.map(pane => pane.subIndicator),

@@ -11,7 +11,7 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10
 test('change and amplitude use the same baseline with signed returns, independent filters and inclusive boundaries', () => {
   const bars = [candle(110, 120, 100), candle(90, 110, 90), candle(100, 100, 100), candle(105, 108, 100)];
   const full = calculate(bars);
-  assert.equal(full.name, '涨跌幅及振幅');
+  assert.equal(full.name, '涨跌幅及振幅（1日）');
   assert.equal(full.unit, '%');
   assert.deepEqual(full.references, [0]);
   assert.deepEqual(full.rawValues, { change: [10, -10, 0, 5], amplitude: [20, 20, 0, 8] });

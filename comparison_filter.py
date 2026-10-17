@@ -58,7 +58,7 @@ def filter_metrics(manager, payload):
     if (not isinstance(codes, list) or not 1 <= len(codes) <= 8
             or any(not manager._valid_key(key) for key in codes) or len(set(codes)) != len(codes)):
         raise DataError("对象过滤每批须提交1—8个不同的股票代码或指数标识。")
-    catalog = manager._catalog([*codes, reference])
+    catalog = manager._catalog([*codes, reference], payload.get("baselineDate"))
     if not manager._valid_key(reference) or reference not in catalog or any(key not in catalog for key in codes):
         raise DataError("对象过滤包含不存在的对象或时间参考。")
     period, mode = payload.get("period", "day"), payload.get("adjust", "qfq")
@@ -77,7 +77,7 @@ def filter_metrics(manager, payload):
     calendar_path = manager.provider.home / "vipdoc/sh/lday/sh000001.day"
     ref = catalog[reference]
     if not calendar_path.is_file():
-        calendar_path = manager._path(ref)
+        calendar_path = manager.boards.synthetic_reader().calendar()[2] if ref.get("synthetic") else manager._path(ref)
     calendar, _ = daily_records(calendar_path, period_start(start, period), cutoff)
     calendar_days = list(calendar)
     days = [day for day in calendar_days if start.isoformat() <= day <= cutoff.isoformat()]
@@ -104,7 +104,13 @@ def filter_metrics(manager, payload):
 def calculate(manager, stock, row, days, calendar, period, mode, refresh, include_amplitude, clock, cycle_ranges=None, cycle_context=None):
     mode = "none" if stock.get("instrumentType") else mode
     start, end = dt.date.fromisoformat(days[0]), dt.date.fromisoformat(days[-1])
-    daily, errors = daily_records(manager._path(stock), period_start(start, period), end)
+    if stock.get("synthetic"):
+        _, rows, coverage, _ = manager.boards.synthetic_reader().read(stock["key"], stock.get("baselineDate"), refresh=refresh)
+        daily, errors = {value["date"]: value for value in rows}, {value["date"]: "零有效样本，缺少合成日线。" for value in coverage if not value["eligible"]}
+        if period.isdigit():
+            raise DataError("行业合成指数不支持分钟周期。")
+    else:
+        daily, errors = daily_records(manager._path(stock), period_start(start, period), end)
     selected = [daily.get(day) for day in days]
     row["coverage"]["dailyDays"] = sum(value is not None for value in selected)
     needed = set(days) | {day for day in calendar if day in daily and daily[day] is not None}
@@ -180,7 +186,8 @@ def calculate(manager, stock, row, days, calendar, period, mode, refresh, includ
         bars, previous_days = [], {}
         if period == "cycle":
             from cycle_periods import aggregate, at, load_base
-            source = load_base(manager.provider, stock["key"], cycle_context["basePeriod"], mode, boards=manager.boards, refresh=refresh)
+            source = load_base(manager.provider, stock["key"], cycle_context["basePeriod"], mode, boards=manager.boards, refresh=refresh,
+                               baseline_date=stock.get("baselineDate"))
             full, _ = aggregate(source["bars"], cycle_ranges, strict=True)
             by_at = {at(bar): bar for bar in full}
             previous = None

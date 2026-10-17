@@ -15,20 +15,33 @@ from period_metrics import period_metrics, INDEX_FIELDS
 from search_utils import pinyin_search_keys
 
 CATEGORIES = {"12": "行业", "2": "行业（旧版）", "3": "地域", "4": "概念", "5": "风格"}
-INDEX_PATTERNS = {"sh": r"000[0-9]{3}", "sz": r"399[0-9]{3}", "bj": r"899[0-9]{3}"}
+TDX_MARKET_INDICES = ("880008", "880009", "880018", "880019", "880038", "880039", "880048", "880049", "880078", "880079")
+INDEX_PATTERNS = {"sh": r"(?:000[0-9]{3}|" + "|".join(TDX_MARKET_INDICES) + ")", "sz": r"399[0-9]{3}", "bj": r"899[0-9]{3}"}
 INDEX_CATEGORIES = {"sh": "沪市指数", "sz": "深市指数", "bj": "北证指数"}
+MARKET_INDEX_CATEGORIES = ("主要指数", *INDEX_CATEGORIES.values())
+CHART_INDEX_CATEGORIES = ("行业", "行业（旧版）", "概念", *MARKET_INDEX_CATEGORIES)
 # Ranking only: names and availability always come from the local TDX directory.
 MAIN_INDICES = ("sh:000001", "sz:399001", "sz:399006", "sh:000688", "sh:000680",
                 "sh:000698", "sh:000699", "sh:000300", "sh:000016", "sh:000010",
                 "sh:000905", "sh:000852", "sh:000510", "sh:000903", "sz:399330",
-                "sz:399106", "sz:399102", "sz:399673", "bj:899050")
+                "sz:399106", "sz:399102", "sz:399673", "bj:899050",
+                *("sh:" + code for code in TDX_MARKET_INDICES))
 INDEX_ALIASES = {"sh:000001": ["上证综指", "上证综合指数"],
                  "sz:399001": ["深证成份指数"], "sz:399006": ["创业板指数"],
                  "sh:000680": ["科创板指", "科创板指数", "科创板综合指数"],
                  "sh:000688": ["科创板指", "科创板指数", "上证科创板50成份指数"]}
+for _code, _scope in zip(TDX_MARKET_INDICES[::2], ("全A", "主板", "创业板", "科创板", "北证")):
+    INDEX_ALIASES["sh:" + _code] = [_scope + "等权指数"]
+    INDEX_ALIASES["sh:" + str(int(_code) + 1)] = [_scope + "中位数", _scope + "中位数指数"]
 
 
-def parse_daily(blob, cutoff, since=None):
+def index_instrument_type(category):
+    if category == "概念":
+        return "concept-index"
+    return "market-index" if category in MARKET_INDEX_CATEGORIES else "industry-index"
+
+
+def parse_daily(blob, cutoff, since=None, *, skip_invalid=False):
     """Validate the requested history plus its immediate preceding daily record.
 
     Decades-old index records can have inconsistent OHLC. They do not affect
@@ -38,6 +51,8 @@ def parse_daily(blob, cutoff, since=None):
         raise DataError("指数日线文件正在写入或不完整，请更新通达信日线后重试。")
     def checked(day, o, high, low, close, volume, amount):
         if min(o, high, low, close) <= 0 or low > min(o, close) or high < max(o, close):
+            if skip_invalid:
+                return None
             raise DataError("指数日线含无效价格，请重新下载该指数日线。")
         return {"date": day.isoformat(), "open": o, "high": high, "low": low, "close": close, "volume": volume,
                 "amount": amount if math.isfinite(amount) and amount >= 0 else None}
@@ -55,9 +70,15 @@ def parse_daily(blob, cutoff, since=None):
                 previous = (day, o, high, low, close, volume, amount)
             continue
         # Keep prices in their integer storage units; ratios need no scaling.
-        rows[day.isoformat()] = checked(day, o, high, low, close, volume, amount)
+        value = checked(day, o, high, low, close, volume, amount)
+        if value is not None:
+            rows[day.isoformat()] = value
+        elif skip_invalid:
+            rows.pop(day.isoformat(), None)
     if previous is not None:
-        rows[previous[0].isoformat()] = checked(*previous)
+        value = checked(*previous)
+        if value is not None:
+            rows[previous[0].isoformat()] = value
     return [rows[day] for day in sorted(rows)]
 
 
@@ -141,7 +162,7 @@ def split_dates(rows, calendar, start, end, thresholds):
 
 
 class BoardIndices:
-    def __init__(self, home, clock=now):
+    def __init__(self, home, clock=now, *, industry=None, provider=None):
         self.home = Path(home)
         self.clock = clock
         self.lock = threading.Lock()
@@ -150,6 +171,37 @@ class BoardIndices:
         self.catalog_cache = None
         self.catalog_signature = None
         self.catalog_at = 0.
+        self.industry = industry
+        self.provider = provider
+
+    def synthetic_reader(self):
+        if self.industry is None:
+            from indicator_stats import IndicatorStats
+            from market_data import MarketData
+            self.industry = IndicatorStats(self.provider or MarketData(home=self.home), clock=self.clock).industry_indices
+        return self.industry
+
+    def chart_catalog(self):
+        original_error = None
+        try:
+            result = self.catalog()
+        except DataError as exc:
+            original_error = exc
+            result = {"indices": [], "meta": {"warnings": ["缺少通达信原始指数目录。"]}}
+        try:
+            synthetic = self.synthetic_reader().catalog()
+            result = {**result, "indices": [*result["indices"], *synthetic]}
+            if not result["indices"] and original_error:
+                raise original_error
+            days, source, _ = self.industry.calendar()
+            result = {**result, "meta": {**result["meta"], "industryCalendar": days, "industryCalendarSource": source}}
+            baseline, _, _ = self.industry.baseline()
+            return {**result,
+                    "meta": {**result["meta"], "industryBaselineDate": baseline, "industryCalendar": days, "industryCalendarSource": source}}
+        except DataError as exc:
+            if not result["indices"] and original_error:
+                raise original_error
+            return {**result, "meta": {**result["meta"], "industryIndexError": str(exc)}}
 
     def catalog(self):
         directory = self.home / "T0002/hq_cache"
@@ -227,7 +279,7 @@ class BoardIndices:
         from market_data import MarketData
         board = next((row for row in self.catalog()["indices"]
                       if "index-" + row["id"].replace(":", "-") == key
-                      and row["category"] in (("行业", "行业（旧版）") if industry_only else ("行业", "行业（旧版）", "概念"))), None)
+                      and row["category"] in (("行业", "行业（旧版）") if industry_only else CHART_INDEX_CATEGORIES)), None)
         if board is None:
             raise KeyError(key)
         stock = {**board, "key": board["code"][:6]}
@@ -241,11 +293,16 @@ class BoardIndices:
     def industry_chart(self, key, year=None, adjustment="none", refresh=False, period="day", history_days=None, *, daily=False, all_history=False):
         return self.index_chart(key, year, adjustment, refresh, period, history_days, daily=daily, all_history=all_history, industry_only=True)
 
-    def index_chart(self, key, year=None, adjustment="none", refresh=False, period="day", history_days=None, *, daily=False, all_history=False, industry_only=False):
+    def index_chart(self, key, year=None, adjustment="none", refresh=False, period="day", history_days=None, *, daily=False, all_history=False, industry_only=False, baseline_date=None):
         if adjustment != "none":
             raise DataError("指数使用原始指数点位，不适用个股复权。")
+        from industry_indices import is_synthetic
+        if is_synthetic(key):
+            return self.synthetic_reader().chart(key, baseline_date, period=period, history_days=history_days,
+                                                 refresh=refresh, daily=daily, all_history=all_history)
         reader, stock = self.index_reader(key, industry_only=industry_only)
-        label = "概念指数" if stock["category"] == "概念" else "行业指数"
+        instrument_type = index_instrument_type(stock["category"])
+        label = {"concept-index": "概念指数", "industry-index": "行业指数", "market-index": "大盘指数"}[instrument_type]
         try:
             if daily:
                 result = reader.daily_returns(stock["key"], year, "none", refresh, history_days, all_history=all_history)
@@ -254,7 +311,7 @@ class BoardIndices:
         except DataError as exc:
             raise DataError(str(exc).replace("个股", label).replace("股票", label)) from None
         result.update(key=key, boardId=stock["id"])
-        result["meta"].update(instrumentType="concept-index" if stock["category"] == "概念" else "industry-index", adjustmentKey="none",
+        result["meta"].update(instrumentType=instrument_type, adjustmentKey="none",
                               adjustment="指数点位（不复权）", volumeUnit="原始量",
                               source="通达信本地" + label + ("日线" if daily or period == "day" else "日线聚合" if period in ("week", "month") else "5分钟数据聚合"))
         if result["meta"].get("notice"):

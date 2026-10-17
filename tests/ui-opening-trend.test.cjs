@@ -92,7 +92,7 @@ test('all 16 combinations share category colors and depth with wicks and turnove
   const ui = setup(t, fixture, null, { 'kline30.page-preferences.v1': JSON.stringify({ version: 1, stock: '000001', period: 'day' }) }), { $, window } = ui;
   await waitFor(() => $('[data-candle-body-index]'));
   const requests = ui.requests.length;
-  assert.equal($('.candle-color-select').options.length, 10);
+  assert.equal($('.candle-color-select').options.length, indicators.colorModes.length);
   assert.equal($('.opening-trend-heading').textContent, '开盘走势 · 可多选');
   for (let mask = 0; mask < 16; mask++) {
     const trends = indicators.openingTrendOrder.filter((_, i) => mask & (1 << i));
@@ -157,27 +157,28 @@ test('trend keys move only focus, Enter and Space toggle, and normal colors pres
   await combination(ui, []); assert.equal($('.candle-color-select').value, 'openingTrend');
   $('[data-color-mode="previousClose"]').focus(); key('ArrowRight');
   assert.equal($('.candle-color-select').value, 'previousLow');
-  key('End'); assert.equal($('.candle-color-select').value, 'firstLow');
+  key('End'); assert.equal($('.candle-color-select').value, 'priceVolumeHigh');
   key('Home'); assert.equal($('.candle-color-select').value, 'previousClose');
   $('button[data-opening-trend="highDown"]').click();
   await combination(ui, ['highDown']); assert.deepEqual(visibleLegend(ui), ['高开低走']);
   assert.deepEqual(ui.errors, []);
 });
 
-test('C and Shift+C cycle exactly ten modes and restore remembered choices without requests or losing cursor and window', async t => {
+test('C and Shift+C cycle all configured modes and restore remembered choices without requests or losing cursor and window', async t => {
   const ui = setup(t, fixture, null), { $, window } = ui;
   await waitFor(() => $('[data-candle-body-index]')); await combination(ui, ['highDown', 'lowUp']);
   $('.stock-view').setDateWindow(0, 3);
   $('.chart-scroll').focus(); press(ui, $('.chart-scroll'), 'ArrowRight');
   const cursor = $('[data-cursor-date]').dataset.cursorDate + ' ' + $('[data-cursor-date]').dataset.cursorTime;
   const dateWindow = $('.stock-view').getDateWindow(), requests = ui.requests.length;
-  for (let i = 0; i < 10; i++) {
-    press(ui, $('.chart-scroll'), 'c');
-    assert.equal($('.candle-color-select').value, indicators.colorModes[i]);
-  }
-  for (let i = 8; i >= -1; i--) {
-    press(ui, $('.chart-scroll'), 'C', true);
-    assert.equal($('.candle-color-select').value, indicators.colorModes[(i + 10) % 10]);
+  const count = indicators.colorModes.length;
+  let expectedIndex = indicators.colorModes.indexOf($('.candle-color-select').value);
+  for (const step of [1, -1]) {
+    for (let i = 0; i < count; i++) {
+      press(ui, $('.chart-scroll'), step > 0 ? 'c' : 'C', step < 0);
+      expectedIndex = (expectedIndex + step + count) % count;
+      assert.equal($('.candle-color-select').value, indicators.colorModes[expectedIndex]);
+    }
   }
   await combination(ui, ['highDown', 'lowUp']);
   assert.equal($('[data-cursor-date]').dataset.cursorDate + ' ' + $('[data-cursor-date]').dataset.cursorTime, cursor);
@@ -206,8 +207,11 @@ test('opening trend survives styles, zoom, log scale, schemes and browser restor
   assert.deepEqual(visibleLegend(restored), ['高开高走', '高开低走']);
   await color(ui, 'lowOpenUp');
   $('.chart-scroll').focus(); $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
-  await waitFor(() => first.dataset.colorReferenceKind === 'previousClose');
-  assert.equal($('.opening-trend-legend').hidden, true); assert.equal($('.up-dot').parentElement.hidden, false);
+  await waitFor(() => first.dataset.colorReferenceKind === 'gapContext');
+  assert.equal($('.gap-color-legend').hidden, false);
+  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+  await waitFor(() => first.dataset.colorReferenceKind === 'stageHighNewLow');
+  assert.equal($('.opening-trend-legend').hidden, true); assert.equal($('.extrema-color-legend').hidden, false);
   $('.scheme-restore').click(); await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $('[data-candle-body-index="0"]').dataset.colorReferenceKind === 'openingTrend');
   assert.deepEqual(selectedTrends(ui), ['highUp', 'highDown']);
   assert.deepEqual([...ui.errors, ...restored.errors], []);

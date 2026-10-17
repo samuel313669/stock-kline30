@@ -79,6 +79,81 @@ test('Alt numbers toggle once without changing editor and pause during editing, 
   assert.deepEqual(ui.errors, []);
 });
 
+test('Alt S opens the active sub-pane editor, preserves drafts and applies parameters only to that pane', async t => {
+  const ui = setup(t, allTimeframesFixture, null, {}, { freshChart: true });
+  await waitFor(() => ui.$('[data-sub-indicator]') && ui.$('#app').getAttribute('aria-busy') === 'false');
+  ui.$('.main-indicator-button[data-main-mode="sma"]').click();
+  edit(ui, 5);
+  ui.$('.main-parameter-editor [data-parameter-target="daily"]').click();
+  const before = settingsOf(ui), requests = ui.requests.length, viewport = ui.$('.stock-view').getDateWindow();
+  const fast = () => ui.$('.sub-parameter-editor [data-parameter-field="fast"]');
+  assert.equal(press(ui, 's'), true);
+  assert.equal(ui.$('#chart-tools').hidden, true);
+  assert.equal(press(ui, 's', { altKey: true, repeat: true }), true);
+  assert.equal(ui.$('#chart-tools').hidden, true);
+  assert.equal(press(ui, 's', { altKey: true, code: 'KeyS' }), true);
+  assert.equal(ui.$('#chart-tools').hidden, false);
+  assert.equal(ui.$('#tool-tab-sub-indicators').getAttribute('aria-selected'), 'true');
+  assert.equal(ui.$('#primary-tools').hidden, true);
+  assert.equal(ui.$('#sub-indicator-tools').hidden, false);
+  assert.equal(ui.$('.indicator-advanced').open, false);
+  assert.equal(ui.window.document.activeElement, fast());
+  assert.equal(ui.$('.main-parameter-editor [data-parameter-target="daily"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(settingsOf(ui).activeSubPane, 5);
+  assert.equal(settingsOf(ui).subPanes[4].visible, false);
+  assert.match(ui.$('.sub-parameter-heading').textContent, /副图 5/);
+  input(ui, 'fast', '8'); input(ui, 'slow', '20'); input(ui, 'signal', '5');
+  ui.$('#tool-tab-primary').click();
+  assert.equal(ui.$('#sub-indicator-tools').hidden, true);
+  ui.$('#tool-tab-sub-indicators').click();
+  assert.equal(fast().value, '8');
+  assert.equal(press(ui, 'Escape', {}, fast()), true);
+  assert.equal(ui.window.document.activeElement, ui.$('.chart-scroll'));
+  assert.equal(press(ui, 'S', { altKey: true }), true);
+  assert.equal(fast().value, '8');
+  assert.deepEqual(settingsOf(ui), before);
+  assert.equal(press(ui, 'Enter', {}, fast()), true);
+  assert.deepEqual(settingsOf(ui).subPanes[4].periodOverrides['30'].macd, { fast: 8, slow: 20, signal: 5 });
+  assert.deepEqual(settingsOf(ui).subPanes[0], before.subPanes[0]);
+  assert.deepEqual(settingsOf(ui).periodOverrides, before.periodOverrides);
+  assert.deepEqual(ui.$('.stock-view').getDateWindow(), viewport);
+  assert.equal(ui.requests.length, requests);
+  assert.match(ui.$('#shortcut-help').textContent, /Alt \+ S编辑当前副图/);
+  assert.equal(ui.$('.sub-parameter-edit').getAttribute('aria-keyshortcuts'), 'Alt+S');
+  press(ui, 'Escape');
+  ui.window.innerWidth = 390; ui.window.dispatchEvent(new ui.window.Event('resize'));
+  assert.equal(press(ui, 's', { altKey: true }), true);
+  assert.equal(ui.$('#chart-tools').getAttribute('aria-modal'), 'true');
+  assert.equal(ui.window.document.activeElement, fast());
+  assert.equal(press(ui, 'Escape', {}, fast()), true);
+  assert.equal(ui.$('#chart-tools').hidden, true);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('Alt S respects typing, IME, modifiers, dialogs, loading, disabled shortcuts and non-chart views', async t => {
+  const ui = setup(t, allTimeframesFixture, null, {}, { freshChart: true });
+  await waitFor(() => ui.$('[data-sub-indicator]') && ui.$('#app').getAttribute('aria-busy') === 'false');
+  edit(ui, 5);
+  const rich = ui.window.document.createElement('div'); rich.setAttribute('contenteditable', 'true'); ui.$('#app').append(rich);
+  for (const target of [ui.$('#stock-search'), ui.$('.active-sub-pane'), ui.$('.sub-parameter-editor input'), rich])
+    assert.equal(press(ui, 's', { altKey: true }, target), false);
+  for (const options of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { shiftKey: true }, { metaKey: true }])
+    assert.equal(press(ui, 's', { altKey: true, ...options }), false);
+  assert.equal(press(ui, 'Process', { altKey: true, code: 'KeyS', keyCode: 229 }), false);
+  ui.$('#app').setAttribute('aria-busy', 'true'); assert.equal(press(ui, 's', { altKey: true }), false);
+  ui.$('#app').setAttribute('aria-busy', 'false');
+  ui.$('#shortcut-help').showModal(); assert.equal(press(ui, 's', { altKey: true }), false); ui.$('#shortcut-help').close();
+  ui.$('#shortcuts-enabled').checked = false; assert.equal(press(ui, 's', { altKey: true }), false);
+  ui.$('#shortcuts-enabled').checked = true;
+  for (const view of ['statistics', 'comparison']) {
+    ui.$(`[data-view="${view}"]`).click();
+    assert.equal(press(ui, 's', { altKey: true }), false);
+  }
+  assert.equal(ui.$('.indicator-advanced').open, false);
+  assert.equal(settingsOf(ui).activeSubPane, 5);
+  assert.deepEqual(ui.errors, []);
+});
+
 test('duplicate MACD panes keep independent applied parameters and drafts; daily edits clear only one pane overrides', async t => {
   let config = indicators.defaults();
   config = indicators.updateSubPane(config, 5, { visible: true });
@@ -128,6 +203,11 @@ test('strategy chart sub-pane toggles do not run another backtest or fetch price
   press(ui, '5', { altKey: true });
   await waitFor(() => panes(ui).includes(5));
   toggle(ui, 5); await waitFor(() => !panes(ui).includes(5));
+  edit(ui, 5);
+  assert.equal(press(ui, 's', { altKey: true }), true);
+  assert.equal(ui.window.document.activeElement, ui.$('.sub-parameter-editor [data-parameter-field="fast"]'));
+  assert.equal(ui.$('#tool-tab-sub-indicators').getAttribute('aria-selected'), 'true');
+  assert.equal(ui.window.document.activeElement.closest('#trading-settings'), null);
   assert.equal(runs, 0); assert.equal(ui.requests.length, requests);
   assert.equal(ui.$('.trading-equity').innerHTML, result);
   assert.deepEqual(ui.errors, []);

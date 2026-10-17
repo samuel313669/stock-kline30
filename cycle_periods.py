@@ -91,7 +91,8 @@ def aggregate(rows, ranges, *, strict=False):
         if not selected or strict and missing:
             continue
         result.append([stamp[:10], stamp[11:], selected[0][2], max(row[3] for row in selected),
-                       min(row[4] for row in selected), selected[-1][5], sum(row[6] for row in selected),
+                       min(row[4] for row in selected), selected[-1][5],
+                       sum(row[6] for row in selected) if all(row[6] is not None for row in selected) else None,
                        sum(row[7] for row in selected) if all(len(row) > 7 and row[7] is not None for row in selected) else None])
     return result, metadata
 
@@ -125,7 +126,17 @@ def samples(rows, ranges):
     return result
 
 
-def load_base(provider, key, period, adjustment, *, boards=None, refresh=False, start=None, end=None, clock=None):
+def load_base(provider, key, period, adjustment, *, boards=None, refresh=False, start=None, end=None, clock=None, baseline_date=None):
+    from board_indices import index_instrument_type
+    from industry_indices import is_synthetic
+    if is_synthetic(key):
+        if boards is None:
+            from board_indices import BoardIndices
+            boards = BoardIndices(provider.home, clock=lambda: clock or now(), provider=provider)
+        result = boards.synthetic_reader().chart(key, baseline_date, period=period, refresh=refresh)
+        if start is not None:
+            result["bars"] = [row for row in result["bars"] if start <= at(row) <= end]
+        return result
     if start is not None:
         reader = provider
         if key.startswith("index-"):
@@ -157,7 +168,7 @@ def load_base(provider, key, period, adjustment, *, boards=None, refresh=False, 
         rows = base_aggregate(adjust_bars(rows, factors, adjustment), period)
         return {**stock, "key": key, "bars": rows, "meta": {**details, "period": period,
                 "localUpdatedAt": dt.datetime.fromtimestamp(path.stat().st_mtime, TZ).isoformat(),
-                **({"adjustmentKey": "none", "instrumentType": "concept-index" if stock.get("category") == "概念" else "industry-index"} if key.startswith("index-") else {})}}
+                **({"adjustmentKey": "none", "instrumentType": index_instrument_type(stock.get("category"))} if key.startswith("index-") else {})}}
     if key.startswith("index-"):
         if boards is None:
             from board_indices import BoardIndices
@@ -177,7 +188,8 @@ def resolve(provider, descriptor, adjustment, *, boards=None, clock=None, refres
     reference_adjustment = descriptor.get("adjust", adjustment)
     if reference_adjustment not in ("none", "qfq", "hfq"):
         raise DataError("涨跌段参考复权方式无效。")
-    source = load_base(provider, descriptor["reference"], period, reference_adjustment, boards=boards, refresh=refresh)
+    source = load_base(provider, descriptor["reference"], period, reference_adjustment, boards=boards, refresh=refresh,
+                       baseline_date=descriptor.get("baselineDate"))
     ranges = intervals(source["bars"], period, basis, clock, source.get("periodStarts"))
     signature = hashlib.sha256(json.dumps([ALGORITHM_VERSION, descriptor["reference"], period, basis,
                                            reference_adjustment, source["bars"], ranges], sort_keys=True).encode()).hexdigest()
@@ -185,13 +197,16 @@ def resolve(provider, descriptor, adjustment, *, boards=None, clock=None, refres
         raise DataError("参考涨跌段行情已更新，请刷新当前图表后重试。")
     context = {"reference": descriptor["reference"], "basePeriod": period, "basis": basis, "adjust": reference_adjustment,
                "signature": signature, "algorithmVersion": ALGORITHM_VERSION}
+    if descriptor.get("baselineDate"):
+        context["baselineDate"] = descriptor["baselineDate"]
     return source, ranges, context
 
 
 def chart(provider, key, adjustment, descriptor, *, boards=None, clock=None, refresh=False):
     source, ranges, context = resolve(provider, descriptor, adjustment, boards=boards, clock=clock, refresh=refresh)
-    target = source if key == context["reference"] and adjustment == context["adjust"] else load_base(provider, key, context["basePeriod"], adjustment, boards=boards, refresh=refresh)
-    bars, metadata = aggregate(target["bars"], ranges)
+    target = source if key == context["reference"] and adjustment == context["adjust"] else load_base(provider, key, context["basePeriod"], adjustment, boards=boards, refresh=refresh,
+                                                                                                  baseline_date=context.get("baselineDate"))
+    bars, metadata = aggregate(target["bars"], ranges, strict=bool(target["meta"].get("synthetic")))
     return {**target, "bars": bars, "baseBars": target["bars"], "cycleContext": context,
             "basePeriodStarts": target.get("periodStarts", {}),
             "cycles": metadata, "periodStarts": {},

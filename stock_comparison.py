@@ -5,9 +5,10 @@ import datetime as dt
 import math
 import re
 import struct
-from board_indices import BoardIndices, parse_daily
+from board_indices import BoardIndices, CHART_INDEX_CATEGORIES, index_instrument_type, parse_daily
 from market_data import ADJUSTMENTS, CHART_PERIODS, DataError, TZ, now, read_minute_bars, valid_factor
 from runtime_support import redact
+from market_cap import MarketCaps
 
 RETURN_RANGES = {"recent3": (3, 0), "recent6": (6, 0), "recent10": (10, 0), "recent20": (20, 0),
                  "days6to10": (10, 5), "days11to20": (20, 10)}
@@ -43,19 +44,23 @@ class StockComparison:
     def __init__(self, provider, clock=now, boards=None):
         self.provider = provider
         self.clock = clock
-        self.boards = boards or BoardIndices(provider.home, clock=clock)
+        self.boards = boards or BoardIndices(provider.home, clock=clock, provider=provider)
+        self.market_caps = MarketCaps(provider.home)
 
     @staticmethod
     def _valid_key(key):
-        return isinstance(key, str) and re.fullmatch(r"(?:[0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6})", key) is not None
+        from industry_indices import is_synthetic
+        return is_synthetic(key) or isinstance(key, str) and re.fullmatch(r"(?:[0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6})", key) is not None
 
-    def _catalog(self, keys):
+    def _catalog(self, keys, baseline_date=None):
         catalog = {row["key"]: row for row in self.provider.catalog()["stocks"]}
         if any(isinstance(key, str) and key.startswith("index-") for key in keys):
-            for row in self.boards.catalog()["indices"]:
-                if row["category"] in ("行业", "行业（旧版）", "概念"):
-                    key = "index-" + row["id"].replace(":", "-")
-                    catalog[key] = {**row, "key": key, "instrumentType": "concept-index" if row["category"] == "概念" else "industry-index"}
+            from industry_indices import is_synthetic
+            rows = self.boards.chart_catalog()["indices"] if any(is_synthetic(key) for key in keys) else self.boards.catalog()["indices"]
+            for row in rows:
+                if row["category"] in CHART_INDEX_CATEGORIES:
+                    key = row["id"] if row.get("synthetic") else "index-" + row["id"].replace(":", "-")
+                    catalog[key] = {**row, "key": key, "baselineDate": baseline_date, "instrumentType": index_instrument_type(row["category"])}
         return catalog
 
     def _path(self, stock, directory="lday", suffix="day"):
@@ -78,7 +83,7 @@ class StockComparison:
                 or any(not self._valid_key(code) for code in codes)
                 or len(set(codes)) != len(codes)):
             raise DataError("涨跌幅排序每批须提交1—8个不同的股票代码或指数标识。")
-        catalog = self._catalog([*codes, reference])
+        catalog = self._catalog([*codes, reference], payload.get("baselineDate"))
         if not isinstance(reference, str) or reference not in catalog or any(code not in catalog for code in codes):
             raise DataError("涨跌幅排序包含不存在的股票或时间参考。")
         if type(days) is not int or not 1 <= days <= 3840:
@@ -98,7 +103,7 @@ class StockComparison:
                 raise DataError("涨跌幅截止日须为不晚于今天的有效日期（YYYY-MM-DD）。") from None
         index_path = self.provider.home / "vipdoc" / "sh" / "lday" / "sh000001.day"
         ref = catalog[reference]
-        path = index_path if index_path.is_file() else self._path(ref)
+        path = index_path if index_path.is_file() else self.boards.synthetic_reader().calendar()[2] if ref.get("synthetic") else self._path(ref)
         calendar = "上证指数" if path == index_path else ref["name"]
         specs = {"recent": (days, 0), **(RETURN_RANGES if include_ranges else {})}
         max_days = max(far for far, _ in specs.values())
@@ -141,9 +146,12 @@ class StockComparison:
             values = {name: {"returnPct": None, "reason": range_errors.get(name, "")} for name in [*specs, *forward_ranges]}
             try:
                 stock = catalog[code]
-                path = self._path(stock)
                 stock_mode = "none" if stock.get("instrumentType") else mode
-                prices = {row["date"]: row["close"] for row in self._recent_days(path, clock, max_days, since, end_date=until)} if since else {}
+                if stock.get("synthetic"):
+                    _, rows, _, _ = self.boards.synthetic_reader().read(code, payload.get("baselineDate"), refresh=refresh)
+                else:
+                    rows = self._recent_days(self._path(stock), clock, max_days, since, end_date=until) if since else []
+                prices = {row["date"]: row["close"] for row in rows}
                 pairs = {name: {span["start"], span["end"]} for name, span in needed_ranges.items()
                          if span["start"] in prices and span["end"] in prices}
                 factors, meta, factor_error, pair_factors = {}, self._index_meta(stock), None, {}
@@ -231,12 +239,18 @@ class StockComparison:
                 or any(not self._valid_key(code) for code in codes)
                 or len(set(codes)) != len(codes)):
             raise DataError("股票对比每批须提交1—8个不同的股票代码或指数标识。")
-        catalog = self._catalog(codes)
+        catalog = self._catalog(codes, payload.get("baselineDate"))
         if any(code not in catalog for code in codes):
             raise DataError("股票对比包含不存在的股票。")
+        include_caps = payload.get("includeMarketCaps", False)
+        if type(include_caps) is not bool:
+            raise DataError("市值配色标志须为布尔值。")
         period, mode = payload.get("period", "30"), payload.get("adjust", "qfq")
         if period == "cycle":
-            return self._cycles(payload, catalog)
+            result = self._cycles(payload, catalog)
+            if include_caps:
+                result["marketCaps"] = self.market_caps.rows([catalog[code] for code in codes], self.clock(), payload.get("refresh", False))
+            return result
         if not isinstance(period, str) or period not in CHART_PERIODS:
             raise DataError("股票对比周期无效。")
         if not isinstance(mode, str) or mode not in ADJUSTMENTS:
@@ -282,8 +296,11 @@ class StockComparison:
                 series.append(self._one(catalog[code], timeline, period, mode, target, refresh, clock))
             except (DataError, OSError) as exc:
                 issues.append({"key": code, "reason": redact(str(exc))})
-        return {"baselineAt": timeline[0], "period": period, "adjust": mode,
-                "series": series, "issues": issues, "processed": len(codes)}
+        result = {"baselineAt": timeline[0], "period": period, "adjust": mode,
+                  "series": series, "issues": issues, "processed": len(codes)}
+        if include_caps:
+            result["marketCaps"] = self.market_caps.rows([catalog[code] for code in codes], clock, refresh)
+        return result
 
     def _cycles(self, payload, catalog):
         from cycle_periods import aggregate, load_base, resolve
@@ -307,6 +324,7 @@ class StockComparison:
                 stock = catalog[key]
                 source = load_base(self.provider, key, context["basePeriod"], "none" if stock.get("instrumentType") else mode,
                                    boards=self.boards, refresh=payload.get("refresh", False), clock=self.clock(),
+                                   baseline_date=payload.get("baselineDate"),
                                    start=next(row["start"] for row in ranges if row["end"] == timeline[0]), end=timeline[-1])
                 selected_ranges = [row for row in ranges if row["end"] in set(timeline)]
                 bars, metadata = aggregate(source["bars"], selected_ranges)
@@ -336,6 +354,10 @@ class StockComparison:
                 "series": series, "issues": issues, "processed": len(payload["codes"])}
 
     def _one(self, stock, timeline, period, mode, target, refresh, clock):
+        if stock.get("synthetic"):
+            source = self.boards.synthetic_reader().chart(stock["key"], stock.get("baselineDate"), period=period, refresh=refresh)
+            closes = {row[0] + " " + row[1]: row[5] for row in source["bars"]}
+            return self._series(stock["key"], timeline, closes, source["meta"], target)
         if stock.get("instrumentType"):
             mode = "none"
         daily = period in ("day", "week", "month")
@@ -385,3 +407,23 @@ class StockComparison:
         return {"key": stock["key"], "segments": sampled, "count": len(observed),
                 "missing": len(timeline) - len(observed), "lastAt": timeline[last],
                 "lastPct": segments[-1][-1][1], "sampled": sum(map(len, sampled)) < len(observed), "meta": meta}
+
+    @staticmethod
+    def _series(key, timeline, closes, meta, target):
+        if timeline[0] not in closes:
+            raise DataError("缺少统一起点 " + timeline[0] + " 的收盘行情。")
+        segments, segment, last = [], [], -1
+        for index, point in enumerate(timeline):
+            if point not in closes:
+                if segment:
+                    segments.append(segment)
+                    segment = []
+                continue
+            segment.append([index, (closes[point] / closes[timeline[0]] - 1) * 100])
+            last = index
+        if segment:
+            segments.append(segment)
+        observed = sum(map(len, segments))
+        sampled = sample_segments(segments, target)
+        return {"key": key, "segments": sampled, "count": observed, "missing": len(timeline) - observed,
+                "lastAt": timeline[last], "lastPct": segments[-1][-1][1], "sampled": sum(map(len, sampled)) < observed, "meta": meta}

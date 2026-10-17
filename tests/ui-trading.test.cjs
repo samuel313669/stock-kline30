@@ -200,6 +200,10 @@ test('contextual settings and chart-local indicator controls preserve combinatio
   const settings = window.localStorage.getItem('kline30.chart-indicators.v3');
   $('[data-tool-tab="references"]').click(); assert.equal($('#primary-tools').hidden, true); assert.equal($('#chart-reference-markers').hidden, false);
   $('[data-tool-tab="references"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement, $('[data-tool-tab="subIndicators"]'));
+  assert.equal($('#sub-indicator-tools').hidden, false);
+  assert.equal($('#primary-tools').hidden, true);
+  $('[data-tool-tab="subIndicators"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
   assert.equal(window.document.activeElement, $('[data-tool-tab="primary"]')); assert.equal($('#primary-tools').hidden, false);
   assert.equal($('#chart-reference-markers').hidden, true);
   $('[data-tool-tab="primary"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
@@ -210,8 +214,10 @@ test('contextual settings and chart-local indicator controls preserve combinatio
   assert.equal(window.document.activeElement, $('[data-tool-tab="primary"]'));
   assert.equal($('#chart-information').hidden, true);
   $('[data-view="statistics"]').click(); assert.equal($('[data-tool-tab="references"]').disabled, true);
+  assert.equal($('[data-tool-tab="subIndicators"]').disabled, true);
   assert.equal($('[data-tool-tab="information"]').disabled, true);
   $('[data-view="chart"]').click(); assert.equal($('[data-tool-tab="references"]').disabled, false);
+  assert.equal($('[data-tool-tab="subIndicators"]').disabled, false);
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), settings);
   assert.equal($('.view-switch').closest('header').className, 'stock-heading');
   assert.equal($('#refresh-stock').closest('header').className, 'stock-heading');

@@ -35,6 +35,8 @@ class LocalHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 STATIC = {"/exports.js": ("exports.js", "text/javascript"),
+          "/custom-time-markers.js": ("custom-time-markers.js", "text/javascript"),
+          "/list-breadth.js": ("list-breadth.js", "text/javascript"),
           "/industry-breadth.js": ("industry-breadth.js", "text/javascript"),
           "/stock-event-markers.js": ("stock-event-markers.js", "text/javascript"),
           "/stock-comparison.js": ("stock-comparison.js", "text/javascript"),
@@ -65,10 +67,10 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
 
 def make_handler(provider, statistics=None, periods=None, indicators=None, stock_events=None):
     statistics = statistics or MarketStats(provider)
-    boards = BoardIndices(provider.home, clock=statistics.clock)
     periods = periods or PeriodStats(provider, statistics)
-    search = SegmentSearch(boards, statistics)
     indicators = indicators or IndicatorStats(provider, clock=statistics.clock)
+    boards = BoardIndices(provider.home, clock=statistics.clock, industry=getattr(indicators, "industry_indices", None), provider=provider)
+    search = SegmentSearch(boards, statistics)
     stock_comparison = StockComparison(provider, clock=statistics.clock, boards=boards)
     stock_events = stock_events or StockEvents(provider, clock=statistics.clock)
     logger = configure_logging(ROOT / ".cache")
@@ -80,6 +82,7 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                       "basis": query.get("basis", ["close"])[0],
                       "adjust": query.get("referenceAdjust", [adjustment])[0],
                       "signature": query.get("cycleSignature", [None])[0]}
+        descriptor["baselineDate"] = query.get("baselineDate", [None])[0]
         return cycle_chart(provider, key, adjustment, descriptor, boards=boards, clock=statistics.clock(),
                            refresh=query.get("refresh") == ["1"])
     def compare_payload(payload):
@@ -242,7 +245,7 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                 elif parsed.path == "/api/groups":
                     self.json(200, provider.groups())
                 elif parsed.path == "/api/board-indices":
-                    self.json(200, boards.catalog())
+                    self.json(200, boards.chart_catalog())
                 elif parsed.path.startswith(("/api/industry-indices/", "/api/board-indices/")):
                     industry_only = parsed.path.startswith("/api/industry-indices/")
                     key = parsed.path.removeprefix("/api/industry-indices/" if industry_only else "/api/board-indices/")
@@ -257,7 +260,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                               query.get("adjust", ["none"])[0], query.get("refresh") == ["1"],
                               query.get("period", ["day"])[0],
                               int(query["historyDays"][0]) if "historyDays" in query else None,
-                              daily=daily, all_history=query.get("allHistory") == ["1"], industry_only=industry_only))
+                              daily=daily, all_history=query.get("allHistory") == ["1"], industry_only=industry_only,
+                              baseline_date=query.get("baselineDate", [None])[0]))
                 elif parsed.path.startswith("/api/stock-events/jobs/"):
                     self.json(200, stock_events.status(parsed.path.removeprefix("/api/stock-events/jobs/")))
                 elif parsed.path.startswith("/api/indicator-stats/jobs/"):

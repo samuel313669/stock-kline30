@@ -80,7 +80,7 @@ test('global stock search ignores every category, group and market without chang
   ui.$('[data-category="favorites"]').click();
   assert.deepEqual(visibleKeys(ui), []);
   search(ui, 'pfyh'); assert.deepEqual(visibleKeys(ui), ['600000']);
-  search(ui, '没有这只股票'); assert.equal(ui.$('#search-empty').textContent, '全市场没有匹配的股票');
+  search(ui, '没有这只股票'); await waitFor(() => ui.$('#search-empty').textContent === '全局没有匹配的股票或指数');
   search(ui, ''); assert.match(ui.$('#search-empty').textContent, /暂无自选/);
   ui.$('[data-market="bj"]').click(); search(ui, 'gpj'); assert.deepEqual(visibleKeys(ui), ['000001']);
   const settings = storedSettings(ui);

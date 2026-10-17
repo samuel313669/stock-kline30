@@ -119,7 +119,7 @@
       candidates = source.stocks;
       const ctx = getContext();
       if (!active || !state.enabled || !ctx.reference) { render(); return; }
-      const contextKey = JSON.stringify([state.start, state.end, ctx.period, ctx.adjust, ctx.reference, ctx.cycleContext]);
+      const contextKey = JSON.stringify([state.start, state.end, ctx.period, ctx.adjust, ctx.reference, ctx.baselineDate, ctx.cycleContext]);
       const next = JSON.stringify([contextKey, state.amplitude.enabled, candidates.map(stock => stock.key).sort()]);
       if (!force && next === signature) return;
       cancel(); signature = next; notice = ""; rows = new Map(); actual = null; ready = false; processed = 0;
@@ -141,7 +141,7 @@
           const codes = missing.slice(offset, offset += 8);
           try {
             const data = await request("/api/stock-comparison/filter-metrics", { method: "POST", signal: abort.signal,
-              body: { codes, reference: ctx.reference, start: state.start, end: state.end, period: ctx.period, cycleContext: ctx.cycleContext, adjust: ctx.adjust, refresh, includeAmplitude: state.amplitude.enabled } });
+              body: { codes, reference: ctx.reference, baselineDate: ctx.baselineDate, start: state.start, end: state.end, period: ctx.period, cycleContext: ctx.cycleContext, adjust: ctx.adjust, refresh, includeAmplitude: state.amplitude.enabled } });
             if (!active || token !== generation || abort.signal.aborted) return;
             if (data.period !== ctx.period || data.adjust !== ctx.adjust || typeof data.calendar !== "string"
               || ![data.start, data.end].every(date => date === null || validDate(date)) || Boolean(data.start) !== Boolean(data.end)

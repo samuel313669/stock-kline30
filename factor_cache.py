@@ -2,11 +2,34 @@
 from contextlib import contextmanager
 import json
 import math
+import os
 import re
 
 from runtime_support import file_fingerprints
 
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def historical_factor_fingerprints(directory, codes):
+    """Discover stock-year cache dependencies in one directory scan."""
+    codes = {os.path.normcase(code) for code in codes}
+    result = {}
+    if not codes:
+        return result
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                name = os.path.normcase(entry.name)
+                if not name.endswith('.json') or name.split('-', 1)[0] not in codes:
+                    continue
+                try:
+                    stat = entry.stat()
+                    result[entry.path] = [stat.st_size, stat.st_mtime_ns]
+                except FileNotFoundError:
+                    result[entry.path] = None
+    except FileNotFoundError:
+        pass
+    return result
 
 
 @contextmanager

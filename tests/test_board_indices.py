@@ -189,6 +189,64 @@ class BoardSourceTests(unittest.TestCase):
             with self.assertRaises(KeyError): self.provider.industry_chart('index-sh-880501')
             with self.assertRaises(DataError): self.provider.index_chart('index-sh-880501', adjustment='qfq')
 
+    def test_market_catalog_reads_local_equal_weight_and_median_names_and_invalidates(self):
+        from board_indices import TDX_MARKET_INDICES
+        names = ['全Ａ等权', '全Ａ中位', '主板等权', '主板中位', '创业等权', '创业中位',
+                 '科创等权', '科创中位', '北证等权', '北证中位']
+        records = [('000001', '上证指数'), *zip(TDX_MARKET_INDICES, names),
+                   ('880001', '总市值'), ('880005', '涨跌家数'), ('880096', 'ETF等权'), ('600001', '股票')]
+        self.tnf('sh', records)
+        rows = {row['id']: row for row in self.provider.catalog()['indices']}
+        for code, name in zip(TDX_MARKET_INDICES, names):
+            row = rows['sh:' + code]
+            self.assertEqual(row['name'], name)
+            self.assertEqual(row['category'], '主要指数')
+            self.assertFalse(row['hasDailyData'])
+        self.assertIn('全A中位数', rows['sh:880009']['aliases'])
+        self.assertIn('quanazhongweishu', rows['sh:880009']['searchKeys'])
+        for code in ('880001', '880005', '880096', '600001'):
+            self.assertNotIn('sh:' + code, rows)
+        self.tnf('sh', [('880009', '本地中位名称')])
+        renamed = {row['id']: row for row in self.provider.catalog()['indices']}
+        self.assertEqual(renamed['sh:880009']['name'], '本地中位名称')
+        self.assertNotIn('sh:880008', renamed)
+
+    def test_market_chart_periods_daily_returns_and_bounded_cycles_keep_raw_points(self):
+        from cycle_periods import load_base
+        from test_market_data import minute
+        self.as_of = dt.datetime(2026, 1, 6, 16, tzinfo=TZ)
+        self.tnf('sh', [('000001', '上证指数'), ('880008', '全Ａ等权'), ('880009', '全Ａ中位')])
+        for code in ('000001', '880008', '880009'):
+            self.path.with_name('sh' + code + '.day').write_bytes(self.path.read_bytes())
+            path = self.home / 'vipdoc/sh/fzline' / ('sh' + code + '.lc5')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b''.join(minute(dt.date(2026, 1, 6), slot, prices=(104, 105, 103, 104))
+                                      for start in (570, 780) for slot in range(start + 5, start + 121, 5)))
+        with patch('market_data.now', return_value=self.as_of), patch('market_data.MarketData.factors', side_effect=AssertionError('market index requested factors')):
+            for code in ('000001', '880008', '880009'):
+                key = 'index-sh-' + code
+                for period in ('5', '15', '30', '60', '120', 'day', 'week', 'month'):
+                    result = self.provider.index_chart(key, period=period)
+                    self.assertEqual(result['meta']['instrumentType'], 'market-index')
+                    self.assertEqual(result['meta']['adjustmentKey'], 'none')
+                    self.assertEqual(result['meta']['volumeUnit'], '原始量')
+                    self.assertTrue(result['bars'])
+                data = self.provider.index_chart(key, daily=True, history_days=1)
+                self.assertAlmostEqual(data['rows'][0]['returnPct'], -400 / 10400 * 100)
+                bounded = load_base(None, key, 'day', 'qfq', boards=self.provider, start='2026-01-05 15:00', end='2026-01-06 15:00', clock=self.as_of)
+                self.assertEqual(bounded['meta']['instrumentType'], 'market-index')
+                self.assertEqual(bounded['bars'][-1][5], 100)
+                with self.assertRaises(KeyError): self.provider.industry_chart(key)
+                with self.assertRaisesRegex(DataError, '原始指数点位'): self.provider.index_chart(key, adjustment='qfq')
+
+    def test_missing_market_prices_are_explicit_and_directory_names_are_not_invented(self):
+        self.tnf('sh', [('880009', '全Ａ中位')])
+        with patch('market_data.now', return_value=self.as_of):
+            result = self.provider.index_chart('index-sh-880009')
+            self.assertEqual(result['bars'], [])
+            self.assertIn('大盘指数', result['meta']['notice'])
+            with self.assertRaises(KeyError): self.provider.index_chart('index-sh-880008')
+
     def test_pinyin_preserves_digits_latin_and_phrase_pronunciation(self):
         for name, expected in (
             ("创业板指", ("chuangyebanzhi", "cybz")),

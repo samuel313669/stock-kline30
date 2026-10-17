@@ -22,7 +22,7 @@ window.KlineDataStatus = (() => {
   }
   function observe(path, data) {
     if (!data || typeof data !== "object") return;
-    const stock = path.match(/^\/api\/(?:stocks|industry-indices|board-indices)\/([0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6})(\/(daily-returns|chip-costs))?(?:\?|$)/);
+    const stock = path.match(/^\/api\/(?:stocks|industry-indices|board-indices)\/([0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6}|index-industry-(?:equal|median)-[XT][0-9]+)(\/(daily-returns|chip-costs))?(?:\?|$)/);
     if (stock) records.set((stock[3] === "chip-costs" ? "chips:" : stock[3] === "daily-returns" ? "daily:" : "minute:") + stock[1], { ...data.meta, updatedAt: data.meta?.fetchedAt || data.meta?.updatedAt, notice: data.meta?.warning || data.meta?.notice, status: "complete" });
     else if (path === "/api/market-stats/query") records.set("market", { ...data.dataMeta, dataEnd: data.calendarEnd, status: "complete" });
     else if (path === "/api/market-stats/jobs" || path.startsWith("/api/market-stats/jobs/")) records.set("market", { ...records.get("market"), dataEnd: data.dataEnd || records.get("market")?.dataEnd, status: data.status, error: data.message });
@@ -33,7 +33,7 @@ window.KlineDataStatus = (() => {
   }
   return { observe, setContext(value) { Object.assign(context, value); render(); }, fail(path, error) {
     if (error.cancelled) return;
-    const stock = path.match(/^\/api\/(?:stocks|industry-indices|board-indices)\/([0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6})(\/(daily-returns|chip-costs))?(?:\?|$)/);
+    const stock = path.match(/^\/api\/(?:stocks|industry-indices|board-indices)\/([0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6}|index-industry-(?:equal|median)-[XT][0-9]+)(\/(daily-returns|chip-costs))?(?:\?|$)/);
     const key = stock ? (stock[3] === "chip-costs" ? "chips:" : stock[3] === "daily-returns" ? "daily:" : "minute:") + stock[1] : path === "/api/market-stats/query" ? "market" : path === "/api/period-stats/query" ? "period" : null;
     if (key) records.set(key, { ...records.get(key), status: "error", error: error.message });
     render();

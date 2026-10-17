@@ -77,6 +77,35 @@ class StockComparisonTests(unittest.TestCase):
         self.assertEqual([row["key"] for row in result["series"]], keys)
         self.assertEqual(result["issues"][0]["key"], "600900")
 
+    def test_market_indices_compare_raw_points_and_recent_returns_alongside_stocks(self):
+        directory = self.home / 'T0002/hq_cache'
+        directory.mkdir(parents=True)
+        blob = bytearray(50)
+        for code, name in [('000001', '上证指数'), ('880008', '全Ａ等权'), ('880009', '全Ａ中位')]:
+            record = bytearray(360)
+            record[:6] = code.encode('ascii')
+            encoded = name.encode('gbk')
+            record[31:31 + len(encoded)] = encoded
+            blob.extend(record)
+            (self.home / 'vipdoc/sh/lday' / ('sh' + code + '.day')).write_bytes(
+                b''.join(daily(day, close) for day, close in [('2026-01-05', 10000), ('2026-01-06', 11000), ('2026-01-07', 12000)]))
+        (directory / 'shs.tnf').write_bytes(blob)
+        keys = ['index-sh-000001', 'index-sh-880008', 'index-sh-880009']
+        for mode in ('none', 'qfq', 'hfq'):
+            self.provider.factors.reset_mock()
+            data = self.query(codes=['600900', *keys], adjust=mode)
+            self.assertEqual(data['issues'], [])
+            for row in data['series'][1:]:
+                self.assertAlmostEqual(row['lastPct'], 20)
+                self.assertEqual(row['meta']['instrumentType'], 'market-index')
+                self.assertEqual(row['meta']['adjustmentKey'], 'none')
+            self.assertEqual(self.provider.factors.call_count, int(mode != 'none'))
+            self.provider.factors.reset_mock()
+            recent = self.recent(codes=keys, reference=keys[0], days=1, adjust=mode)
+            for row in recent['rows']:
+                self.assertAlmostEqual(row['returnPct'], (12000 / 11000 - 1) * 100)
+            self.provider.factors.assert_not_called()
+
     def test_index_recent_ranges_use_shared_dates_raw_ratios_and_index_reference_fallback(self):
         dates, prices = self.range_history(21)
         keys = self.write_indices(list(zip(dates, prices)))

@@ -63,6 +63,31 @@ test('background visibility migrates as a display preference, preserves false an
   }
 });
 
+test('gap preferences migrate prior visibility, allow independent switches and reject invalid limits', () => {
+  assert.equal(indicators.defaults().showGaps, true);
+  assert.equal(indicators.defaults().gapLimit, 20);
+  for (const showBackgroundBlocks of [true, false]) {
+    const old = { ...indicators.defaults(), showBackgroundBlocks };
+    delete old.showGaps; delete old.gapLimit;
+    const migrated = indicators.normalizeSettings(old);
+    assert.equal(migrated.showGaps, showBackgroundBlocks);
+    assert.equal(migrated.gapLimit, 20);
+    for (const gapLimit of [5, 10, 20, 50, 0]) {
+      const configured = indicators.normalizeSettings({ ...old, showGaps: !showBackgroundBlocks, gapLimit });
+      const restored = indicators.activateSubPane(indicators.normalizeSettings(JSON.parse(JSON.stringify(configured))), 4);
+      assert.equal(restored.showGaps, !showBackgroundBlocks);
+      assert.equal(restored.showBackgroundBlocks, showBackgroundBlocks);
+      assert.equal(restored.gapLimit, gapLimit);
+    }
+  }
+  for (const showGaps of [null, 0, 1, 'false', [], {}]) {
+    assert.throws(() => indicators.normalizeSettings({ ...indicators.defaults(), showGaps }), /缺口显示设置/);
+  }
+  for (const gapLimit of [null, -1, 1, 5.5, 100, '20', false, [], {}]) {
+    assert.throws(() => indicators.normalizeSettings({ ...indicators.defaults(), gapLimit }), /缺口显示数量/);
+  }
+});
+
 test('opening trend separates the four open/close combinations and preserves equality and missing data', () => {
   for (const [opening, close, expected] of [[11, 12, 'highUp'], [9, 8, 'lowDown'], [11, 10.5, 'highDown'],
     [9, 9.5, 'lowUp'], [10, 11, 'neutral'], [10, 9, 'neutral'], [11, 11, 'neutral'], [9, 9, 'neutral']]) {
@@ -115,8 +140,10 @@ test('legacy opening trend modes migrate to one selected category and keep direc
 test('opening trend settings save a unique fixed order, support empty selections and reject invalid arrays', () => {
   assert.equal(indicators.defaults().colorMode, 'previousClose');
   assert.deepEqual(indicators.defaults().openingTrends, []);
-  assert.equal(indicators.colorModes.length, 10);
-  assert.equal(indicators.colorModes.at(-1), 'openingTrend');
+  assert.equal(indicators.colorModes.length, 21);
+  assert.equal(indicators.colorModes[14], 'regression');
+  assert.equal(indicators.colorModes[15], 'openingTrend');
+  assert.equal(indicators.colorModes[16], 'gapContext');
   assert.ok(Object.keys(indicators.openingTrendModes).every(mode => !indicators.colorModes.includes(mode)));
   const normalized = indicators.normalizeSettings({ ...indicators.defaults(), colorMode: 'openingTrend', openingTrends: ['lowUp', 'highDown', 'highUp', 'lowUp'] });
   assert.deepEqual(normalized.openingTrends, ['highUp', 'highDown', 'lowUp']);

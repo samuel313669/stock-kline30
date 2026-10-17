@@ -45,7 +45,8 @@ test('six fixed columns sort the full navigation scope and reuse one batch of ra
   const cell = (key, name) => ui.$(`[data-comparison-row="${key}"] [data-comparison-return="${name}"]`);
   assert.equal(cell('000001', 'recent3').textContent, '+3.00%');
   assert.equal(cell('000001', 'recent6').textContent, '-2.00%');
-  assert.equal(ui.$('[data-comparison-row="000001"]').children.length, 16);
+  assert.equal(ui.$('[data-comparison-row="000001"]').children.length, 17);
+  assert.equal(ui.$('[data-comparison-row="000001"] [data-comparison-market-cap]').textContent, '—');
   assert.equal(cell('000001', 'recent10').textContent, '+8.00%');
   assert.equal(cell('000001', 'recent20').textContent, '+12.00%');
   assert.equal(cell('000001', 'days6to10').textContent, '-4.00%');

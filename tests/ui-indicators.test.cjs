@@ -688,13 +688,13 @@ test('pinyin search supports normalized full names and initials across all scope
   for (const query of ['gpj', "ＧＵ ｐｉａｏ'ｊｉａ", 'gu-piao-jia', '股票甲', '000001']) {
     $('#stock-search').value = query;
     $('#stock-search').dispatchEvent(new window.Event('input', { bubbles: true }));
-    assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001']);
+    assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), query === '000001' ? ['000001', 'index-sh-000001'] : ['000001']);
   }
   $('[data-market="sh"]').click();
-  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001']);
+  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001', 'index-sh-000001']);
   $('[data-market="all"]').click();
   $('[data-category="favorites"]').click();
-  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001']);
+  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001', 'index-sh-000001']);
   $('#stock-search').value = ''; $('#stock-search').dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(window.document.querySelectorAll('.stock-nav').length, 0);
   $('[data-category="all"]').click();
@@ -825,7 +825,7 @@ test('legacy v2 oscillator settings migrate unchanged and common combinations ed
   assert.deepEqual(settings().dailyParameters.rsi.periods, [14]);
   assert.deepEqual(settings().subPanes[6].periodOverrides['30'].rsi.periods, [23]);
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v2'), snapshot);
-  $('.sub-parameter-edit').click(); assert.equal($('.indicator-advanced').open, true);
+  $('.sub-parameter-edit').click(); assert.equal($('#tool-tab-sub-indicators').getAttribute('aria-selected'), 'true');
   $('.indicator-periods').value = '8,16'; $('.indicator-periods').dispatchEvent(new window.Event('input', { bubbles: true }));
   const rsi = () => $('[data-parameter-group="rsi"]');
   rsi().value = '7,21'; rsi().dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -985,7 +985,7 @@ test('indicator buttons handle keyboard focus without moving the stock or cursor
   assert.equal($('.main-indicator-button[aria-pressed="true"]').dataset.mainMode, 'none');
   assert.equal($('.candle-color-button[aria-pressed="true"]').dataset.colorMode, 'previousClose');
   assert.equal($('.indicator-periods'), null);
-  assert.equal($('.parameter-empty').hidden, true);
+  assert.equal($('.sub-parameter-editor .parameter-empty').hidden, true);
   assert.ok($('[data-parameter-group="amount"]'));
   assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads);
   assert.deepEqual(ui.errors, []);
@@ -1000,7 +1000,8 @@ test('categorized selectors apply every added indicator, synchronize shortcuts a
     select.value = value; select.dispatchEvent(new window.Event('change', { bubbles: true }));
   };
   assert.equal(window.document.querySelectorAll('.main-indicator-select optgroup').length, 4);
-  assert.equal(window.document.querySelectorAll('.sub-indicator-select optgroup').length, 4);
+  assert.equal(window.document.querySelectorAll('.sub-indicator-select optgroup').length, 5);
+  assert.ok(window.document.querySelector('.sub-indicator-select optgroup[label="当前列表统计"]'));
   assert.equal(window.document.querySelectorAll('.sub-indicator-select option').length, Object.keys(indicators.subNames).length);
   $('[data-bar-index="79"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 }));
   for (const [kind, count] of [['bbi', 1], ['hma', 4], ['dema', 4], ['tema', 4], ['donchian', 3]]) {
