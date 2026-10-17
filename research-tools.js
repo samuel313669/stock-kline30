@@ -219,9 +219,8 @@
         : state.status === "error" ? "指数目录读取失败：" + state.error + "；输入和名单已保留，请刷新指数目录后重试。"
           : "批量输入自动识别股票、大盘及行业指数；浏览对象类型仅筛选下方列表。";
       if (!indexList) return;
-      const normalize = value => String(value).normalize("NFKC").toUpperCase().replace(/\s+/g, "");
-      const query = normalize(el("index-search").value);
-      const matches = state.status === "ready" ? pickerCatalog().filter(stock => [stock.name, stock.code, stock.key, ...(stock.aliases || []), ...(stock.searchKeys || [])].some(value => normalize(value).includes(query))) : [];
+      const query = SearchUtils.normalizeSearch(el("index-search").value);
+      const matches = state.status === "ready" ? pickerCatalog().filter(stock => SearchUtils.matchesSearch(stock, query, ["name", "code", "key", "aliases", "searchKeys"])) : [];
       if (state.status === "ready") el("index-status").textContent += ` ${matches.length}项 · 点击加入${store.current.name}`;
       el("index-list").replaceChildren(...matches.map(stock => {
         const row = document.createElement("div"), label = document.createElement("span"), button = document.createElement("button");

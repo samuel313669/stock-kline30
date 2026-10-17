@@ -78,6 +78,9 @@ class StockGroupTests(unittest.TestCase):
         self.assertEqual(data["groups"]["concept"][0]["codes"], ["002407", "000001"])
         self.assertIn("lidianchi", data["groups"]["concept"][0]["searchKeys"])
         self.assertIn("ldc", data["groups"]["concept"][0]["searchKeys"])
+        from search_utils import matches_pinyin
+        self.assertTrue(matches_pinyin(data["groups"]["concept"][0]["searchPinyin"], "lidianchi"))
+        self.assertTrue(matches_pinyin(data["groups"]["concept"][0]["searchPinyin"], "gn"))
         boards = {row["name"]: row["codes"] for row in data["groups"]["board"]}
         self.assertEqual(boards["科创板"], ["688001"])
         self.assertEqual(boards["创业板"], ["301001"])

@@ -89,6 +89,17 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual(self.manager.query({"codes": []})["coverage"]["total"], 0)
         self.assertEqual(self.manager.query({"slot": "15:00"})["total"], 0)
 
+    def test_polyphonic_legacy_ranking_and_export_are_consistent(self):
+        self.stocks[0]["name"] = "长鑫科技"
+        self.stocks[1]["name"] = "重庆银行"
+        self.build()
+        summary = self.manager.query({})["summary"]
+        for query, expected in [(q, "000001") for q in ("cxkj", "zxkj", "changxinkeji", "zhangxinkeji")] + [("zqyx", "000002")]:
+            for export in (False, True):
+                result = self.manager.query({"search": query}, export=export)
+                self.assertEqual([row["key"] for row in result["ranking"]], [expected])
+                self.assertEqual(result["summary"], summary)
+
     def test_pinyin_ranking_and_export_keep_unfiltered_summary(self):
         self.stocks[0]["name"] = "平安银行"
         self.stocks[1]["name"] = "重庆银行"

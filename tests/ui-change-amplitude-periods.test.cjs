@@ -125,7 +125,7 @@ test('each pane and timeframe remembers N through navigation, reload and researc
   assert.deepEqual(ui.errors, []); assert.deepEqual(reopened.errors, []);
 });
 
-test('invalid N preserves saved results and viewport; parameter button and E focus N; insufficient history explains blanks', async t => {
+test('invalid N preserves saved results and viewport; parameter button and Alt I focus N; insufficient history explains blanks', async t => {
   const ui = setup(t, fixture, null, storage());
   await waitFor(() => ready(ui)); await setN(ui, 2);
   const before = columns(ui), requests = ui.requests.length;
@@ -142,7 +142,7 @@ test('invalid N preserves saved results and viewport; parameter button and E foc
   ui.$('.sub-parameter-edit').click();
   assert.equal(ui.window.document.activeElement, ui.$('.change-amplitude-periods'));
   ui.$('.chart-scroll').focus();
-  ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true }));
+  ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'i', altKey: true, bubbles: true, cancelable: true }));
   assert.equal(ui.window.document.activeElement, ui.$('.change-amplitude-periods'));
   await setN(ui, 12000);
   assert.match(pane(ui).querySelector('[data-sub-empty="changeAmplitude"]').textContent, /历史不足12000日/);

@@ -149,7 +149,8 @@ class ListBreadth(IndustryBreadth):
         if config["period"] == "cycle":
             from cycle_periods import resolve
             resolve(owner.provider, config["cycleContext"], config["adjust"], clock=owner.clock())
-        catalog = {stock["key"]: stock for stock in owner.provider.catalog()["stocks"]}
+        from search_utils import without_search_pinyin
+        catalog = {stock["key"]: without_search_pinyin(stock) for stock in owner.provider.catalog()["stocks"]}
         if any(key not in catalog for key in config["codes"]):
             raise DataError("当前列表包含已不存在的股票，请刷新列表。")
         stocks = {key: catalog[key] for key in config["codes"]}
@@ -161,6 +162,7 @@ class ListBreadth(IndustryBreadth):
             reference = comparison._catalog([config["reference"]]).get(config["reference"])
             if not reference:
                 raise DataError("列表统计日历参考对象不存在。")
+            reference = without_search_pinyin(reference)
             paths.extend([owner.provider.home / "vipdoc/sh/lday/sh000001.day", comparison._path(reference)])
         prices = file_fingerprints(str(path) for path in paths)
         factors = owner._factor_files(stocks, owner.clock().year, config["adjust"])

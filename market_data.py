@@ -14,7 +14,7 @@ import time
 
 import numpy as np
 from runtime_support import NetworkGate, redact, write_json_cache
-from search_utils import pinyin_search_keys
+from search_utils import pinyin_search_keys, pinyin_search_sources
 from factor_policy import CACHE_ONLY_ERROR, local_time, updated_today, updates_allowed
 
 ROOT = Path(__file__).resolve().parent
@@ -81,7 +81,8 @@ def read_tnf(path, exchange, *, pattern=None):
         if name:
             rows.append({"key": code, "code": f"{code}.{exchange.upper()}", "name": name,
                          "exchange": exchange, "market": EXCHANGES[exchange],
-                         "searchKeys": list(pinyin_search_keys(name))})
+                         "searchKeys": list(pinyin_search_keys(name)),
+                         "searchPinyin": pinyin_search_sources(name)})
     return rows
 
 

@@ -17,13 +17,13 @@ async function ready(t, second = false) {
   await waitFor(() => $('.trading-chart-strategy[aria-selected="true"]') && $('#app').getAttribute('aria-busy') === 'false');
   const selected = () => $('.trading-chart-strategy[aria-selected="true"]')?.dataset.reviewSelect;
   const press = (key, target = $('.chart-scroll'), options = {}) => {
-    const event = new window.KeyboardEvent('keydown', { key, code: 'Key' + key.toUpperCase(), bubbles: true, cancelable: true, ...options });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[jk]$/i.test(key), code: 'Key' + key.toUpperCase(), bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
   return { ...ui, workers, results, selected, press };
 }
 
-test('J and K switch cached chart strategies in filtered order while preserving chart window, cursor and editor', async t => {
+test('Alt J and Alt K switch cached chart strategies in filtered order while preserving chart window, cursor and editor', async t => {
   const ui = await ready(t, true), { $, window, workers, results, selected, press } = ui;
   const ids = [...window.document.querySelectorAll('.trading-chart-strategies [data-review-select]')].map(node => node.dataset.reviewSelect);
   assert.equal(ids.length, 4); assert.equal(selected(), ids[3]);
@@ -46,7 +46,7 @@ test('J and K switch cached chart strategies in filtered order while preserving 
   assert.deepEqual($('.stock-view').getDateWindow(), viewport); assert.equal($('.chart-date-cursor').dataset.cursorDate, cursor);
   assert.equal($('.trading-name').value, '保留草稿'); assert.equal(window.localStorage.getItem('kline30.trading-system.v1'), draft);
   assert.equal(workers.length, 2); assert.equal(ui.requests.length, reads); assert.equal(JSON.stringify(results), snapshots);
-  assert.match($('#shortcut-help').textContent, /J上一项图上策略.*K下一项/);
+  assert.match($('#shortcut-help').textContent, /Alt\+J上一项图上策略.*Alt\+K下一项/);
   assert.deepEqual(ui.errors, []);
 });
 
@@ -57,7 +57,7 @@ test('strategy shortcuts respect typing, IME, modifiers, dialogs, loading and ke
     assert.equal(press('j', target), false);
     assert.equal(press('Process', target, { code: 'KeyJ', keyCode: 229, isComposing: true }), false);
   }
-  for (const modifier of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey']) assert.equal(press('j', undefined, { [modifier]: true }), false);
+  for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey']) assert.equal(press('j', undefined, { [modifier]: true }), false);
   assert.equal(press('k', undefined, { repeat: true }), true);
   $('#shortcuts-enabled').checked = false; assert.equal(press('j'), false); $('#shortcuts-enabled').checked = true;
   $('#app').setAttribute('aria-busy', 'true'); assert.equal(press('j'), false); $('#app').setAttribute('aria-busy', 'false');
@@ -67,8 +67,9 @@ test('strategy shortcuts respect typing, IME, modifiers, dialogs, loading and ke
   $('.trading-result-parameters').click(); await Promise.resolve();
   assert.equal(press('j'), false); $('.trading-review-snapshot').closest('dialog').close();
   assert.equal(selected(), before);
-  assert.equal(press('Process', undefined, { code: 'KeyJ', keyCode: 229, isComposing: true }), true);
-  assert.notEqual(selected(), before);
+  assert.equal(press('Process', undefined, { code: 'KeyJ', keyCode: 229, isComposing: true }), false);
+  assert.equal(selected(), before);
+  assert.equal(window.document.activeElement, $('#stock-search'));
   $('[data-view="chart"]').click();
   const inactive = selected(); assert.equal(press('k'), false); assert.equal(selected(), inactive);
   assert.deepEqual(ui.errors, []);

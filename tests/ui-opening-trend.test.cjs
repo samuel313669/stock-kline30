@@ -37,7 +37,7 @@ async function combination(ui, trends) {
 const visibleLegend = ui => [...ui.$('.opening-trend-legend').children].filter(item => !item.hidden).map(item => item.textContent);
 const selectedTrends = ui => JSON.parse(ui.window.localStorage.getItem('kline30.chart-indicators.v3')).openingTrends;
 function press(ui, node, key, shiftKey = false) {
-  node.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+  node.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), shiftKey, bubbles: true, cancelable: true }));
 }
 const rgb = color => [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16));
 
@@ -206,10 +206,10 @@ test('opening trend survives styles, zoom, log scale, schemes and browser restor
   assert.equal(restored.$('.candle-color-select').value, 'openingTrend');
   assert.deepEqual(visibleLegend(restored), ['高开高走', '高开低走']);
   await color(ui, 'lowOpenUp');
-  $('.chart-scroll').focus(); $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+  $('.chart-scroll').focus(); $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'c', altKey: true, bubbles: true, cancelable: true }));
   await waitFor(() => first.dataset.colorReferenceKind === 'gapContext');
   assert.equal($('.gap-color-legend').hidden, false);
-  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'c', altKey: true, bubbles: true, cancelable: true }));
   await waitFor(() => first.dataset.colorReferenceKind === 'stageHighNewLow');
   assert.equal($('.opening-trend-legend').hidden, true); assert.equal($('.extrema-color-legend').hidden, false);
   $('.scheme-restore').click(); await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $('[data-candle-body-index="0"]').dataset.colorReferenceKind === 'openingTrend');

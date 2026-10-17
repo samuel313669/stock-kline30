@@ -102,7 +102,7 @@ test('dense minute candles keep narrow hollow borders inside their original foot
   assert.deepEqual(ui.errors, []);
 });
 
-test('style keyboard navigation preserves window, cursor and calculations, while C still cycles colors', async t => {
+test('style keyboard navigation preserves window, cursor and calculations, while Alt C cycles colors', async t => {
   const ui = setup(t, fixture, null, preferences), { $, window } = ui;
   await ready(ui);
   $('.stock-view').setDateWindow(1, 5); $('.stock-view').focusBar(3);
@@ -112,7 +112,7 @@ test('style keyboard navigation preserves window, cursor and calculations, while
   const main = window.KlineIndicators.calculateMain, sub = window.KlineIndicators.calculateSub;
   window.KlineIndicators.calculateMain = (...args) => { mainCalls++; return main(...args); };
   window.KlineIndicators.calculateSub = (...args) => { subCalls++; return sub(...args); };
-  const key = value => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }));
+  const key = value => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: value, altKey: value === 'c', bubbles: true, cancelable: true }));
   $('[data-candle-style="solid"]').focus(); key('ArrowRight');
   await waitFor(() => $('.candle-style-legend').textContent.includes('阳空阴实'));
   assert.equal(window.document.activeElement, $('[data-candle-style="upHollow"]'));

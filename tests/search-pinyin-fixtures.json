@@ -1,0 +1,6 @@
+[
+  {"name":"长鑫科技","sources":[[["zhang","chang"],["xin","xun"],["ke"],["ji","qi"]]],"yes":["cxkj","zxkj","changxinkeji","zhangxinkeji","angxin","xkj"],"no":["changzhang","czxkj","cxkeji"]},
+  {"name":"重庆银行","sources":[[["zhong","chong","tong"],["qing"],["yin"],["xing","hang","heng"]]],"yes":["cqyh","zqyx","chongqingyinhang","zhongqingyinxing"],"no":["chongzhong","cqyhang"]},
+  {"name":"分支隔离","sources":[[["ab","cd"],["ef","gh"]],[["ij","kl"]]],"yes":["abe","cdef","bgh","ce","kl"],"no":["abcd","bc","defij","eij","aef","af"]},
+  {"name":"字母数字","sources":[[["s"],["t"],["chang","zhang"],["an"],["5"],["0"],["e"],["t"],["f"]]],"yes":["stca50etf","stzhangan50etf","50etf"],"no":["stcz","stchangzhang"]}
+]

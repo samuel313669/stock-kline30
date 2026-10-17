@@ -23,6 +23,8 @@ from indicator_stats import IndicatorStats
 from stock_comparison import StockComparison
 from stock_events import StockEvents
 from cycle_periods import chart as cycle_chart
+from quotes import Quotes
+from quote_analysis import QuoteAnalysis
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -35,6 +37,8 @@ class LocalHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 STATIC = {"/exports.js": ("exports.js", "text/javascript"),
+          "/quote-analysis-core.js": ("quote-analysis-core.js", "text/javascript"),
+          "/quotes.js": ("quotes.js", "text/javascript"),
           "/custom-time-markers.js": ("custom-time-markers.js", "text/javascript"),
           "/list-breadth.js": ("list-breadth.js", "text/javascript"),
           "/industry-breadth.js": ("industry-breadth.js", "text/javascript"),
@@ -50,6 +54,7 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/trading-worker.js": ("trading-worker.js", "text/javascript"),
           "/research-tools.js": ("research-tools.js", "text/javascript"),
           "/request-client.js": ("request-client.js", "text/javascript"),
+          "/search-utils.js": ("search-utils.js", "text/javascript"),
           "/data-status.js": ("data-status.js", "text/javascript"),
           "/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
           "/app.js": ("app.js", "text/javascript"), "/market-stats.js": ("market-stats.js", "text/javascript"),
@@ -70,6 +75,10 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
     periods = periods or PeriodStats(provider, statistics)
     indicators = indicators or IndicatorStats(provider, clock=statistics.clock)
     boards = BoardIndices(provider.home, clock=statistics.clock, industry=getattr(indicators, "industry_indices", None), provider=provider)
+    factor_path = getattr(indicators, "path", None)
+    quotes = Quotes(provider, boards, factor_path=factor_path if isinstance(factor_path, (str, os.PathLike)) else None,
+                    clock=statistics.clock)
+    quote_analysis = QuoteAnalysis(quotes)
     search = SegmentSearch(boards, statistics)
     stock_comparison = StockComparison(provider, clock=statistics.clock, boards=boards)
     stock_events = stock_events or StockEvents(provider, clock=statistics.clock)
@@ -172,7 +181,13 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                 if not isinstance(payload, dict):
                     raise DataError("请求必须为 JSON 对象。")
                 path = urlparse(self.path).path
-                if path == "/api/market-stats/jobs":
+                if path == "/api/quotes/query":
+                    self.json(200, quotes.query(payload))
+                elif path == "/api/quotes/analysis/jobs":
+                    self.json(202, quote_analysis.start(payload))
+                elif path.startswith("/api/quotes/analysis/jobs/") and path.endswith("/cancel"):
+                    self.json(200, quote_analysis.cancel(path.removeprefix("/api/quotes/analysis/jobs/").removesuffix("/cancel")))
+                elif path == "/api/market-stats/jobs":
                     self.json(202, statistics.start())
                 elif path == "/api/indicator-stats/jobs":
                     self.json(202, indicators.start(payload))
@@ -262,6 +277,22 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                               int(query["historyDays"][0]) if "historyDays" in query else None,
                               daily=daily, all_history=query.get("allHistory") == ["1"], industry_only=industry_only,
                               baseline_date=query.get("baselineDate", [None])[0]))
+                elif parsed.path == "/api/quotes/calendar":
+                    self.json(200, quotes.calendar())
+                elif parsed.path.startswith("/api/quotes/history/"):
+                    query = parse_qs(parsed.query)
+                    self.json(200, quote_analysis.history(parsed.path.removeprefix("/api/quotes/history/"),
+                              {"date": query.get("date", [None])[0], "adjust": query.get("adjust", ["qfq"])[0]}))
+                elif parsed.path == "/api/quotes/analysis/catalog":
+                    query = parse_qs(parsed.query)
+                    self.json(200, quote_analysis.catalog(json.loads(query.get("parameters", ["{}"]) [0])))
+                elif parsed.path.startswith("/api/quotes/analysis/jobs/"):
+                    identity = parsed.path.removeprefix("/api/quotes/analysis/jobs/")
+                    if identity.endswith("/results"):
+                        query = parse_qs(parsed.query)
+                        self.json(200, quote_analysis.results(identity.removesuffix("/results"), int(query.get("offset", ["0"])[0]), int(query.get("limit", ["300"])[0])))
+                    else:
+                        self.json(200, quote_analysis.status(identity))
                 elif parsed.path.startswith("/api/stock-events/jobs/"):
                     self.json(200, stock_events.status(parsed.path.removeprefix("/api/stock-events/jobs/")))
                 elif parsed.path.startswith("/api/indicator-stats/jobs/"):
@@ -326,6 +357,7 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
 
         def log_message(self, format, *args):
             pass
+    Handler.quote_analysis = quote_analysis
     return Handler
 
 
@@ -345,6 +377,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        server.RequestHandlerClass.quote_analysis.close()
         indicators.close()
         server.server_close()
 

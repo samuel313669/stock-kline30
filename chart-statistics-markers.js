@@ -184,6 +184,9 @@ window.createChartStatisticsMarkers = ({ root, request, getScope, getContext, on
       lookbacks: [settings.lookback], metricIds: ["record:" + settings.lookback, settings.metric] };
   }
   function contextChanged(refresh = false) {
+    if (getContext().active === false) {
+      clear(); signature = ""; return;
+    }
     const nextTriggerScope = currentTriggerScope(), triggerChanged = nextTriggerScope !== triggerScope;
     triggerScope = nextTriggerScope;
     controls();

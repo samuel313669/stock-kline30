@@ -157,7 +157,7 @@ test('span validation, browser/scheme restore, reset and C cycling also work in 
   }
   change(ui, '.candle-gap-span', 2);
   $('.scheme-name').value = '缺口前后2根'; $('.scheme-save').click();
-  const press = (key, shiftKey = false) => $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+  const press = (key, shiftKey = false) => $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), shiftKey, bubbles: true, cancelable: true }));
   press('c'); assert.equal($('.candle-color-select').value, 'stageHighNewLow'); assert.equal($('.candle-gap-settings').hidden, true);
   press('C', true); assert.equal($('.candle-color-select').value, 'gapContext');
   assert.equal(ui.requests.length, before); assert.equal(runs, 0); assert.equal(workers.length, 0);

@@ -74,7 +74,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     <p class="marker-status section-note" role="status"></p><details class="marker-issues" hidden><summary>查看日线缺失及异常</summary><ul></ul></details>
     <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。颜色区分触发条件：涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。常用指数竖线根部用“上、深、创、科、北”分别表示上证、深证、创业板、科创板、北交所，标记沿用竖线颜色。同日或同一周/月周期，指数和行业各保留一个代表标记，根部显示代表指数；每类优先涨跌幅达标来源，再取对应绝对幅度最大者，相同时按指数ID排序。行业在指数上叠加，悬浮K线分别查看两类依据与全部来源。触发日仍按日期计数，区间结束日包含触发日。</p></details>`;
   const el = name => root.querySelector(".marker-" + name);
-  const normalize = text => String(text).normalize("NFKC").toLowerCase().replaceAll("ü", "v").replace(/[\s'’\-]+/g, "");
+  const normalize = SearchUtils.normalizeSearch;
   const chosen = () => new Set(settings.boardIds || []);
   const boardCategory = board => board.category?.startsWith("行业") ? "行业" : board.category;
   const thresholdsFor = board => board ? settings.boardThresholds[board.id] || settings.categoryThresholds[boardCategory(board)] || settings.thresholds : settings.thresholds;
@@ -90,7 +90,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     return boards.filter(board => (category === "all" || (exchange
       ? board.exchange === exchange && ["主要指数", "沪市指数", "深市指数", "北证指数"].includes(board.category)
       : board.category === category || (category === "行业" && board.category?.startsWith("行业"))))
-      && [board.name, board.code, ...(board.aliases || []), ...(board.searchKeys || [])].some(text => normalize(text).includes(query)));
+      && SearchUtils.matchesSearch(board, query));
   }
   function save() {
     try { localStorage.setItem(storageKey, JSON.stringify({ ...settings, sourceMode: automaticSources ? "stock" : "manual" })); storageAvailable = true; }

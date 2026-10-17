@@ -5,7 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 import re
 import struct
-from search_utils import pinyin_search_keys
+from search_utils import pinyin_search_keys, pinyin_search_sources
 
 
 def read_block_dat(path, valid_codes):
@@ -155,6 +155,7 @@ def load_groups(home, stock_rows):
         # Keep the meaningful source order (industry hierarchy, listing boards first).
         for row in rows:
             row["count"] = len(row["codes"])
+            row["searchPinyin"] = pinyin_search_sources(row["name"], row["section"])
             row["searchKeys"] = list(dict.fromkeys(key for text in (row["name"], row["section"])
                                                   for key in pinyin_search_keys(text)))
     return {"groups": groups, "watchlist": watchlist, "meta": {"source": "通达信本地分类", "warnings": warnings}}

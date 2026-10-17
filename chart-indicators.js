@@ -12,7 +12,7 @@
     dema: "单重与双重EMA组合，共用均线周期。", tema: "单重、双重、三重EMA组合，共用均线周期。", donchian: "所设周期此前最高、最低价及中轨，不含当前K线。",
     chipCost: "每日筹码分位与平均成本；分钟图使用前一交易日数据。", vwma: "收盘价按成交量加权，使用独立周期。" };
   const subDescriptions = { volume: "成交量及可编辑均量线，单位为股；量/均量使用最短周期，均量包含当前K线。", macd: "DIF、DEA与MACD柱；游标显示交叉、柱值转正转负及扩大缩小。", kdj: "K、D、J三条线，参考20/50/80；阈值状态以K线数值为准，J不裁切。",
-    changeAmplitude: "按当前K线周期取截至当前的最近N根K线，默认N=1，各副图、各周期独立保存。日线计日，分钟线计根，周/月线计周/月，涨跌段计段。以区间首根原有前收为基准B：涨跌幅＝（当前收盘−B）÷B×100%，振幅＝（区间最高−区间最低）÷B×100%。分钟线以前一根收盘为基准，每日首个标准时段使用昨收；日线使用昨收，周/月线及涨跌段使用上一周期收盘。计算使用完整已加载行情，隐藏时段、缩放和平移只改变展示。历史不足N根、基准无效或所需行情缺失时留空；振幅要求区间高低价全部有效，涨跌段沿用完整性检查。红涨绿跌柱及黄色振幅线共用百分比纵轴；绝对涨跌幅与振幅各按最小阈值独立过滤，等于阈值也显示，0表示不过滤。Top X%按当前日期窗口及已显示时段分别选取涨幅、跌幅最大的K线，名次向上取整，边界并列全部保留，再叠加绝对涨跌幅阈值；振幅不受Top影响。未达标处留空，游标保留原始值。",
+    changeAmplitude: "按当前K线周期取截至当前的最近N根K线，默认N=1，各副图、各周期独立保存。日线计日，分钟线计根，周/月线计周/月，涨跌段计段。以区间首根原有前收为基准B：涨跌幅＝（当前收盘−B）÷B×100%，振幅＝（区间最高−区间最低）÷B×100%。分钟线以前一根收盘为基准，每日首个标准时段使用昨收；日线使用昨收，周/月线及涨跌段使用上一周期收盘。计算使用完整已加载行情，隐藏时段、缩放和平移只改变展示。历史不足N根、基准无效或所需行情缺失时留空；振幅要求区间高低价全部有效，涨跌段沿用完整性检查。红涨绿跌柱及黄色振幅线共用百分比纵轴；两序列独立选择绝对值>、≥、<、≤条件，旧设置沿用≥。两序列可分别配置Top开关、比例与绝对值最大／最小排名；涨跌幅默认涨跌分别排名，可切换合并绝对值排名并包含零值。先按当前窗口与已显示时段的原始有效样本排名，数量向上取整、边界并列全部保留，再与数值条件取交集。原始振幅小于绝对涨跌幅的柱位默认突出背景，可独立关闭，浮点相等不触发。过滤只影响绘制，游标保留原始值。",
     amount: "通达信原始成交额及可编辑均额线，单位为元；分钟、周、月线按周期累计，不随价格复权。缺失时留空。",
     rsi: "可同时比较1—4个RSI周期，范围0—100，参考30/50/70；状态使用最短周期。", cci: "典型价偏离程度，参考线−100/0/100。", wr: "1—4个周期的威廉值，范围−100—0，参考−80/−50/−20；状态使用最短周期。", obv: "按相邻收盘涨跌累计成交量，附可编辑SMA均线，单位为股。",
     atr: "真实波幅的Wilder平滑值，曲线单位为元；游标另列ATR/收盘百分比。", bias: "收盘价相对各组MA的偏离百分比，并显示各周期方向是否一致。",
@@ -200,11 +200,29 @@
     return { ...value };
   }
   const changeAmplitudePeriod = (settings, period) => settings.changeAmplitudePeriods?.[period] ?? 1;
+  function normalizeChangeAmplitudeCompare(value = { change: "ge", amplitude: "ge" }) {
+    if (!value || ["change", "amplitude"].some(key => !["gt", "ge", "lt", "le"].includes(value[key]))) throw new Error("绝对值比较须选择 >、≥、< 或 ≤。");
+    return { change: value.change, amplitude: value.amplitude };
+  }
+  function normalizeChangeAmplitudeRanking(value = null) {
+    if (value === null || value === undefined) return null;
+    const valid = side => side && typeof side.enabled === "boolean" && Number.isFinite(side.percent) && side.percent > 0 && side.percent <= 100 && ["max", "min"].includes(side.rank);
+    if (!valid(value.change) || !valid(value.amplitude) || !["separate", "combined"].includes(value.change.group)) throw new Error("两条序列的Top比例须大于0且不超过100，并选择有效排名方式。");
+    return { change: { enabled: value.change.enabled, percent: value.change.percent, rank: value.change.rank, group: value.change.group },
+      amplitude: { enabled: value.amplitude.enabled, percent: value.amplitude.percent, rank: value.amplitude.rank } };
+  }
+  function passesAbsolute(value, threshold, operation = "ge") {
+    if (!Number.isFinite(value)) return false;
+    const magnitude = Math.abs(value);
+    return operation === "gt" ? magnitude > threshold : operation === "lt" ? magnitude < threshold : operation === "le" ? magnitude <= threshold : magnitude >= threshold;
+  }
+  const amplitudeAnomaly = (change, amplitude) => Number.isFinite(change) && Number.isFinite(amplitude)
+    && amplitude < Math.abs(change) - 1e-10 * Math.max(1, Math.abs(change), Math.abs(amplitude));
   const periodUnit = period => ({ day: "日", week: "周", month: "月", cycle: "段" }[period] || "根");
   const defaultSubPanes = () => subPaneOrder.map((subIndicator, index) => ({ subIndicator, visible: index === 0,
     dailyParameters: parameters.defaults(), periodOverrides: {}, subDisplay: { references: true, states: true },
-    changeAmplitudePeriods: {}, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults() }));
-  const defaults = () => ({ version: 4, priceSources: parameters.defaultPriceSources(), colorStyle: "segments", overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudePeriods: {}, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults(), subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", extremaColorComparison: "sameField", priceVolumeColorPrice: "highLow", colorMaPeriod: 20, colorRegressionPeriod: 20, colorRegressionBasis: "price", gapColorSpan: 10, openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, showGaps: true, gapLimit: 20, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+    changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults() }));
+  const defaults = () => ({ version: 4, cursorCloseLine: true, windowCloseLine: true, priceSources: parameters.defaultPriceSources(), colorStyle: "segments", overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults(), subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", extremaColorComparison: "sameField", priceVolumeColorPrice: "highLow", colorMaPeriod: 20, colorRegressionPeriod: 20, colorRegressionBasis: "price", gapColorSpan: 10, openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, showGaps: true, gapLimit: 20, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
   function normalizeSubPane(value) {
     if (!value || !Object.hasOwn(subNames, value.subIndicator) || typeof value.visible !== "boolean") throw new Error("副图指标或显隐设置无效。");
     const subDisplay = value.subDisplay ?? { references: true, states: true };
@@ -218,6 +236,8 @@
     return { subIndicator: value.subIndicator, visible: value.visible, ...parameters.migrate({ ...value, version: value.version ?? 3 }),
       subDisplay: { ...subDisplay }, changeAmplitudePeriods: normalizeChangeAmplitudePeriods(value.changeAmplitudePeriods),
       changeAmplitudeFilter: { ...filter }, changeAmplitudeTop: normalizeTopFilter(value.changeAmplitudeTop),
+      changeAmplitudeCompare: normalizeChangeAmplitudeCompare(value.changeAmplitudeCompare), changeAmplitudeRanking: normalizeChangeAmplitudeRanking(value.changeAmplitudeRanking),
+      changeAmplitudeHighlight: value.changeAmplitudeHighlight !== false,
       rangeReturnTop: normalizeTopFilter(value.rangeReturnTop), listBaselineDate: baselineDate, listPriceStats: normalizeListPriceStats(value.listPriceStats), listThresholdStats: normalizeListThresholdStats(value.listThresholdStats) };
   }
   // Top-level fields remain available to single-pane callers and older research schemes.
@@ -225,6 +245,7 @@
     if (!Number.isInteger(number) || number < 1 || number > 9) throw new Error("副图编辑编号须为1—9。");
     const pane = settings.subPanes[number - 1];
     return { ...settings, activeSubPane: number, subIndicator: pane.subIndicator, subDisplay: pane.subDisplay,
+      changeAmplitudeCompare: pane.changeAmplitudeCompare, changeAmplitudeRanking: pane.changeAmplitudeRanking, changeAmplitudeHighlight: pane.changeAmplitudeHighlight,
       changeAmplitudePeriods: pane.changeAmplitudePeriods, changeAmplitudeFilter: pane.changeAmplitudeFilter, changeAmplitudeTop: pane.changeAmplitudeTop, rangeReturnTop: pane.rangeReturnTop, listBaselineDate: pane.listBaselineDate ?? null, listPriceStats: pane.listPriceStats, listThresholdStats: pane.listThresholdStats };
   }
   function updateSubPane(settings, number, patch) {
@@ -321,8 +342,37 @@
     });
     return { values: histogram, topSummary: { ...top, ...groups }, topStatistics: summarizeChangeAmplitude(histogram, indices, true) };
   }
-  function filterChangeAmplitudeTop(sub, rawTop, visibleIndices) {
+  function filterChangeAmplitudeTop(sub, rawTop, visibleIndices, rawRanking = null) {
     const top = normalizeTopFilter(rawTop), indices = new Set(visibleIndices);
+    const ranking = normalizeChangeAmplitudeRanking(rawRanking);
+    if (ranking) {
+      function filter(raw, drawn, options, separate = false) {
+        if (!options.enabled) return { values: drawn, groups: null };
+        const groupKeys = separate ? ["up", "down"] : ["combined"];
+        const groups = Object.fromEntries(groupKeys.map(key => {
+          const samples = [...indices].map(i => raw[i]).filter(value => Number.isFinite(value) && (key === "combined" || (key === "up" ? value > 0 : value < 0)))
+            .map(Math.abs).sort((a, b) => options.rank === "min" ? a - b : b - a);
+          const count = Math.ceil(samples.length * options.percent / 100);
+          return [key, { total: samples.length, cutoff: count ? samples[count - 1] : null, displayed: 0 }];
+        }));
+        const values = drawn.map((value, i) => {
+          const rawValue = raw[i], key = separate ? rawValue > 0 ? "up" : rawValue < 0 ? "down" : null : "combined", stats = groups[key];
+          if (!indices.has(i) || !Number.isFinite(value) || !stats || stats.cutoff === null || !passesAbsolute(rawValue, stats.cutoff, options.rank === "min" ? "le" : "ge")) return null;
+          stats.displayed++; return value;
+        });
+        return { values, groups };
+      }
+      const change = filter(sub.rawValues.change, sub.histogram, ranking.change, ranking.change.group === "separate");
+      if (ranking.change.enabled && ["up", "down"].includes(top.mode)) change.values = change.values.map(value => Number.isFinite(value) && (top.mode === "up" ? value > 0 : value < 0) ? value : null);
+      const amplitude = filter(sub.rawValues.amplitude, sub.lines[0].values, ranking.amplitude);
+      const empty = { total: 0, cutoff: null, displayed: 0 };
+      return { ...sub, histogram: change.values, lines: [{ ...sub.lines[0], values: amplitude.values }], ranking,
+        windowSummary: summarizeChangeAmplitude(sub.rawValues.change, indices),
+        topSummary: ranking.change.enabled ? { mode: "both", percent: ranking.change.percent, rank: ranking.change.rank, group: ranking.change.group,
+          up: change.groups.up || change.groups.combined || empty, down: change.groups.down || empty } : null,
+        ...(ranking.change.enabled && change.groups.combined ? { combinedTop: change.groups.combined } : {}),
+        amplitudeTopSummary: amplitude.groups, topStatistics: ranking.change.enabled ? summarizeChangeAmplitude(change.values, indices, true) : null };
+    }
     const { values, ...summary } = rankTopReturns(sub.rawValues.change, sub.histogram, top, indices);
     return { ...sub, histogram: values, windowSummary: summarizeChangeAmplitude(sub.rawValues.change, indices), ...summary };
   }
@@ -336,7 +386,7 @@
   }
   function annotateTopSignals(bars, rawSub, filteredSub, selectedTimes, context = {}) {
     const series = rawSub.id === "changeAmplitude" ? [{ raw: rawSub.rawValues.change, drawn: rawSub.histogram,
-      visible: filteredSub.histogram, top: filteredSub.topSummary }]
+      visible: filteredSub.histogram, top: filteredSub.topSummary, combined: filteredSub.combinedTop }]
       : rawSub.id === "rangeReturn" ? [rawSub.dailyHistogram, ...rawSub.histograms].filter(Boolean).map((item, index) => {
         const filtered = [filteredSub.dailyHistogram, ...filteredSub.histograms].filter(Boolean)[index];
         return { raw: item.rawValues || item.values, drawn: item.values, visible: filtered.values, top: filtered.topSummary };
@@ -352,9 +402,9 @@
       if (!times.has(bar.time)) continue;
       const matches = series.some(item => {
         const value = item.raw[index], direction = value > 0 ? "up" : value < 0 ? "down" : null;
-        const cutoff = direction && item.top?.[direction].cutoff;
+        const cutoff = direction && (item.combined || item.top?.[direction])?.cutoff;
         return Number.isFinite(value) && Number.isFinite(item.drawn[index]) && direction && Number.isFinite(cutoff)
-          && (item.top.mode === "both" || item.top.mode === direction) && Math.abs(value) >= cutoff;
+          && (item.top.mode === "both" || item.top.mode === direction) && (item.top.rank === "min" ? Math.abs(value) <= cutoff : Math.abs(value) >= cutoff);
       });
       if (!matches) continue;
       if (series.some(item => Number.isFinite(item.visible[index]) && item.visible[index] !== 0)) {
@@ -508,6 +558,8 @@
       listThresholdStats: subPanes[activeSubPane - 1].listThresholdStats,
       subIndicator: value.subIndicator, colorMode, colorMaPeriod, colorRegressionPeriod, colorRegressionBasis, gapColorSpan, extremaColorComparison, priceVolumeColorPrice, openingTrends, candleStyle, showBackgroundBlocks, showGaps, gapLimit,
       subDisplay: { references: subDisplay.references, states: subDisplay.states },
+      cursorCloseLine: value.cursorCloseLine !== false, windowCloseLine: value.windowCloseLine !== false,
+      changeAmplitudeCompare: normalizeChangeAmplitudeCompare(value.changeAmplitudeCompare), changeAmplitudeRanking: normalizeChangeAmplitudeRanking(value.changeAmplitudeRanking), changeAmplitudeHighlight: value.changeAmplitudeHighlight !== false,
       changeAmplitudePeriods: normalizeChangeAmplitudePeriods(value.changeAmplitudePeriods),
       changeAmplitudeFilter: { change: filter.change, amplitude: filter.amplitude },
       changeAmplitudeTop: normalizeTopFilter(value.changeAmplitudeTop), rangeReturnTop: normalizeTopFilter(value.rangeReturnTop),
@@ -1340,8 +1392,8 @@
           ? (highs[i] - lows[i]) / baseline * 100 : null;
       });
       sub.rawValues = { change, amplitude };
-      sub.histogram = change.map(value => finite(value) && Math.abs(value) >= settings.changeAmplitudeFilter.change ? value : null);
-      sub.lines = [series("amplitude", "振幅", amplitude.map(value => finite(value) && value >= settings.changeAmplitudeFilter.amplitude ? value : null), colors[1])];
+      sub.histogram = change.map(value => passesAbsolute(value, settings.changeAmplitudeFilter.change, settings.changeAmplitudeCompare.change) ? value : null);
+      sub.lines = [series("amplitude", "振幅", amplitude.map(value => passesAbsolute(value, settings.changeAmplitudeFilter.amplitude, settings.changeAmplitudeCompare.amplitude) ? value : null), colors[1])];
       sub.references = [0];
     } else if (sub.id === "industryChange" || sub.id === "industryAmplitude") {
       sub.references = [0]; sub.bounds = sub.id === "industryChange" ? [-100, 100] : [0, 100];
@@ -1386,6 +1438,7 @@
     subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub, normalizeChangeAmplitudePeriods, changeAmplitudePeriod, periodUnit, listPriceStatsDefaults, normalizeListPriceStats, listThresholdStatsDefaults, normalizeListThresholdStats, colorMaPeriodMax, normalizeColorRegressionPeriod, normalizeColorRegressionBasis, regressionColorBasisNames, regressionColorReferences,
     calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
     rollingExtreme, previousPrice, sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
+  Object.assign(api, { normalizeChangeAmplitudeCompare, normalizeChangeAmplitudeRanking, passesAbsolute, amplitudeAnomaly });
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

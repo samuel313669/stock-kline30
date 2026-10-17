@@ -102,7 +102,7 @@ test('background switch persists in browser and schemes, restores old schemes to
   await toggle(ui, true); $('.scheme-restore').click();
   await waitFor(() => $('.scheme-status').textContent.includes('方案已恢复') && $('[data-chart-backgrounds]').getAttribute('aria-pressed') === 'false');
   assertVisibility(ui, false); assert.equal($('.record-type[data-record-type="low"]').checked, false);
-  $('.chart-scroll').focus(); $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'd', bubbles: true, cancelable: true }));
+  $('.chart-scroll').focus(); $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'b', altKey: true, bubbles: true, cancelable: true }));
   assert.equal($('.record-enabled').checked, false); assert.equal($('.chart-background-enabled').checked, false);
   await toggle(ui, true); assert.equal($('.record-enabled').checked, false); assert.equal($('.record-legend').hidden, true);
   await waitFor(() => !$('.chart-svg [data-record-type]'));

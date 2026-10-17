@@ -190,6 +190,13 @@ class CatalogAndCacheTests(unittest.TestCase):
         rows = read_tnf(self.make_tnf("sz", [("000001", "平安银行"), ("000002", "重庆银行")]), "sz")
         self.assertEqual(rows[0]["searchKeys"], ["pinganyinhang", "payh"])
         self.assertEqual(rows[1]["searchKeys"], ["chongqingyinhang", "cqyh"])
+        from search_utils import matches_stock
+        self.assertIn("chong", rows[1]["searchPinyin"][0][0])
+        self.assertIn("zhong", rows[1]["searchPinyin"][0][0])
+        self.assertTrue(matches_stock(rows[1], "zqyx"))
+        stock = read_tnf(self.make_tnf("sh", [("688001", "长鑫科技")]), "sh")[0]
+        for query in ("cxkj", "zxkj", "changxinkeji", "zhangxinkeji"):
+            self.assertTrue(matches_stock(stock, query))
 
     def test_new_factor_response_cached_without_token(self):
         provider = MarketData(home=self.root, cache_dir=self.root)

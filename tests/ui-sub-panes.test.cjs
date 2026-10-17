@@ -87,7 +87,7 @@ test('Alt S opens the active sub-pane editor, preserves drafts and applies param
   ui.$('.main-parameter-editor [data-parameter-target="daily"]').click();
   const before = settingsOf(ui), requests = ui.requests.length, viewport = ui.$('.stock-view').getDateWindow();
   const fast = () => ui.$('.sub-parameter-editor [data-parameter-field="fast"]');
-  assert.equal(press(ui, 's'), true);
+  assert.equal(press(ui, 'o', { altKey: true }), true);
   assert.equal(ui.$('#chart-tools').hidden, true);
   assert.equal(press(ui, 's', { altKey: true, repeat: true }), true);
   assert.equal(ui.$('#chart-tools').hidden, true);
@@ -118,7 +118,7 @@ test('Alt S opens the active sub-pane editor, preserves drafts and applies param
   assert.deepEqual(settingsOf(ui).periodOverrides, before.periodOverrides);
   assert.deepEqual(ui.$('.stock-view').getDateWindow(), viewport);
   assert.equal(ui.requests.length, requests);
-  assert.match(ui.$('#shortcut-help').textContent, /Alt \+ S编辑当前副图/);
+  assert.match(ui.$('#shortcut-help').textContent, /Alt\+S编辑当前副图/);
   assert.equal(ui.$('.sub-parameter-edit').getAttribute('aria-keyshortcuts'), 'Alt+S');
   press(ui, 'Escape');
   ui.window.innerWidth = 390; ui.window.dispatchEvent(new ui.window.Event('resize'));

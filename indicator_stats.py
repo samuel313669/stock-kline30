@@ -30,7 +30,7 @@ from factor_policy import next_update, updated_today, updates_allowed
 from market_data import CHART_PERIODS, DataError, ROOT, TZ, adjust_bars, now, read_minute_bars
 from market_stats import StatsNotReady, stock_scope
 from runtime_support import NetworkGate, file_fingerprints, redact
-from search_utils import matches_stock, normalize_search
+from search_utils import matches_stock, normalize_search, without_search_pinyin
 
 BITS = {"ready": 1, "bull": 2, "bear": 4, "neutral": 8, "crossReady": 16, "golden": 32,
         "dead": 64, "overbought": 128, "oversold": 256, "high": 512, "low": 1024,
@@ -340,7 +340,7 @@ class IndicatorStats:
             selected = self._select_metrics(description["metrics"], payload["metricIds"])
             description["metrics"] = selected
             metric_ids = [row["id"] for row in selected]
-        stocks = {row["key"]: row for row in self.provider.catalog()["stocks"]}
+        stocks = {row["key"]: without_search_pinyin(row) for row in self.provider.catalog()["stocks"]}
         scope = sorted(stock_scope(payload, stocks))
         if period == "cycle" and not isinstance(payload.get("cycleContext"), dict):
             raise DataError("涨跌段统计需要统一参考上下文。")
@@ -850,7 +850,7 @@ class IndicatorStats:
                 resolve(self.provider, snapshot["config"]["cycleContext"], snapshot["config"]["adjust"], clock=self.clock())
             except DataError as exc:
                 raise StatsNotReady(str(exc)) from None
-        stocks = {row["key"]: row for row in self.provider.catalog()["stocks"]}
+        stocks = {row["key"]: without_search_pinyin(row) for row in self.provider.catalog()["stocks"]}
         if digest(stocks) != snapshot["catalogHash"] or self._due(snapshot):
             raise StatsNotReady("行情目录或可用时间已更新，请刷新指标统计。")
         if self._price_files(snapshot["stocks"], snapshot["config"].get("basePeriod", snapshot["config"]["period"])) != snapshot["fingerprints"]:

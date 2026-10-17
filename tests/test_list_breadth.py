@@ -86,6 +86,15 @@ class ListBreadthTests(unittest.TestCase):
             (self.provider.cache_dir / f"{stock['code']}-2026.json").write_text(json.dumps({
                 "code": stock["code"], "source": "Tushare", "factors": values, "fetchedAt": self.clock.isoformat()}))
 
+    def test_search_metadata_preserves_list_calculation_cache(self):
+        from search_utils import pinyin_search_sources
+        job, result = self.result()
+        for stock in self.stocks:
+            stock['searchPinyin'] = pinyin_search_sources(stock['name'])
+        cached, repeated = self.result()
+        self.assertEqual(cached['version'], job['version'])
+        self.assertEqual(repeated, result)
+
     def test_baseline_counts_entire_history_and_exact_date_equal_denominator(self):
         _, result = self.result()
         self.assertEqual(result["scopeTotal"], 3)

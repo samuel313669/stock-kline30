@@ -12,7 +12,7 @@ import time
 
 from market_data import DataError, now, read_tnf
 from period_metrics import period_metrics, INDEX_FIELDS
-from search_utils import pinyin_search_keys
+from search_utils import pinyin_search_keys, pinyin_search_sources
 
 CATEGORIES = {"12": "行业", "2": "行业（旧版）", "3": "地域", "4": "概念", "5": "风格"}
 TDX_MARKET_INDICES = ("880008", "880009", "880018", "880019", "880038", "880039", "880048", "880049", "880078", "880079")
@@ -228,6 +228,7 @@ class BoardIndices:
             found[identity] = {"id": identity, "code": code + "." + exchange.upper(),
                                "exchange": exchange, "name": name, "category": category,
                                "aliases": aliases,
+                               "searchPinyin": pinyin_search_sources(name, *aliases, category),
                                "searchKeys": list(dict.fromkeys(key for text in (name, *aliases, category)
                                                                  for key in pinyin_search_keys(text))),
                                "hasDailyData": (self.home / "vipdoc" / exchange / "lday" / f"{exchange}{code}.day").is_file()}

@@ -13,6 +13,7 @@ from market_data import DataError, TZ, valid_factor
 from market_stats import StatsNotReady
 from runtime_support import file_fingerprints, redact
 from factor_policy import next_update
+from search_utils import pinyin_search_sources, without_search_pinyin
 
 ALGORITHM_VERSION = 1
 KEY_PATTERN = r"index-industry-(equal|median)-([XT][0-9]+)"
@@ -102,7 +103,7 @@ class IndustryIndices:
         payload = self.owner.provider.groups()
         if payload.get("meta", {}).get("warnings", {}).get("industry"):
             raise DataError("行业分类读取失败，请刷新通达信分类。")
-        return {row["id"]: row for row in payload["groups"]["industry"]
+        return {row["id"]: without_search_pinyin(row) for row in payload["groups"]["industry"]
                 if re.fullmatch(r"industry:[XT][0-9]+", row["id"]) and row["name"] != "未分类"}
 
     def catalog(self):
@@ -114,6 +115,7 @@ class IndustryIndices:
                              "code": None, "exchange": None, "category": "行业", "synthetic": True,
                              "source": "当前行业成员前复权价格合成", "calculationMethod": method,
                              "industryLevel": group.get("section", "行业"), "memberTotal": len(set(group["codes"])),
+                             "searchPinyin": pinyin_search_sources(group["name"] + " · " + label, group.get("section", "行业")),
                              "hasDailyData": True, "hasMinuteData": False, "searchKeys": group.get("searchKeys", [])})
         return rows
 
@@ -174,7 +176,7 @@ class IndustryIndices:
     def _dependencies(self, config, groups):
         from indicator_stats import digest
         owner = self.owner
-        catalog = {row["key"]: row for row in owner.provider.catalog()["stocks"]}
+        catalog = {row["key"]: without_search_pinyin(row) for row in owner.provider.catalog()["stocks"]}
         members = {key: catalog[key] for group in groups.values() for key in sorted(set(group["codes"])) if key in catalog}
         _, _, calendar_path = self.calendar()
         paths = [owner._source_path(stock, "day") for stock in members.values()] + [calendar_path]

@@ -80,9 +80,9 @@ test('invalid regression settings preserve the last valid result and rules/perio
   assert.equal(saved(reopened).colorRegressionBasis, 'slope');
   assert.equal(saved(reopened).colorRegressionPeriod, 3);
   assert.equal(body(reopened, 4).dataset.colorReferenceKind, 'regression');
-  ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'c', shiftKey: true, bubbles: true, cancelable: true }));
+  ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'c', altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
   assert.equal(ui.$('.candle-color-select').value, 'aboveMa');
-  ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+  ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'c', altKey: true, bubbles: true, cancelable: true }));
   assert.equal(ui.$('.candle-color-select').value, 'regression');
   assert.deepEqual(ui.errors, []); assert.deepEqual(reopened.errors, []);
 });

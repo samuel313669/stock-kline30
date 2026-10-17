@@ -59,14 +59,20 @@ async function waitFor(check, message = 'UI did not settle', timeout = 10000) {
   }
 }
 
+function closeFixture(holder) {
+  holder.window.close();
+  holder.window = null;
+}
+
 function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:399006', 'sh:000680'], thresholds: {
   up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 }
 } }, savedStorage = {}, { initialStrategyRun = false, freshChart = false } = {}) {
   const dom = new JSDOM(fs.readFileSync(path.join(project, 'index.html'), 'utf8'), {
     url: 'http://127.0.0.1:8765', runScripts: 'outside-only', pretendToBeVisual: true
   });
-  t.after(() => dom.window.close());
+  t.after(closeFixture.bind(null, { window: dom.window }));
   const { window } = dom, requests = [], errors = [], downloads = [];
+  const quoteJobs = new Map();
   window.innerWidth = 1440;
   // Existing chart tests isolate their own feature; event tests explicitly enable announcements.
   window.localStorage.setItem('kline30.stock-event-markers.v1', JSON.stringify({ enabled: false, up: true, down: true }));
@@ -96,6 +102,18 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     if (route === '/api/stocks') value = { stocks, meta: { counts: { sz: 2, sh: 0, bj: 0 } } };
     else if (route === '/api/groups') value = { groups: { industry: [], concept: [], board: [], style: [] }, watchlist: [], meta: {} };
     else if (route === '/api/board-indices') value = { indices, meta: {} };
+    else if (route === '/api/quotes/calendar') value = { dates, asOf: `${year}-10-17T16:00:00+08:00` };
+    else if (route === '/api/quotes/analysis/jobs') {
+      const id = 'quotes-' + quoteJobs.size;
+      value = { id, status: 'complete', total: body.codes.length, completed: body.codes.length, date: body.date === 'latest' ? dates.at(-1) : body.date,
+        rows: body.codes.map(({ key }) => ({ key, missing: {} })) };
+      quoteJobs.set(id, value);
+    }
+    else if (route.startsWith('/api/quotes/analysis/jobs/')) {
+      const id = route.split('/')[5], job = quoteJobs.get(id) || { total: 0, completed: 0, rows: [] };
+      const offset = Number(new URL(url, window.location.href).searchParams.get('offset') || 0);
+      value = { ...job, status: route.endsWith('/cancel') ? 'cancelled' : 'complete', rows: job.rows.slice(offset, offset + 300) };
+    }
     else if (route === '/api/stock-events/jobs') value = { id: 'events-' + body.key, key: body.key, status: 'complete',
       events: [], processed: 0, total: 0, coverageComplete: true, lastUpdated: null };
     else if (route === '/api/stock-comparison/recent') value = comparisonRecentResult(body);

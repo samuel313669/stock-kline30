@@ -97,7 +97,7 @@ test('shared bases remain independent through mode changes, preferences, schemes
     assert.equal(paint(body(ui, 4)), color); assert.deepEqual(card.getDateWindow(), originalWindow);
     ui.$('.chart-fullscreen').click(); await frame(ui); assert.equal(fullscreenElement, null);
   }
-  const press = (key, shiftKey = false) => ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+  const press = (key, shiftKey = false) => ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), shiftKey, bubbles: true, cancelable: true }));
   change(ui, '.candle-color-select', 'previousClose');
   for (const mode of indicators.colorModes.slice(1).concat('previousClose')) { press('c'); assert.equal(ui.$('.candle-color-select').value, mode); }
   press('C', true); assert.equal(ui.$('.candle-color-select').value, 'priceVolumeHigh');

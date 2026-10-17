@@ -10,12 +10,12 @@ window.createPeriodComparison = ({ root, request, getScope, onStale, esc, year, 
   const overallFields = metrics.map(([key, label]) => [key, ["up", "down", "flat"].includes(key) ? label + "K线" : key === "stocks" ? "参与股票（去重）" : label]);
   root.innerHTML = `
     <div class="section-heading"><div><h3>两个时间段对比</h3><p class="section-note">相同股票范围 · 整段概览与8个时段 · 差值统一为 B − A</p></div></div>
-    <div class="comparison-ranges">${["a", "b"].map(key => `<fieldset><legend>时间段 ${key.toUpperCase()} <kbd aria-hidden="true">${key.toUpperCase()}</kbd></legend><div class="stats-filters">
+    <div class="comparison-ranges">${["a", "b"].map(key => `<fieldset><legend>时间段 ${key.toUpperCase()} <kbd aria-hidden="true">Alt+${key.toUpperCase()}</kbd></legend><div class="stats-filters">
       <label class="comparison-source">选择分段<select id="compare-${key}-segment"><option value="">自定义日期</option></select></label>
-      <label>开始日期<input id="compare-${key}-start" type="date" min="${year}-01-01" max="${today}" aria-keyshortcuts="${key.toUpperCase()}" required></label>
+      <label>开始日期<input id="compare-${key}-start" type="date" min="${year}-01-01" max="${today}" aria-keyshortcuts="Alt+${key.toUpperCase()}" required></label>
       <label>结束日期<input id="compare-${key}-end" type="date" min="${year}-01-01" max="${today}" required></label>
     </div></fieldset>`).join("")}</div>
-    <div class="comparison-actions"><button id="compare-run" type="button" class="btn" aria-keyshortcuts="C" title="比较 A / B（C）" disabled><span id="compare-run-label">比较 A / B</span> <kbd aria-hidden="true">C</kbd></button><button id="compare-swap" type="button" class="btn" aria-keyshortcuts="X" title="交换 A / B（X）">交换 A / B <kbd aria-hidden="true">X</kbd></button><span class="section-note">A / B 定位区间；编辑后按 Esc 退出，再按 C 比较。日期限今年，包含首尾。</span></div>
+    <div class="comparison-actions"><button id="compare-run" type="button" class="btn" aria-keyshortcuts="Alt+C" title="比较 A / B（Alt+C）" disabled><span id="compare-run-label">比较 A / B</span> <kbd aria-hidden="true">Alt+C</kbd></button><button id="compare-swap" type="button" class="btn" aria-keyshortcuts="Alt+X" title="交换 A / B（Alt+X）">交换 A / B <kbd aria-hidden="true">Alt+X</kbd></button><span class="section-note">Alt+A / Alt+B 定位区间；编辑后按 Esc 退出，再按 Alt+C 比较。日期限今年，包含首尾。</span></div>
     <p id="compare-status" class="stats-padding section-note" role="status" aria-live="polite">请等待全市场统计准备完成。</p>
     <div id="compare-output" hidden><div id="compare-periods" class="comparison-periods"></div>
       <div id="compare-overall"></div><p id="compare-period-status" class="stats-padding section-note" role="status"></p>
@@ -223,7 +223,7 @@ window.createPeriodComparison = ({ root, request, getScope, onStale, esc, year, 
         const range = getRange(key);
         el(key + "-segment").innerHTML = '<option value="">自定义日期</option>' + segments.map(s => `<option value="${esc(s.id)}">第${s.number}段 · ${s.start} — ${s.end}</option>`).join("");
         el(key + (segments.length ? "-start" : "-segment")).removeAttribute("aria-keyshortcuts");
-        el(key + (segments.length ? "-segment" : "-start")).setAttribute("aria-keyshortcuts", key.toUpperCase());
+        el(key + (segments.length ? "-segment" : "-start")).setAttribute("aria-keyshortcuts", "Alt+" + key.toUpperCase());
         setRange(key, range);
       }
       if (!edited && segments.length >= 2) {

@@ -272,6 +272,11 @@ class BoardSourceTests(unittest.TestCase):
         self.assertIn("zhuyaozhishu", rows["sh:000688"]["searchKeys"])
         self.assertIn("meitan", rows["sh:881001"]["searchKeys"])
         self.assertIn("hy", rows["sh:881001"]["searchKeys"])
+        from search_utils import matches_pinyin, pinyin_search_sources
+        self.assertEqual(rows["sh:000688"]["searchPinyin"],
+                         pinyin_search_sources(rows["sh:000688"]["name"], *rows["sh:000688"]["aliases"], "主要指数"))
+        self.assertTrue(matches_pinyin(rows["sh:000688"]["searchPinyin"], "kcbz"))
+        self.assertTrue(matches_pinyin(rows["sh:881001"]["searchPinyin"], "xy"))
         self.tnf("sz", [("399006", "更新名称")])
         updated = next(row for row in self.provider.catalog()["indices"] if row["id"] == "sz:399006")
         self.assertIn("gengxinmingcheng", updated["searchKeys"])

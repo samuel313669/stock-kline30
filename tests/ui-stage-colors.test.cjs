@@ -70,7 +70,7 @@ test('stage coloring ignores all background switches, survives hidden slots and 
   ui.$('.stock-view').setDateWindow(0, 0);
   await waitFor(() => body(ui, 4)); assert.equal(paint(body(ui, 4)), color);
   ui.$('.range-preset[data-days="6"]').click();
-  const press = (key, shiftKey = false) => ui.$('.chart-svg').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+  const press = (key, shiftKey = false) => ui.$('.chart-svg').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), shiftKey, bubbles: true, cancelable: true }));
   press('c'); await waitFor(() => ui.$('.candle-color-select').value === 'stageHighBear');
   press('C', true); await waitFor(() => ui.$('.candle-color-select').value === 'stageHighBull');
   assert.equal(ui.requests.length, before);

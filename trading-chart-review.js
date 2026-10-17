@@ -70,12 +70,12 @@
     } catch { /* Current-page controls remain usable without storage. */ }
     const toolbar = document.createElement("section"); toolbar.className = "trading-chart-review"; toolbar.hidden = true;
     toolbar.setAttribute("aria-label", "K线上的策略与收益");
-    toolbar.setAttribute("aria-keyshortcuts", "J K");
+    toolbar.setAttribute("aria-keyshortcuts", "Alt+J Alt+K");
     toolbar.innerHTML = `<div class="trading-chart-filter-row"><h3>图上策略</h3>${typeControls("筛选图上策略类型")}<button class="btn trading-chart-all" type="button" aria-haspopup="dialog">全部策略</button></div>${filterControls("图上策略")}<div class="trading-chart-selector"><div class="trading-chart-strategies indicator-strip" role="tablist" aria-label="查看已运行策略"></div></div><p class="trading-type-note section-note" role="status" aria-live="polite" hidden></p><div class="trading-result-context"><h4 class="trading-result-name">尚未回测</h4><small>完整回测</small><button class="btn trading-result-parameters" type="button" aria-haspopup="dialog" disabled>参数快照</button></div><div class="trading-chart-overview"><div class="trading-chart-metrics"></div></div><div class="trading-chart-display" role="group" aria-label="策略K线显示"><span class="trading-display-label">图上标注</span><button class="btn" type="button" data-trading-display="points">B/S买卖点</button><button class="btn" type="button" data-trading-display="returns">收益标注</button><details class="trading-display-settings"><summary>标注样式</summary><div class="trading-display-settings-body"></div></details></div><p class="trading-chart-range section-note" role="status" aria-live="polite"></p>`;
     const strip = toolbar.querySelector(".trading-chart-strategies"), metrics = toolbar.querySelector(".trading-chart-metrics"), rangeNote = toolbar.querySelector(".trading-chart-range");
     const switcher = document.createElement("div"); switcher.className = "trading-chart-switcher";
     switcher.setAttribute("role", "group"); switcher.setAttribute("aria-label", "切换图上策略");
-    switcher.innerHTML = '<button class="btn" type="button" data-review-step="-1" aria-label="上一项图上策略" aria-keyshortcuts="J" title="上一项图上策略（J），按当前筛选循环切换">‹ <kbd>J</kbd></button><button class="btn" type="button" data-review-step="1" aria-label="下一项图上策略" aria-keyshortcuts="K" title="下一项图上策略（K），按当前筛选循环切换"><kbd>K</kbd> ›</button>';
+    switcher.innerHTML = '<button class="btn" type="button" data-review-step="-1" aria-label="上一项图上策略" aria-keyshortcuts="Alt+J" title="上一项图上策略（Alt+J），按当前筛选循环切换">‹ <kbd>Alt+J</kbd></button><button class="btn" type="button" data-review-step="1" aria-label="下一项图上策略" aria-keyshortcuts="Alt+K" title="下一项图上策略（Alt+K），按当前筛选循环切换"><kbd>Alt+K</kbd> ›</button>';
     toolbar.querySelector(".trading-chart-all").before(switcher);
     const riskPanel = document.createElement("section"); riskPanel.className = "trading-chart-risk"; riskPanel.hidden = true;
     riskPanel.setAttribute("aria-label", "图上策略止盈止损收益");

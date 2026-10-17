@@ -1,0 +1,209 @@
+import datetime as dt
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+import struct
+import tempfile
+import threading
+import types
+import unittest
+from unittest.mock import Mock, patch
+import urllib.request
+
+from market_data import DataError, TZ
+from quotes import Quotes, SLOTS
+
+
+def daily(day, close=1000, volume=100, amount=1000):
+    return struct.pack("<IIIIIfII", int(day.replace("-", "")), close, close + 100, close - 100, close, amount, volume, 0)
+
+
+def minute(day, clock, close=11, volume=100, amount=1000):
+    date = dt.date.fromisoformat(day)
+    return struct.pack("<HHfffffII", (date.year - 2004) * 2048 + date.month * 100 + date.day,
+                       clock, close, close + 1, close - 1, close, amount, volume, 0)
+
+
+class QuoteTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.stocks = [{"key": "000001", "code": "000001.SZ", "exchange": "sz", "name": "甲"},
+                       {"key": "000002", "code": "000002.SZ", "exchange": "sz", "name": "乙"}]
+        self.provider = types.SimpleNamespace(home=self.home, cache_dir=self.home / "factors", catalog=lambda: {"stocks": self.stocks},
+                                              stock=Mock(side_effect=AssertionError("K线读取")), factors=Mock(side_effect=AssertionError("联网因子")))
+        self.clock = dt.datetime(2026, 1, 5, 10, tzinfo=TZ)
+        self.path = self.home / "factors.sqlite"
+        self.quotes = Quotes(self.provider, factor_path=self.path, clock=lambda: self.clock)
+        self.write("lday", "000001", daily("2025-12-31") + daily("2026-01-05", 1200))
+
+    def write(self, directory, key, data):
+        path = self.home / "vipdoc/sz" / directory / ("sz" + key + (".day" if directory == "lday" else ".lc5"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def query(self, *keys, refresh=False):
+        return self.quotes.query({"codes": [{"key": key} for key in (keys or ("000001",))], "refresh": refresh})["rows"]
+
+    def factors(self, code="000001.SZ", fetched="2026-01-05T18:00:00+08:00", **values):
+        for year in {day[:4] for day in values}:
+            path = self.provider.cache_dir / f"{code}-{year}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"source": "Tushare", "code": code, "fetchedAt": fetched,
+                                        "factors": {day: value for day, value in values.items() if day.startswith(year)}}), encoding="utf-8")
+
+    def test_daily_must_be_closed_and_latest_minute_wins_until_daily_tie(self):
+        self.write("fzline", "000001", b"".join(minute("2026-01-05", m) for m in SLOTS))
+        row = self.query()[0]
+        self.assertEqual((row["source"], row["asOf"], row["latest"], row["volume"]), ("minute", "2026-01-05T10:00:00+08:00", 11, 600))
+        self.clock = self.clock.replace(hour=15)
+        row = self.query()[0]
+        self.assertEqual((row["source"], row["latest"]), ("daily", 12))
+
+    def test_cross_year_ex_rights_reference_and_original_prices(self):
+        self.clock = self.clock.replace(hour=16)
+        self.factors(**{"2025-12-31": 1, "2026-01-05": 2})
+        row = self.query()[0]
+        self.assertEqual((row["latest"], row["open"], row["previousDate"], row["previousClose"], row["change"], row["changePct"]),
+                         (12, 12, "2025-12-31", 5, 7, 140))
+        self.assertEqual(row["units"]["volume"], "股")
+        self.assertEqual(row["amplitude"], 40)
+        self.assertEqual(row["units"]["amplitude"], "%")
+        self.provider.stock.assert_not_called()
+        self.provider.factors.assert_not_called()
+
+    def test_missing_factors_or_previous_close_keep_other_fields(self):
+        self.clock = self.clock.replace(hour=16)
+        row = self.query()[0]
+        self.assertEqual(row["latest"], 12)
+        for field in ("previousClose", "change", "changePct", "amplitude"):
+            self.assertIsNone(row[field])
+            self.assertIn("因子", row["missing"][field])
+        self.write("lday", "000001", daily("2026-01-05"))
+        self.assertIn("上一", self.query()[0]["missing"]["previousClose"])
+
+    def test_minute_gaps_preserve_last_and_known_open_without_fabricating_totals(self):
+        self.write("fzline", "000001", b"".join(minute("2026-01-05", m) for m in (575, 585, 600)))
+        row = self.query()[0]
+        self.assertEqual((row["latest"], row["open"]), (11, 11))
+        for field in ("high", "low", "volume", "amount"):
+            self.assertIsNone(row[field])
+            self.assertIn("缺段", row["missing"][field])
+        self.write("fzline", "000001", minute("2026-01-05", 600))
+        self.assertIsNone(self.query()[0]["open"])
+
+    def test_future_records_become_available_without_file_change(self):
+        self.write("fzline", "000001", minute("2026-01-05", 575, 11) + minute("2026-01-05", 580, 13) + minute("2027-01-05", 575, 90))
+        self.clock = self.clock.replace(hour=9, minute=35)
+        self.assertEqual(self.query()[0]["latest"], 11)
+        self.clock = self.clock.replace(minute=40)
+        self.assertEqual(self.query()[0]["latest"], 13)
+        self.assertEqual(self.query()[0]["asOf"], "2026-01-05T09:40:00+08:00")
+
+    def test_file_updates_refresh_and_partial_failure(self):
+        self.clock = self.clock.replace(hour=16)
+        self.assertEqual(self.query()[0]["latest"], 12)
+        self.write("lday", "000001", daily("2026-01-05", 1400))
+        rows = self.query("000002", "000001", "missing", "index-industry-equal-X1")
+        self.assertEqual(rows[1]["latest"], 14)
+        self.assertTrue(rows[0]["missing"])
+        self.assertIn("合成", rows[3]["missing"]["latest"])
+        self.assertEqual(self.query(refresh=True)[0]["latest"], 14)
+
+    def test_shared_and_json_factors_resolve_by_timestamp_and_value_updates(self):
+        self.clock = self.clock.replace(hour=16)
+        self.factors(**{"2025-12-31": 1, "2026-01-05": 2})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("CREATE TABLE factors(code,date,value,fetched,PRIMARY KEY(code,date))")
+            db.executemany("INSERT INTO factors VALUES (?,?,?,?)", [("000001.SZ", day, value, "2026-01-05T18:00:00+08:00") for day, value in (("2025-12-31", 1), ("2026-01-05", 4))])
+        self.assertEqual(self.query()[0]["previousClose"], 2.5)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE factors SET value=5 WHERE date='2026-01-05'")
+        self.assertEqual(self.query()[0]["previousClose"], 2)
+        self.factors(fetched="2026-01-06T10:00:00+08:00", **{"2025-12-31": 1, "2026-01-05": 2})
+        self.assertEqual(self.query()[0]["previousClose"], 5)
+        path = self.provider.cache_dir / "days/2026-01-05.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"source": "Tushare", "date": "2026-01-05", "fetchedAt": "2026-01-07T00:00:00+08:00", "factors": {"000001.SZ": 10}}), encoding="utf-8")
+        self.assertEqual(self.query()[0]["previousClose"], 1)
+
+    def test_raw_index_needs_no_factors(self):
+        self.clock = self.clock.replace(hour=16)
+        self.quotes.boards = types.SimpleNamespace(catalog=lambda: {"indices": [{"id": "sz:000001", **self.stocks[0]}]})
+        row = self.query("index-sz-000001")[0]
+        self.assertEqual((row["previousClose"], row["changePct"]), (10, 20))
+        self.assertEqual(row["units"]["price"], "点")
+        self.assertEqual(row["amplitude"], 20)
+
+    def test_amplitude_uses_unrounded_quote_reference_and_reports_units(self):
+        self.clock = self.clock.replace(hour=16)
+        self.factors(**{"2025-12-31": 3, "2026-01-05": 7})
+        result = self.quotes.query({"codes": [{"key": "000001"}]})
+        row = result["rows"][0]
+        self.assertAlmostEqual(row["amplitude"], 2 / (10 * 3 / 7) * 100)
+        self.assertNotEqual(row["amplitude"], round(row["amplitude"], 2))
+        self.assertEqual(result["units"]["amplitude"], "%")
+
+    def test_amplitude_is_zero_for_flat_day_and_missing_for_incomplete_intraday(self):
+        self.factors(**{"2025-12-31": 1, "2026-01-05": 1})
+        self.write("fzline", "000001", minute("2026-01-05", 575) + minute("2026-01-05", 585))
+        row = self.query()[0]
+        self.assertIsNone(row["amplitude"])
+        self.assertIn("缺段", row["missing"]["amplitude"])
+        self.write("fzline", "000001", minute("2026-01-05", 575))
+        self.assertAlmostEqual(self.query()[0]["amplitude"], 20)
+        self.clock = self.clock.replace(hour=16)
+        self.write("lday", "000001", daily("2025-12-31") + struct.pack("<IIIIIfII", 20260105, 1000, 1000, 1000, 1000, 1000, 100, 0))
+        self.assertEqual(self.query()[0]["amplitude"], 0)
+
+    def test_minute_previous_close_can_use_prior_completed_day_even_if_incomplete(self):
+        self.write("lday", "000001", b"")
+        self.write("fzline", "000001", minute("2025-12-31", 900, 10) + minute("2026-01-05", 575, 11))
+        self.factors(**{"2025-12-31": 1, "2026-01-05": 1})
+        self.assertEqual(self.query()[0]["previousClose"], 10)
+
+    def test_validation_and_invalid_factors(self):
+        for payload in ({"codes": None}, {"codes": [{}] * 6001}, {"codes": [], "refresh": 1}):
+            with self.assertRaises(DataError):
+                self.quotes.query(payload)
+        self.clock = self.clock.replace(hour=16)
+        self.factors(**{"2025-12-31": -1, "2026-01-05": 2})
+        self.assertIsNone(self.query()[0]["previousClose"])
+        self.assertEqual(self.quotes.query({"codes": [None, "000001", {"key": []}]})["rows"][0]["latest"], None)
+
+    def test_http_batch_is_local_only_and_never_starts_statistics(self):
+        from server import LocalHTTPServer, make_handler
+        statistics = Mock(clock=lambda: self.clock)
+        indicators = Mock(path=self.path)
+        handler = make_handler(self.provider, statistics=statistics, periods=Mock(), indicators=indicators, stock_events=Mock())
+        with LocalHTTPServer(("127.0.0.1", 0), handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with patch("factor_sync.fetch_day_factors", side_effect=AssertionError("联网因子")) as fetch, \
+                        patch("market_data.MarketData.factors", side_effect=AssertionError("下载因子")) as factors:
+                    request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/api/quotes/query",
+                                                     data=json.dumps({"codes": [{"key": "000001"}, {"key": "000002"}, {"key": "index-industry-equal-X1"}]}).encode(),
+                                                     headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(request) as response:
+                        result = json.load(response)
+                        self.assertEqual(response.status, 200)
+                    self.assertEqual(len(result["rows"]), 3)
+                    self.assertIsNotNone(result["rows"][0]["latest"])
+                    self.assertIsNone(result["rows"][1]["latest"])
+                    fetch.assert_not_called()
+                    factors.assert_not_called()
+                    statistics.start.assert_not_called()
+                    indicators.start.assert_not_called()
+                    self.provider.stock.assert_not_called()
+                    self.provider.factors.assert_not_called()
+            finally:
+                server.shutdown()
+                worker.join()
+
+
+if __name__ == "__main__":
+    unittest.main()

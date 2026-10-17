@@ -30,7 +30,7 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
   const save = () => { try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { } };
   const scope = () => state.scope === "all" ? null : getScope().codes;
   root.innerHTML = `<section class="panel indicator-stats-controls" aria-label="指标统计条件">
-    <div class="section-heading"><div><h2>多周期指标统计</h2><p class="section-note">新高新低 · 多空数量 · 交叉与极值区 · 历史趋势</p></div><div class="indicator-stats-actions"><button class="btn" data-indicator-refresh>刷新统计 <kbd>R</kbd></button><button class="btn" data-indicator-cancel disabled>取消计算</button></div></div>
+    <div class="section-heading"><div><h2>多周期指标统计</h2><p class="section-note">新高新低 · 多空数量 · 交叉与极值区 · 历史趋势</p></div><div class="indicator-stats-actions"><button class="btn" data-indicator-refresh title="刷新指标统计（Alt+R）" aria-keyshortcuts="Alt+R">刷新统计 <kbd>Alt+R</kbd></button><button class="btn" data-indicator-cancel disabled>取消计算</button></div></div>
     <div class="stats-filters"><label>股票范围<select data-indicator-scope><option value="all">全市场</option><option value="list">当前列表范围</option></select></label>
       <label>K线周期<select data-indicator-period>${Object.entries(names).map(([id, name]) => `<option value="${id}">${name}</option>`).join("")}</select></label>
       <label>复权<select data-indicator-adjust><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select></label>

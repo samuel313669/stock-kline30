@@ -74,6 +74,20 @@ class IndustryIndexTests(unittest.TestCase):
         self.assertEqual(result['status'], 'complete', result)
         return result
 
+    def test_search_metadata_preserves_calculation_cache_and_indexes_synthetic_names(self):
+        from search_utils import matches_pinyin, pinyin_search_sources
+        self.group['name'] = '重庆银行'
+        job = self.job()
+        original = self.engine.chart(self.key, self.days[0])['bars']
+        for stock in self.stocks:
+            stock['searchPinyin'] = pinyin_search_sources(stock['name'])
+        for group in self.groups:
+            group['searchPinyin'] = pinyin_search_sources(group['name'], group['section'])
+        self.assertEqual(self.job()['id'], job['id'])
+        self.assertEqual(self.engine.chart(self.key, self.days[0])['bars'], original)
+        row = next(row for row in self.engine.catalog() if row['id'] == self.key)
+        self.assertTrue(matches_pinyin(row['searchPinyin'], 'zqyxdq'))
+
     def test_fixed_baseline_precision_even_median_and_ohlc(self):
         result = self.engine.chart(self.key, self.days[0])
         self.assertEqual(result['bars'][0][5], 1000)

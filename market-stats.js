@@ -33,7 +33,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
 
   root.innerHTML = `
     <section class="panel stats-filter-panel" aria-label="统计范围">
-      <div class="section-heading"><div><h2>全市场时段统计</h2><p class="section-note">${year}年 · 每根有效30分钟K线等权 · 8个时段全部参与</p></div><button id="stats-refresh" class="btn" type="button" aria-keyshortcuts="R">刷新统计 <kbd>R</kbd></button></div>
+      <div class="section-heading"><div><h2>全市场时段统计</h2><p class="section-note">${year}年 · 每根有效30分钟K线等权 · 8个时段全部参与</p></div><button id="stats-refresh" class="btn" type="button" aria-keyshortcuts="Alt+R">刷新统计 <kbd>Alt+R</kbd></button></div>
       <div class="stats-filters">
         <label>股票范围<select id="stats-scope"><option value="all">全市场</option><option value="list">当前列表范围</option></select></label>
         <label>日期范围<select id="stats-days"><option value="20">最近20个交易日</option><option value="60">最近60个交易日</option><option value="120">最近120个交易日</option><option value="0" selected>今年全部</option><option value="custom">自定义日期</option></select></label>
@@ -48,7 +48,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
         <div class="stats-filters segment-filters"><label class="segment-board-search">搜索参考指数<input id="stats-board-search" type="search" placeholder="名称 / 代码 / 拼音或首字母" title="支持拼音全拼和首字母，如 chuangyebanzhi / cybz" autocomplete="off"></label><button id="stats-board-reload" type="button" class="btn">刷新指数列表</button><span id="stats-board-count" class="section-note"></span></div>
         <p id="stats-board-selection" class="section-note stats-padding" role="status">点击参考指数即可生成分段。</p>
         <div id="stats-board" class="segment-board-list" role="region" aria-label="参考指数平铺列表，可滚动" tabindex="0"><p class="section-note">正在加载参考指数…</p></div>
-        <div class="segment-thresholds">${[["up", "上涨", 3], ["down", "下跌", 3], ["amplitude", "振幅", 5]].map(([key, label, value]) => `<div><label><input id="stats-trigger-${key}" type="checkbox" checked> ${label}超过</label><input id="stats-threshold-${key}" type="number" aria-label="${label}阈值百分比" min="0" step="any" value="${value}" required><span>%</span></div>`).join("")}<button id="stats-generate" type="button" class="btn" aria-keyshortcuts="G" title="生成分段（G）">生成分段 <kbd aria-hidden="true">G</kbd></button></div>
+        <div class="segment-thresholds">${[["up", "上涨", 3], ["down", "下跌", 3], ["amplitude", "振幅", 5]].map(([key, label, value]) => `<div><label><input id="stats-trigger-${key}" type="checkbox" checked> ${label}超过</label><input id="stats-threshold-${key}" type="number" aria-label="${label}阈值百分比" min="0" step="any" value="${value}" required><span>%</span></div>`).join("")}<button id="stats-generate" type="button" class="btn" aria-keyshortcuts="Alt+Y" title="生成分段（Alt+Y）">生成分段 <kbd aria-hidden="true">Alt+Y</kbd></button></div>
         <p id="stats-parameter-note" class="section-note stats-padding"></p>
         <div class="stats-padding"><button id="stats-find-parameters" type="button" class="btn">寻找最佳参数</button></div>
         <details id="stats-parameter-search" class="parameter-search"></details>
@@ -182,11 +182,10 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
   });
   el("find-parameters").addEventListener("click", () => parameterSearch.open());
   function renderBoards() {
-    const normalizeSearch = text => text.normalize("NFKC").toLowerCase().replace(/ü/g, "v").replace(/[\s'’\-]+/g, "");
-    const search = normalizeSearch(el("board-search").value);
+    const search = SearchUtils.normalizeSearch(el("board-search").value);
     const categories = new Map();
     for (const board of boardList) {
-      if (![board.name, board.code, board.category, ...(board.aliases || []), ...(board.searchKeys || [])].some(text => normalizeSearch(text).includes(search))) continue;
+      if (!SearchUtils.matchesSearch(board, search, ["name", "code", "category", "aliases", "searchKeys"])) continue;
       if (!categories.has(board.category)) categories.set(board.category, []);
       categories.get(board.category).push(board);
     }

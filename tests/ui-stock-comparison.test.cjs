@@ -982,7 +982,7 @@ test('comparison refresh button, header refresh and R reload the reference befor
   $('.stock-nav[data-key="000002"]').click();
   await waitFor(() => $('[data-comparison-name]').textContent === '股票乙' && $('[data-comparison-price]').textContent !== '—');
   const triggers = [() => $('[data-comparison-refresh]').click(), () => $('#refresh-stock').click(),
-    () => $('.comparison-focus').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'r', bubbles: true }))];
+    () => $('.comparison-focus').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'r', altKey: true, bubbles: true }))];
   for (const trigger of triggers) {
     const previous = $('.stock-view'), before = ui.requests.length;
     additions++; held = null; trigger();

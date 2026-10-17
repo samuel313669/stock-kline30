@@ -152,7 +152,7 @@ test('keyboard candle cursor follows the mouse, skips hidden slots, scrolls date
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('[data-bar-index]'));
   const press = (key, options = {}, target = window.document) => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(event); return event;
   };
   const label = () => $('.chart-date-cursor-label').textContent;
@@ -331,7 +331,7 @@ test('date cursor shortcuts compare matching observed slots, skip missing dates 
   const { $, window } = ui;
   await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('[data-bar-index]'));
   const press = (key, options = {}) => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true, ...options });
     $('.chart-scroll').dispatchEvent(event); return event.defaultPrevented;
   };
   const label = () => $('.chart-date-cursor-label').textContent;
@@ -365,7 +365,7 @@ test('date cursor shortcuts compare matching observed slots, skip missing dates 
 
 test('date cursor shortcuts use the current candle period for minute, daily, weekly and monthly charts', async t => {
   const ui = setup(t, allTimeframesFixture), { $, window } = ui;
-  const press = (key, options = {}) => $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+  const press = (key, options = {}) => $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true, ...options }));
   for (const period of ['5', '15', '30', '60', '120', 'day', 'week', 'month']) {
     await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('[data-bar-index]'));
     $(`.chart-period-button[data-period="${period}"]`).click();
@@ -386,27 +386,27 @@ test('indicator and analysis shortcuts open hidden settings, retain drafts, swit
   const ui = setup(t, undefined, undefined, currentBarDefaults()), { $, window } = ui;
   await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('[data-bar-index]'));
   const press = (key, target = $('.chart-scroll'), options = {}) => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
   const settings = () => JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3'));
   $('.main-indicator-button[data-main-mode="sma"]').click();
   const before = settings();
-  press('s'); assert.equal($('#chart-tools').hidden, true);
-  assert.equal(press('e'), true); assert.equal($('#chart-tools').hidden, false);
+  press('o'); assert.equal($('#chart-tools').hidden, true);
+  assert.equal(press('i'), true); assert.equal($('#chart-tools').hidden, false);
   assert.equal($('.indicator-advanced').open, true);
   assert.equal(window.document.activeElement, $('.indicator-periods'));
   $('.indicator-periods').value = '4,8,16'; $('.indicator-periods').dispatchEvent(new window.Event('input', { bubbles: true }));
   press('Escape', $('.indicator-periods'));
   assert.equal(window.document.activeElement, $('.chart-scroll'));
-  press('e'); assert.equal($('.indicator-periods').value, '4,8,16');
+  press('i'); assert.equal($('.indicator-periods').value, '4,8,16');
   assert.deepEqual(settings(), before);
   press('Escape', $('.indicator-periods'));
-  press('b'); await waitFor(() => $('[data-sub-indicator="rangeReturn"]'));
+  press('u'); await waitFor(() => $('[data-sub-indicator="rangeReturn"]'));
   assert.deepEqual(settings().overlays, before.overlays);
   assert.deepEqual(settings().periodOverrides, before.periodOverrides);
-  press('b', $('.chart-scroll'), { shiftKey: true }); await waitFor(() => $('[data-sub-indicator="volume"]'));
-  press('b', $('.chart-scroll'), { repeat: true }); assert.equal(settings().subIndicator, 'volume');
+  press('u', $('.chart-scroll'), { shiftKey: true }); await waitFor(() => $('[data-sub-indicator="volume"]'));
+  press('u', $('.chart-scroll'), { repeat: true }); assert.equal(settings().subIndicator, 'volume');
   const active = () => $('.analysis-tab[aria-selected="true"]').dataset.analysis;
   const panel = () => $('.analysis-panel:not([hidden])').dataset.analysis;
   press('p'); assert.equal(active(), 'gaps'); assert.equal(panel(), 'gaps');
@@ -416,12 +416,12 @@ test('indicator and analysis shortcuts open hidden settings, retain drafts, swit
   press('p', $('.chart-scroll'), { repeat: true }); assert.equal(active(), 'slots');
   assert.equal(window.document.activeElement, $('.chart-scroll'));
   window.innerWidth = 390; window.dispatchEvent(new window.Event('resize'));
-  press('e'); assert.equal($('#chart-tools').getAttribute('aria-modal'), 'true');
+  press('i'); assert.equal($('#chart-tools').getAttribute('aria-modal'), 'true');
   assert.equal(window.document.activeElement, $('.indicator-periods')); assert.equal($('.indicator-periods').value, '4,8,16');
   press('Escape', $('.indicator-periods')); assert.equal($('#chart-tools').hidden, true);
   assert.deepEqual(settings().periodOverrides, before.periodOverrides);
   $('.main-indicator-button[data-main-mode="none"]').click();
-  press('e'); assert.equal(window.document.activeElement, $('.main-indicator-select'));
+  press('i'); assert.equal(window.document.activeElement, $('.main-indicator-select'));
   press('Escape', $('.main-indicator-select'));
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(ui.errors, []);
@@ -432,7 +432,7 @@ test('new shortcuts preserve text selection and native controls and pause in dia
   await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('[data-bar-index]'));
   $('.main-indicator-button[data-main-mode="sma"]').click();
   const press = (key, options = {}, target = $('.chart-scroll')) => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
   const combinations = [['ArrowRight', { ctrlKey: true, shiftKey: true }], ['Home', { ctrlKey: true }], ['End', { metaKey: true }]];
@@ -440,9 +440,9 @@ test('new shortcuts preserve text selection and native controls and pause in dia
     for (const [key, options] of combinations) assert.equal(press(key, options, target), false);
   }
   for (const target of [$('#stock-search'), $('.indicator-periods'), $('.sub-indicator-select')]) {
-    for (const key of ['e', 'b', 'p', '[', ']']) assert.equal(press(key, {}, target), false);
+    for (const key of ['i', 'u', 'p', '[', ']']) assert.equal(press(key, {}, target), false);
   }
-  const commands = [...combinations, ...['e', 'b', 'p', '[', ']'].map(key => [key, {}])];
+  const commands = [...combinations, ...['i', 'u', 'p', '[', ']'].map(key => [key, {}])];
   const paused = () => { for (const [key, options] of commands) assert.equal(press(key, options), false); };
   $('#shortcuts-enabled').checked = false; paused(); $('#shortcuts-enabled').checked = true;
   $('#show-shortcuts').click(); paused(); $('#close-shortcuts').click();
@@ -493,7 +493,7 @@ test('pinned candle cursor ignores hover and remains interactive until closed or
 test('keyboard cursor resets tooltip scroll for another candle within the current window', async t => {
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('[data-bar-index]'));
-  const press = key => $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const press = key => $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true }));
   const tip = $('.tooltip');
   $('[data-bar-index="0"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   const range = $('.window-range').textContent;
@@ -539,7 +539,7 @@ test('analysis tabs preserve data and the candle cursor while keyboard navigatio
   candle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   const cursorTime = $('.chart-date-cursor').dataset.cursorTime, reads = ui.requests.length;
   const daily = $('.daily-metrics').textContent, gaps = $('.gap-rows').textContent;
-  const key = value => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }));
+  const key = value => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: value, altKey: /^[a-z]$/i.test(value), bubbles: true, cancelable: true }));
   $('.analysis-tab[data-analysis="daily"]').focus();
   key('ArrowRight');
   assert.equal(window.document.activeElement.dataset.analysis, 'gaps');
@@ -663,7 +663,7 @@ test('narrow sidebars open on demand, respect modal keyboard focus and retain de
   assert.equal($('#chart-tools').getAttribute('aria-modal'), 'true');
   assert.equal($('.workspace-content').inert, true);
   assert.equal(window.document.activeElement.dataset.closeSidebar, 'right');
-  const key = value => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }));
+  const key = value => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: value, altKey: /^[a-z]$/i.test(value), bubbles: true, cancelable: true }));
   key('ArrowDown');
   assert.equal($('.stock-name h2').textContent, '股票甲');
   $('#shortcuts-enabled').checked = false;
@@ -844,7 +844,7 @@ test('reassigned navigation keys separate cursor, zoom, stocks, timeframes and s
     }
     return jsonResponse({ ...stocks[0], bars: recordDates.flatMap(date => slots.map(time => [date, time, 10, 11, 9, 10.5, 100])), meta: { period } });
   }), { $, window } = ui;
-  const press = (key, options = {}) => window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+  const press = (key, options = {}) => window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true, ...options }));
   await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('.chart-svg'));
   press('ArrowRight'); assert.equal($('.chart-date-cursor').textContent, recordDates[0] + ' 10:00');
   press('ArrowRight'); assert.equal($('.chart-date-cursor').textContent, recordDates[0] + ' 10:30');
@@ -1000,7 +1000,7 @@ test('checkboxes keep chart shortcuts active and native sliders and text editing
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg'));
   const press = (target, key) => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
   const checkbox = $('.record-enabled');
@@ -1016,7 +1016,7 @@ test('checkboxes keep chart shortcuts active and native sliders and text editing
   await waitFor(() => $('.zoom-size').textContent === '5 / 10 天');
   const slider = $('.date-slider'); slider.focus();
   for (const key of ['ArrowRight', 'ArrowUp', 'Home', 'End', 'PageDown']) assert.equal(press(slider, key), false);
-  assert.equal(press(slider, 'i'), true);
+  assert.equal(press(slider, 'n'), true);
   assert.equal($('.sub-indicator-select').value, 'amount');
   assert.equal(window.document.activeElement, slider);
   assert.equal(press(slider, 'Escape'), true);
@@ -1033,7 +1033,7 @@ test('mouse analysis tabs and date slider release return to chart shortcuts whil
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg'));
   const press = key => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true });
     window.document.activeElement.dispatchEvent(event); return event.defaultPrevented;
   };
   const tab = $('.analysis-tab[data-analysis="gaps"]');
@@ -1067,14 +1067,14 @@ test('index dropdown pointer changes and Enter confirmation restore chart keys w
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg'));
   const press = (target, key, type = 'keydown') => {
-    const event = new window.KeyboardEvent(type, { key, bubbles: true, cancelable: true });
+    const event = new window.KeyboardEvent(type, { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
   const category = $('.marker-index-category'); $('.marker-index-picker').open = true;
   category.focus(); category.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
   category.value = '沪市指数'; category.dispatchEvent(new window.Event('change', { bubbles: true }));
   assert.equal(window.document.activeElement, $('.chart-scroll'));
-  assert.equal(press($('.chart-scroll'), 'i'), true);
+  assert.equal(press($('.chart-scroll'), 'n'), true);
   assert.equal($('.sub-indicator-select').value, 'amount');
   category.focus();
   assert.equal(press(category, 'ArrowDown'), false);
@@ -1100,7 +1100,7 @@ test('Escape exits keyboard indicator and period groups before candle navigation
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg'));
   const press = key => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true });
     window.document.activeElement.dispatchEvent(event); return event.defaultPrevented;
   };
   for (const selector of ['.main-indicator-button[data-main-mode="sma"]', '.sub-indicator-button[data-sub-mode="rangeReturn"]',
@@ -1119,7 +1119,7 @@ test('mouse indicator and period choices return to chart keys while keyboard cho
   const ui = setup(t, allTimeframesFixture), { $, window } = ui;
   await waitFor(() => $('.chart-svg'));
   const mouse = selector => { const button = $(selector); button.focus(); button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 })); };
-  const press = key => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const press = key => window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true }));
   mouse('.main-indicator-button[data-main-mode="sma"]');
   assert.equal(window.document.activeElement, $('.chart-scroll'));
   press('ArrowUp'); await waitFor(() => $('.zoom-size').textContent === '7 / 10 天');
@@ -1141,7 +1141,7 @@ test('pointer select choices return to the chart and Escape exits keyboard editi
   const ui = setup(t, allTimeframesFixture), { $, window } = ui;
   await waitFor(() => $('.chart-svg'));
   const press = (target, key) => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
   const select = $('.main-indicator-select'); select.focus();
@@ -1193,7 +1193,7 @@ test('indicator and layout hotkeys cycle both ways and respect editing, dialogs,
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('.chart-svg'));
   const press = (key, options = {}, target = window.document) => {
-    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+    const event = new window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
   const settings = () => JSON.parse(window.localStorage.getItem('kline30.chart-indicators.v3'));
@@ -1201,61 +1201,61 @@ test('indicator and layout hotkeys cycle both ways and respect editing, dialogs,
   press('m'); assert.equal($('.main-indicator-select').value, 'sma');
   press('m', { repeat: true }); assert.equal($('.main-indicator-select').value, 'sma');
   press('M', { shiftKey: true }); assert.equal($('.main-indicator-select').value, 'none');
-  press('i'); assert.equal($('.sub-indicator-select').value, 'amount');
-  press('I', { shiftKey: true }); assert.equal($('.sub-indicator-select').value, 'volume');
+  press('n'); assert.equal($('.sub-indicator-select').value, 'amount');
+  press('N', { shiftKey: true }); assert.equal($('.sub-indicator-select').value, 'volume');
   press('c'); assert.equal(settings().colorMode, 'previousLow');
   press('C', { shiftKey: true }); assert.equal(settings().colorMode, 'previousClose');
-  press('d'); assert.equal($('.record-enabled').checked, false);
-  press('d'); assert.equal($('.record-enabled').checked, true);
-  press('f'); assert.equal($('#favorite-current').getAttribute('aria-pressed'), 'true');
-  press('f'); assert.equal($('#favorite-current').getAttribute('aria-pressed'), 'false');
+  press('b'); assert.equal($('.record-enabled').checked, false);
+  press('b'); assert.equal($('.record-enabled').checked, true);
+  press('w'); assert.equal($('#favorite-current').getAttribute('aria-pressed'), 'true');
+  press('w'); assert.equal($('#favorite-current').getAttribute('aria-pressed'), 'false');
   const saved = window.localStorage.getItem('kline30.chart-indicators.v3');
   for (const target of [$('#stock-search'), $('.main-indicator-select'), $('.indicator-periods'), $('.date-pan')]) {
     if (!target) continue;
-    for (const key of ['m', 'c', '1', 'PageDown', 's']) assert.equal(press(key, {}, target), false);
+    for (const key of ['m', 'c', '1', 'PageDown', 'o']) assert.equal(press(key, {}, target), false);
     if (target !== $('#stock-search')) assert.equal(press('ArrowUp', {}, target), false);
   }
-  for (const options of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { keyCode: 229 }]) assert.equal(press('m', options), false);
+  for (const options of [{ ctrlKey: true }, { metaKey: true }, { altKey: false, ctrlKey: true }, { isComposing: true }, { keyCode: 229 }]) assert.equal(press('m', options), false);
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), saved);
   press('F1'); assert.equal($('#shortcut-help').open, true);
-  press('m'); press('s'); assert.equal($('.main-indicator-select').value, 'none'); assert.equal($('#chart-tools').hidden, false);
+  press('m'); press('o'); assert.equal($('.main-indicator-select').value, 'none'); assert.equal($('#chart-tools').hidden, false);
   $('#close-shortcuts').click();
-  press('l'); press('s'); assert.equal($('#stock-navigation').hidden, true); assert.equal($('#chart-tools').hidden, true);
-  press('s', { repeat: true }); assert.equal($('#chart-tools').hidden, true);
-  press('l'); press('s'); assert.equal($('#stock-navigation').hidden, false); assert.equal($('#chart-tools').hidden, false);
-  $('#shortcuts-enabled').checked = false; press('d'); assert.equal($('.record-enabled').checked, true);
+  press('q'); press('o'); assert.equal($('#stock-navigation').hidden, true); assert.equal($('#chart-tools').hidden, true);
+  press('o', { repeat: true }); assert.equal($('#chart-tools').hidden, true);
+  press('q'); press('o'); assert.equal($('#stock-navigation').hidden, false); assert.equal($('#chart-tools').hidden, false);
+  $('#shortcuts-enabled').checked = false; press('b'); assert.equal($('.record-enabled').checked, true);
   $('#shortcuts-enabled').checked = true;
   press('v'); assert.equal($('#app').hidden, true);
   press('m'); assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), saved);
   press('v'); assert.equal($('#app').hidden, false);
   window.innerWidth = 390; window.dispatchEvent(new window.Event('resize'));
-  press('s'); assert.equal($('#chart-tools').getAttribute('aria-modal'), 'true');
+  press('o'); assert.equal($('#chart-tools').getAttribute('aria-modal'), 'true');
   assert.equal(window.document.activeElement.dataset.closeSidebar, 'right');
-  press('s', {}, window.document.activeElement); assert.equal($('#chart-tools').hidden, true);
+  press('o', {}, window.document.activeElement); assert.equal($('#chart-tools').hidden, true);
   assert.equal(window.document.activeElement.id, 'toggle-right-sidebar');
   assert.equal(ui.requests.filter(req => req.route === '/api/stocks/000001').length, reads);
   assert.deepEqual(ui.errors, []);
 });
 
-test('physical chart shortcuts work through IME Process events while composing in editors remains native', async t => {
+test('physical navigation works through IME while letters focus native search without changing indicators', async t => {
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('#app').getAttribute('aria-busy') === 'false' && $('.chart-svg'));
+  $('.main-indicator-button[data-main-mode="sma"]').click();
   const press = (code, target = $('.chart-scroll'), options = {}) => {
     const event = new window.KeyboardEvent('keydown', { key: 'Process', code, keyCode: 229, isComposing: true, bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(event); return event.defaultPrevented;
   };
-  assert.equal(press('KeyM'), true);
-  assert.equal($('.main-indicator-select').value, 'sma');
-  assert.equal(press('KeyI'), true);
-  assert.equal($('.sub-indicator-select').value, 'amount');
+  const before = window.localStorage.getItem('kline30.chart-indicators.v3');
+  assert.equal(press('KeyM'), false);
+  assert.equal(window.document.activeElement, $('#stock-search'));
+  assert.equal($('#stock-search').value, '');
   assert.equal(press('ArrowRight'), true);
   assert.equal($('.tooltip').dataset.pinned, 'true');
-  assert.equal(press('KeyC', $('.record-enabled')), true);
+  assert.equal(press('KeyC', $('.record-enabled')), false);
+  assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), before);
   for (const target of [$('#stock-search'), $('.main-indicator-select'), $('.indicator-periods')]) {
-    const settings = window.localStorage.getItem('kline30.chart-indicators.v3');
     assert.equal(press('KeyM', target), false);
     assert.equal(press('ArrowRight', target), false);
-    assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), settings);
   }
   assert.equal(press('KeyM', $('.chart-scroll'), { ctrlKey: true }), false);
   $('#shortcuts-enabled').checked = false;

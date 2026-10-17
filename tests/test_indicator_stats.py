@@ -66,6 +66,31 @@ class IndicatorStatisticsTests(unittest.TestCase):
     def query(self, job, **options):
         return self.manager.query({'version': job['version'], **options})
 
+    def test_polyphonic_legacy_search_and_new_metadata_preserve_cached_calculations(self):
+        from search_utils import pinyin_search_sources
+        self.stocks[0]['name'] = '长鑫科技'
+        job = self.build()
+        summary = self.query(job)
+        for query in ('cxkj', 'zxkj', 'changxinkeji', 'zhangxinkeji'):
+            payload = {'version': job['version'], 'metric': 'sma', 'state': 'bull', 'search': query}
+            for export in (False, True):
+                result = self.manager.stocks(payload, export=export)
+                self.assertEqual([row['key'] for row in result['stocks']], ['000001'])
+            csv = self.manager.export({'type': 'indicator-stocks', 'query': payload}).decode('utf-8-sig')
+            self.assertIn('长鑫科技', csv)
+            self.assertNotIn('股票2', csv)
+        for stock in self.stocks:
+            stock['searchPinyin'] = pinyin_search_sources(stock['name'])
+        self.assertEqual(self.query(job), summary)
+        self.assertEqual(self.build()['version'], job['version'])
+        # The same pre-metadata snapshot remains valid after process restart.
+        restarted = IndicatorStats(self.provider, self.manager.path, clock=lambda: self.clock)
+        self.addCleanup(restarted.close)
+        restored = restarted.start({'period': 'day', 'adjust': 'none', 'lookbacks': [3], 'parameters': self.params})
+        self.assertEqual(restored['status'], 'complete')
+        self.assertEqual(restored['version'], job['version'])
+        self.assertEqual(restarted.query({'version': restored['version']}), summary)
+
     def test_price_sources_isolate_full_subset_and_restart_caches_and_label_exports(self):
         self.file(1).write_bytes(b''.join(
             daily(day, 1000 + i * 50, opening=1600 - i * 50, high=1700, low=900)

@@ -190,10 +190,10 @@ test('contextual settings and chart-local indicator controls preserve combinatio
   assert.equal(window.document.activeElement, $('[data-chart-sub="rangeReturn"]'));
   window.document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   assert.equal(window.document.activeElement, $('.chart-scroll'));
-  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
+  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'p', altKey: true, bubbles: true, cancelable: true }));
   assert.equal($('.analysis-section').open, true);
   assert.equal($('.analysis-tab[aria-selected="true"]').dataset.analysis, 'gaps');
-  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true }));
+  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 't', altKey: true, bubbles: true, cancelable: true }));
   assert.equal($('.slot-filter').open, true);
   $('.candle-color-select').value = 'previousLow'; $('.candle-color-select').dispatchEvent(new window.Event('change', { bubbles: true }));
   assert.equal($('[data-color-mode="previousLow"]').getAttribute('aria-pressed'), 'true');
@@ -235,7 +235,7 @@ test('trading chart expansion retains the shared window and immutable comparison
   window.Worker = class { constructor() { workers.push(this); } postMessage(data) { this.data = data; } terminate() {} };
   await waitFor(() => !$('.trading-run').disabled);
   assert.equal($('.slot-filter').open, false);
-  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true }));
+  $('.chart-scroll').dispatchEvent(new window.KeyboardEvent('keydown', { key: 't', altKey: true, bubbles: true, cancelable: true }));
   assert.equal($('.slot-filter').open, true);
   $('.trading-run').click(); const worker = workers[0], result = tradingEngine.runBacktest(worker.data.input), snapshot = JSON.stringify(result);
   worker.onmessage({ data: { id: worker.data.id, result } }); $('.trading-add-comparison').click();

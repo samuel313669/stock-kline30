@@ -74,7 +74,7 @@ test('MA period validates input, restores schemes and preferences, keeps colors 
   change(ui, '.candle-ma-period', 3);
   ui.$('.slot-toggle').click(); await frame(ui); assert.equal(paint(body(ui, 4)), color);
   ui.$('.stock-view').setDateWindow(0, 0); await frame(ui); assert.equal(paint(body(ui, 4)), color);
-  const press = (key, shiftKey = false) => ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+  const press = (key, shiftKey = false) => ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), shiftKey, bubbles: true, cancelable: true }));
   press('c'); assert.equal(ui.$('.candle-color-select').value, 'regression');
   press('C', true); assert.equal(ui.$('.candle-color-select').value, 'aboveMa');
   assert.equal(ui.requests.length, before);
