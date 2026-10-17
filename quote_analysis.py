@@ -1,7 +1,9 @@
 """Cancellable, cache-only daily analysis. Never calls provider.stock/factors."""
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import datetime as dt
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -18,15 +20,31 @@ from quotes import DAILY, fingerprint
 
 
 VERSION = 1
+FACTOR_BATCH = 32
+
+
+@lru_cache(maxsize=32768)
+def daily_date(packed):
+    """Validate once across stocks and date switches, including invalid dates."""
+    try:
+        return dt.date(packed // 10000, packed // 100 % 100, packed % 100).isoformat()
+    except ValueError:
+        return None
+
+
+class AnalysisProcessError(DataError):
+    """A broken computation pipeline must fail the job, not individual stocks."""
 
 
 class QuoteAnalysis:
-    def __init__(self, quotes):
+    def __init__(self, quotes, *, max_workers=None):
         self.quotes = quotes
         self.jobs, self.cache, self.descriptions = OrderedDict(), OrderedDict(), OrderedDict()
         self.fast_cache = OrderedDict()
         self.lock = threading.RLock()
-        self.slots = threading.Semaphore(2)
+        self.max_workers = max_workers if max_workers is not None else min(4, os.cpu_count() or 1)
+        self.pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="quote-analysis")
+        self.closed = False
 
     @staticmethod
     def _launch():
@@ -40,21 +58,34 @@ class QuoteAnalysis:
 
     @staticmethod
     def _exchange(process, command):
-        process.stdin.write(json.dumps(command, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n")
-        process.stdin.flush()
-        value = json.loads(process.stdout.readline())
-        if "error" in value:
-            raise DataError(value["error"])
-        return value
+        try:
+            process.stdin.write(json.dumps(command, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n")
+            process.stdin.flush()
+            output = process.stdout.readline()
+            if not output:
+                raise ValueError("计算进程已退出")
+            value = json.loads(output)
+            if not isinstance(value, dict) or "error" in value:
+                raise ValueError(value.get("error") if isinstance(value, dict) else "计算响应无效")
+            if not isinstance(value.get("missing"), dict) or any(field not in value for field in command["fields"]):
+                raise ValueError("计算响应缺少必要字段")
+            return value
+        except (OSError, ValueError, TypeError) as exc:
+            raise AnalysisProcessError("报价指标计算进程异常：" + str(exc)) from exc
 
     @staticmethod
     def _stop(process):
         if process:
-            if process.poll() is None:
-                process.kill()
-            process.wait(timeout=5)
-            for stream in (process.stdin, process.stdout):
-                stream.close()
+            try:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=5)
+            finally:
+                for stream in (process.stdin, process.stdout):
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass  # A cancelled write can leave a broken pipe in the text buffer.
 
     def catalog(self, parameters=None):
         parameters = parameters or {}
@@ -88,9 +119,8 @@ class QuoteAnalysis:
         if history_limit:
             ordered = ordered[-history_limit:]
         for item in ordered:
-            try:
-                day = dt.datetime.strptime(str(int(item["date"])), "%Y%m%d").date().isoformat()
-            except ValueError:
+            day = daily_date(int(item["date"]))
+            if day is None:
                 continue
             o, h, l, c = (int(item[field]) / 100 for field in ("open", "high", "low", "close"))
             valid = l > 0 and l <= min(o, c) and h >= max(o, c)
@@ -221,160 +251,249 @@ class QuoteAnalysis:
                   "latest": payload.get("date") in (None, "", "latest")}
         identity = uuid.uuid4().hex
         job = {"id": identity, "status": "queued", "total": len(codes), "completed": 0, "cached": 0, "date": target,
-               "asOf": clock.isoformat(timespec="seconds"), "rows": [], "cancel": threading.Event(), "process": None}
+               "asOf": clock.isoformat(timespec="seconds"), "rows": [], "cancel": threading.Event(),
+               "processes": set(), "pending": {}, "done": threading.Event()}
         with self.lock:
+            if self.closed:
+                raise DataError("报价分析服务已关闭。")
             if sum(j["status"] in ("queued", "running") for j in self.jobs.values()) >= 4:
                 raise DataError("分析任务繁忙，请取消旧任务后重试。")
             self.jobs[identity] = job
             for key in list(self.jobs):
                 if len(self.jobs) <= 24:
                     break
-                if self.jobs[key]["status"] not in ("queued", "running"):
+                if self.jobs[key]["done"].is_set():
                     del self.jobs[key]
         threading.Thread(target=self._run, args=(job, codes, config, clock, target, calendar), daemon=True).start()
         return self.status(identity)
 
     def _run(self, job, codes, config, clock, target, calendar):
-        process = None
-        with self.slots:
-            try:
+        futures = []
+        try:
+            if job["cancel"].is_set():
+                return
+            catalog = {s["key"]: s for s in self.quotes.provider.catalog()["stocks"]}
+            if self.quotes.boards and any(c["key"].startswith("index-") for c in codes):
+                try:
+                    catalog.update({"index-" + s["id"].replace(":", "-"): s for s in self.quotes.boards.catalog()["indices"]})
+                except DataError:
+                    pass
+            if config["latest"]:
+                # Daily calendars can lag an intraday quote. Share the local snapshot clock.
+                for descriptor in codes:
+                    if job["cancel"].is_set():
+                        return
+                    stock = catalog.get(descriptor["key"])
+                    if stock:
+                        try:
+                            target = max(target, self.quotes._raw(stock, clock, False)["date"])
+                            if target == clock.date().isoformat():
+                                break
+                        except (DataError, OSError):
+                            pass
+                if target not in calendar:
+                    calendar = sorted([*calendar, target])
+            close_time = dt.datetime.combine(dt.date.fromisoformat(target), dt.time(15), TZ)
+            effective_clock = min(clock.replace(minute=clock.minute // 5 * 5, second=0, microsecond=0), close_time)
+            common_key = json.dumps([VERSION, config, effective_clock.isoformat(), target, calendar], sort_keys=True)
+            state = {"next": 0, "factor_version": self._factor_version()}
+            with self.lock:
                 if job["cancel"].is_set():
                     return
+                job["date"] = target
+                for _ in range(min(self.max_workers, math.ceil(len(codes) / FACTOR_BATCH))):
+                    futures.append(self.pool.submit(self._pipeline, job, codes, config, clock, target,
+                                                    calendar, catalog, common_key, effective_clock, state))
+            for future in as_completed(futures):
+                future.result()
+            with self.lock:
+                if not job["cancel"].is_set():
+                    job["status"] = "complete"
+        except Exception as exc:
+            self._fail(job, exc)
+        finally:
+            # Cancel queued lanes and wait for owners to reap their processes before marking done.
+            for future in futures:
+                future.cancel()
+            for future in futures:
+                try:
+                    future.result()
+                except Exception:
+                    pass
+            job["done"].set()
+
+    def _fail(self, job, exc):
+        with self.lock:
+            if not job["cancel"].is_set():
+                job.update(status="failed", error=str(exc))
+                job["cancel"].set()
+                job["pending"].clear()
+                self._kill(job)
+
+    @staticmethod
+    def _kill(job):
+        for process in job["processes"]:
+            if process.poll() is None:
+                process.kill()
+
+    def _publish(self, job, ordinal, row, cached=False, cache_key=None, fast=None):
+        # Publication and cache writes share the cancellation lock. No writes after cancel returns.
+        with self.lock:
+            if job["cancel"].is_set():
+                return
+            if cache_key:
+                self.cache[cache_key] = row
+                while len(self.cache) > 18000:
+                    self.cache.popitem(last=False)
+            if fast:
+                self.fast_cache[fast[0]] = (*fast[1:], row)
+                while len(self.fast_cache) > 18000:
+                    self.fast_cache.popitem(last=False)
+            job["pending"][ordinal] = row, cached
+            while job["completed"] in job["pending"]:
+                value, hit = job["pending"].pop(job["completed"])
+                job["rows"].append(value)
+                job["completed"] += 1
+                job["cached"] += int(hit)
+
+    def _prepare(self, descriptor, catalog, config, clock, target, calendar, common_key, anchors, factor_version):
+        key = descriptor["key"]
+        if key.startswith("index-industry-"):
+            raise DataError("合成指数需在K线视图计算，报价分析不启动合成任务。")
+        stock = catalog.get(key)
+        if stock is None:
+            raise DataError("对象不在本地目录中。")
+        root = self.quotes.provider.home / "vipdoc" / stock["exchange"]
+        stem = stock["exchange"] + stock["code"][:6]
+        price_version = (fingerprint(root / "lday" / (stem + ".day")), fingerprint(root / "fzline" / (stem + ".lc5")))
+        fast_key = hashlib.sha256((key + common_key + json.dumps(anchors.get((stock["code"], target)))).encode()).hexdigest()
+        with self.lock:
+            fast = self.fast_cache.get(fast_key)
+        if fast and fast[:2] == (factor_version, price_version) and "chipCost" not in config["metricIds"]:
+            return {"row": {**fast[2], "cutoff": clock.isoformat(timespec="seconds")}, "cached": True}
+        missing_anchor = config["adjust"] == "qfq" and not key.startswith("index-") and (stock["code"], target) not in anchors
+        needs_volume_history = "indicators" in config["fields"] and any(metric in ("volume", "amount") for metric in config["metricIds"])
+        history_limit = 1 if missing_anchor and not needs_volume_history else 38 if "indicators" not in config["fields"] and "streak" not in config["fields"] else None
+        raw, actual_time, provisional, signature = self._daily(stock, clock, target, history_limit)
+        earliest = min(raw, default=target)
+        dates = sorted(set(d for d in calendar if earliest <= d <= target) | set(raw) | {target})[-12001:]
+        if "indicators" not in config["fields"] and "streak" not in config["fields"]:
+            dates = dates[-38:]
+        return {"key": key, "stock": stock, "raw": raw, "dates": dates, "signature": signature, "actual_time": actual_time,
+                "provisional": provisional, "adjustment": "none" if key.startswith("index-") else config["adjust"],
+                "missing_anchor": missing_anchor, "fast": (fast_key, factor_version, price_version)}
+
+    def _calculate(self, prepared, config, clock, target, effective_clock, factors, get_process):
+        stock, dates, raw = prepared["stock"], prepared["dates"], prepared["raw"]
+        adjustment = prepared["adjustment"]
+        chips = self._chips(stock, target, adjustment, config["parameters"],
+                            {d: v for (code, d), v in factors.items()}, prepared["signature"], raw) if "chipCost" in config["metricIds"] else []
+        cache_key = hashlib.sha256(json.dumps([VERSION, prepared["key"], config, effective_clock.isoformat(), target,
+                                              prepared["signature"], dates, sorted(factors.items()), chips], sort_keys=True).encode()).hexdigest()
+        with self.lock:
+            cached = self.cache.get(cache_key)
+        if cached is not None:
+            return {**cached, "cutoff": clock.isoformat(timespec="seconds")}, True, None
+        anchor = factors.get((stock["code"], target)) if adjustment == "qfq" else 1
+        bars = []
+        for day in dates:
+            bar = dict(raw.get(day) or {"date": day, "time": "15:00", "o": None, "h": None, "l": None, "c": None, "v": None, "amount": None})
+            factor = factors.get((stock["code"], day)) if adjustment != "none" else 1
+            scale = factor / anchor if factor and anchor else None
+            for field in ("o", "h", "l", "c"):
+                value = bar[field] * scale if bar[field] is not None and scale else None
+                bar[field] = value if value is not None and math.isfinite(value) else None
+            bar["previousClose"] = bars[-1]["c"] if bars else None
+            bar["adjacent"] = bool(bars and bars[-1]["c"] is not None)
+            bars.append(bar)
+        result = self._exchange(get_process(), {**config, "bars": bars, "chipRows": chips})
+        return {"key": prepared["key"], **result, "date": target, "asOf": prepared["actual_time"],
+                "provisional": prepared["provisional"], "adjust": adjustment, "cutoff": clock.isoformat(timespec="seconds")}, False, cache_key
+
+    def _pipeline(self, job, codes, config, clock, target, calendar, catalog, common_key, effective_clock, state):
+        process = None
+
+        def get_process():
+            nonlocal process
+            if process is None:
+                try:
+                    process = self._launch()
+                except (DataError, OSError) as exc:
+                    raise AnalysisProcessError("报价指标计算进程启动失败：" + str(exc)) from exc
                 with self.lock:
+                    job["processes"].add(process)
                     if job["cancel"].is_set():
+                        process.kill()
+                        raise AnalysisProcessError("分析已取消")
+            return process
+
+        def missing(key, exc):
+            return {"row": {"key": key, "date": target, "asOf": None,
+                            "missing": {field: str(exc) for field in config["fields"]}}}
+
+        try:
+            while not job["cancel"].is_set():
+                with self.lock:
+                    start = state["next"]
+                    if start >= len(codes) or job["cancel"].is_set():
                         return
+                    state["next"] += FACTOR_BATCH
                     job["status"] = "running"
-                process = self._launch()
-                with self.lock:
-                    job["process"] = process
-                catalog = {s["key"]: s for s in self.quotes.provider.catalog()["stocks"]}
-                if self.quotes.boards and any(c["key"].startswith("index-") for c in codes):
-                    try:
-                        catalog.update({"index-" + s["id"].replace(":", "-"): s for s in self.quotes.boards.catalog()["indices"]})
-                    except DataError:
-                        pass
-                if config["latest"]:
-                    # Daily calendars can lag an intraday quote. Use the same local snapshot clock.
-                    for descriptor in codes:
-                        if job["cancel"].is_set():
-                            return
-                        stock = catalog.get(descriptor["key"])
-                        if stock:
-                            try:
-                                actual = self.quotes._raw(stock, clock, False)["date"]
-                                target = max(target, actual)
-                                if target == clock.date().isoformat():
-                                    break
-                            except (DataError, OSError):
-                                pass
-                    if target not in calendar:
-                        calendar = sorted([*calendar, target])
+                batch = codes[start:start + FACTOR_BATCH]
+                if start and start % 320 == 0:
+                    version = self._factor_version()
                     with self.lock:
-                        job["date"] = target
-                factor_version = self._factor_version()
-                anchors = self.quotes._factors({catalog[c["key"]]["code"]: {target} for c in codes
+                        state["factor_version"] = version
+                with self.lock:
+                    factor_version = state["factor_version"]
+                anchors = self.quotes._factors({catalog[c["key"]]["code"]: {target} for c in batch
                                                 if c["key"] in catalog and not c["key"].startswith("index-")}) if config["adjust"] == "qfq" else {}
-                close_time = dt.datetime.combine(dt.date.fromisoformat(target), dt.time(15), TZ)
-                effective_clock = min(clock.replace(minute=clock.minute // 5 * 5, second=0, microsecond=0), close_time)
-                common_key = json.dumps([VERSION, config, effective_clock.isoformat(), target, calendar], sort_keys=True)
-                for ordinal, descriptor in enumerate(codes):
+                prepared = []
+                for descriptor in batch:
                     if job["cancel"].is_set():
                         return
-                    if ordinal and ordinal % 300 == 0:
-                        factor_version = self._factor_version()
-                    key = descriptor["key"]
                     try:
-                        if key.startswith("index-industry-"):
-                            raise DataError("合成指数需在K线视图计算，报价分析不启动合成任务。")
-                        stock = catalog.get(key)
-                        if stock is None:
-                            raise DataError("对象不在本地目录中。")
-                        root = self.quotes.provider.home / "vipdoc" / stock["exchange"]
-                        stem = stock["exchange"] + stock["code"][:6]
-                        price_version = (fingerprint(root / "lday" / (stem + ".day")), fingerprint(root / "fzline" / (stem + ".lc5")))
-                        fast_key = hashlib.sha256((key + common_key + json.dumps(anchors.get((stock["code"], target)))).encode()).hexdigest()
-                        with self.lock:
-                            fast = self.fast_cache.get(fast_key)
-                        if fast and fast[:2] == (factor_version, price_version) and "chipCost" not in config["metricIds"]:
-                            with self.lock:
-                                if job["cancel"].is_set():
-                                    return
-                                job["rows"].append({**fast[2], "cutoff": clock.isoformat(timespec="seconds")})
-                                job["completed"] += 1
-                                job["cached"] += 1
-                            continue
-                        missing_anchor = config["adjust"] == "qfq" and not key.startswith("index-") and (stock["code"], target) not in anchors
-                        needs_volume_history = "indicators" in config["fields"] and any(metric in ("volume", "amount") for metric in config["metricIds"])
-                        history_limit = 1 if missing_anchor and not needs_volume_history else 38 if "indicators" not in config["fields"] and "streak" not in config["fields"] else None
-                        raw, actual_time, provisional, signature = self._daily(stock, clock, target, history_limit)
-                        earliest = min(raw, default=target)
-                        dates = sorted(set(d for d in calendar if earliest <= d <= target) | set(raw) | {target})
-                        dates = dates[-12001:]
-                        if "indicators" not in config["fields"] and "streak" not in config["fields"]:
-                            dates = dates[-38:]
-                        adjustment = "none" if key.startswith("index-") else config["adjust"]
-                        factors = self.quotes._factors({stock["code"]: set(dates)}) if adjustment != "none" and not missing_anchor else {}
-                        chips = self._chips(stock, target, adjustment, config["parameters"],
-                                            {d: v for (code, d), v in factors.items()}, signature, raw) if "chipCost" in config["metricIds"] else []
-                        cache_key = hashlib.sha256(json.dumps([VERSION, key, config, effective_clock.isoformat(), target, signature, dates,
-                                                              sorted(factors.items()), chips], sort_keys=True).encode()).hexdigest()
-                        with self.lock:
-                            cached = self.cache.get(cache_key)
-                        if cached is not None:
-                            row = {**cached, "cutoff": clock.isoformat(timespec="seconds")}
-                            with self.lock:
-                                job["cached"] += 1
-                        else:
-                            anchor = factors.get((stock["code"], target)) if adjustment == "qfq" else 1
-                            bars = []
-                            for day in dates:
-                                bar = dict(raw.get(day) or {"date": day, "time": "15:00", "o": None, "h": None, "l": None, "c": None, "v": None, "amount": None})
-                                factor = factors.get((stock["code"], day)) if adjustment != "none" else 1
-                                scale = factor / anchor if factor and anchor else None
-                                for field in ("o", "h", "l", "c"):
-                                    value = bar[field] * scale if bar[field] is not None and scale else None
-                                    bar[field] = value if value is not None and math.isfinite(value) else None
-                                bar["previousClose"] = bars[-1]["c"] if bars else None
-                                bar["adjacent"] = bool(bars and bars[-1]["c"] is not None)
-                                bars.append(bar)
-                            result = self._exchange(process, {**config, "bars": bars, "chipRows": chips})
-                            row = {"key": key, **result, "date": target, "asOf": actual_time, "provisional": provisional,
-                                   "adjust": adjustment, "cutoff": clock.isoformat(timespec="seconds")}
-                            with self.lock:
-                                self.cache[cache_key] = row
-                                while len(self.cache) > 18000:
-                                    self.cache.popitem(last=False)
-                        with self.lock:
-                            self.fast_cache[fast_key] = factor_version, price_version, row
-                            while len(self.fast_cache) > 18000:
-                                self.fast_cache.popitem(last=False)
+                        item = self._prepare(descriptor, catalog, config, clock, target, calendar, common_key, anchors, factor_version)
                     except (DataError, OSError, ValueError, TypeError, KeyError) as exc:
-                        if job["cancel"].is_set():
-                            return
-                        row = {"key": key, "date": target, "asOf": None, "missing": {field: str(exc) for field in config["fields"]}}
+                        item = missing(descriptor["key"], exc)
+                    prepared.append(item)
+                needs = {}
+                for item in prepared:
+                    if "row" not in item and item["adjustment"] != "none" and not item["missing_anchor"]:
+                        needs.setdefault(item["stock"]["code"], set()).update(item["dates"])
+                if job["cancel"].is_set():
+                    return
+                factors = self.quotes._factors(needs) if needs else {}
+                for offset, item in enumerate(prepared):
                     if job["cancel"].is_set():
                         return
-                    with self.lock:
-                        if job["cancel"].is_set():
-                            return
-                        job["rows"].append(row)
-                        job["completed"] += 1
-                with self.lock:
-                    if not job["cancel"].is_set():
-                        job["status"] = "complete"
-            except Exception as exc:
-                with self.lock:
-                    if not job["cancel"].is_set():
-                        job.update(status="failed", error=str(exc))
+                    if "row" in item:
+                        self._publish(job, start + offset, item["row"], item.get("cached", False))
+                        continue
+                    try:
+                        code = item["stock"]["code"]
+                        values = {(code, day): factors[(code, day)] for day in item["dates"] if (code, day) in factors}
+                        row, cached, cache_key = self._calculate(item, config, clock, target, effective_clock, values, get_process)
+                    except AnalysisProcessError:
+                        raise
+                    except (DataError, OSError, ValueError, TypeError, KeyError) as exc:
+                        self._publish(job, start + offset, missing(batch[offset]["key"], exc)["row"])
+                        continue
+                    self._publish(job, start + offset, row, cached, cache_key, item["fast"])
+        except Exception as exc:
+            self._fail(job, exc)
+            raise
+        finally:
+            try:
+                self._stop(process)
             finally:
                 with self.lock:
-                    job["process"] = None
-                self._stop(process)
+                    job["processes"].discard(process)
 
     def status(self, identity):
         with self.lock:
             job = self.jobs[identity]
-            return {key: value for key, value in job.items() if key not in ("rows", "cancel", "process")}
+            return {key: value for key, value in job.items() if key not in ("rows", "cancel", "processes", "pending", "done")}
 
     def results(self, identity, offset=0, limit=300):
         if offset < 0 or not 1 <= limit <= 1000:
@@ -389,10 +508,16 @@ class QuoteAnalysis:
             job["cancel"].set()
             if job["status"] in ("queued", "running"):
                 job["status"] = "cancelled"
-                if job["process"] and job["process"].poll() is None:
-                    job["process"].kill()
+                job["pending"].clear()
+                self._kill(job)
         return self.status(identity)
 
     def close(self):
-        for identity in list(self.jobs):
+        with self.lock:
+            self.closed = True
+            jobs = list(self.jobs.items())
+        for identity, _ in jobs:
             self.cancel(identity)
+        for _, job in jobs:
+            job["done"].wait()
+        self.pool.shutdown(wait=True, cancel_futures=True)

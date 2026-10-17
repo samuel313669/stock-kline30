@@ -294,6 +294,20 @@
     }
     function cancelJob(id) { if (id) request(`/api/quotes/analysis/jobs/${id}/cancel`, { method: "POST", body: {} }).catch(() => {}); }
     function cancel() { ++generation; controller?.abort(); controller = null; if (timer) { clearTimeout(timer.id); timer.resolve(); timer = null; } cancelJob(jobId); jobId = null; loading = false; analysing = false; }
+    function mergeQuote(key, row, error) {
+      const value = { ...(quotes.get(key) || {}), missing: { ...quotes.get(key)?.missing } };
+      // Each response owns its fields; quotes can arrive after analysis has completed.
+      for (const col of columns.filter(col => col.category === "basic")) {
+        value[col.key] = row?.[col.key] ?? null;
+        const reason = row?.missing?.[col.key] || error;
+        if (reason) value.missing[col.key] = reason;
+        else delete value.missing[col.key];
+      }
+      value.asOf = row?.asOf; value.date = row?.date; value.error = error || row?.error;
+      value.quoteProvisional = !!row?.provisional;
+      if (!("analysisProvisional" in value)) value.provisional = row?.provisional ? "暂态／未收盘" : row?.asOf ? "收盘" : null;
+      quotes.set(key, value);
+    }
     function mergeAnalysis(row, fields, wantedMetrics) {
       const value = { ...(quotes.get(row.key) || {}), missing: { ...quotes.get(row.key)?.missing } };
       value.analysisAsOf = row.asOf; value.provisional = row.provisional ? "暂态／未收盘" : row.asOf ? "收盘" : null;
@@ -353,15 +367,16 @@
         }
       } catch (error) {
         if (!current()) return;
+        cancelJob(jobId);
         analysisDone = true; analysing = false; analysisError = error.message; jobId = null;
         for (const field of fields.filter(field => field !== "indicators")) failedFields.add(field);
         for (const id of wantedMetrics) failedMetrics.add(id);
         for (const stock of instruments) {
-          const row = quotes.get(stock.key);
-          if (!row) continue;
+          const row = quotes.get(stock.key) || { missing: {} };
           for (const col of columns.filter(col => fields.includes(col.category) && (!col.metric || wantedMetrics.includes(col.metric)))) {
             row[col.key] = null; row.missing[col.key] = error.message;
           }
+          quotes.set(stock.key, row);
         }
         invalidateResults(); render(); await analyse(version, signal, asOf);
       }
@@ -399,20 +414,19 @@
             for (const stock of batch) {
               const row = returned.get(stock.key);
               if (date === "latest" && row) useActualDate(row.date || row.asOf?.slice(0, 10));
-              quotes.set(stock.key, row ? { ...row, missing: row.missing || {}, analysisAsOf: row.asOf,
-                quoteProvisional: !!row.provisional, provisional: row.provisional ? "暂态／未收盘" : row.asOf ? "收盘" : null }
-                : { missing: Object.fromEntries(columns.map(col => [col.key, "报价响应缺少该对象，请刷新。 "])) });
+              mergeQuote(stock.key, row, row ? null : "报价响应缺少该对象，请刷新。 ");
             }
           } catch (error) {
             if (signal.aborted || !active || version !== generation) return;
-            for (const stock of batch) quotes.set(stock.key, { missing: {}, error: error.message });
+            for (const stock of batch) mergeQuote(stock.key, null, error.message);
           }
           loaded += batch.length; invalidateResults(); render(); onProgress();
         }
       }
-      await Promise.all([worker(), worker()]);
+      await Promise.all([worker(), worker(), analyse(version, signal, asOf)]);
       if (!active || version !== generation) return;
       loading = false;
+      // Columns may have changed after fast analysis finished while quotes were still pending.
       await analyse(version, signal, asOf);
       if (active && version === generation && revealSelected) { page = Math.floor(Math.max(0, ordered().findIndex(stock => stock.key === selectedKey)) / 100); render(); }
     }

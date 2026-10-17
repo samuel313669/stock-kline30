@@ -1,6 +1,9 @@
 import datetime as dt
+from contextlib import closing
 import json
 import hashlib
+import io
+import sqlite3
 import time
 import threading
 import unittest
@@ -8,7 +11,7 @@ from unittest.mock import Mock, patch
 import urllib.request
 
 from market_data import DataError, TZ
-from quote_analysis import QuoteAnalysis
+from quote_analysis import AnalysisProcessError, QuoteAnalysis, daily_date
 import test_quotes as fixtures
 from test_quotes import daily, minute
 
@@ -24,7 +27,7 @@ class QuoteAnalysisTests(unittest.TestCase):
         self.days = [(start + dt.timedelta(days=i)).isoformat() for i in range(100)
                      if (start + dt.timedelta(days=i)).weekday() < 5]
         self.write("lday", "000001", b"".join(daily(day, 1000 + i * 10) for i, day in enumerate(self.days)))
-        self.analysis = QuoteAnalysis(self.quotes)
+        self.analysis = QuoteAnalysis(self.quotes, max_workers=4)
         self.addCleanup(self.analysis.close)
 
     def run_job(self, **options):
@@ -37,6 +40,206 @@ class QuoteAnalysisTests(unittest.TestCase):
         self.assertEqual(job["status"], "complete", job)
         result = self.analysis.results(job["id"])
         return result, result["rows"][0]
+
+    def wait_job(self, analysis, identity):
+        self.assertTrue(analysis.jobs[identity]["done"].wait(12), "analysis workers did not stop")
+        return analysis.results(identity, limit=1000)
+
+    def many_stocks(self, count=96):
+        self.stocks[:] = [{"key": f"{i + 1:06}", "code": f"{i + 1:06}.SZ", "exchange": "sz", "name": str(i)}
+                          for i in range(count)]
+        for stock in self.stocks:
+            self.write("lday", stock["key"], b"".join(daily(day, 1000 + i * 10) for i, day in enumerate(self.days)))
+        return [{"key": stock["key"]} for stock in self.stocks]
+
+    def test_parallel_matches_serial_across_dates_adjustments_and_missing_data(self):
+        codes = self.many_stocks(65) + [{"key": "missing"}, {"key": "index-industry-test"}]
+        for stock in self.stocks:
+            self.factors(code=stock["code"], **{day: 1 if i < 39 else 2 for i, day in enumerate(self.days)
+                                              if stock["key"] != "000002" or i != 40})
+        self.write("lday", "000003", b"".join(daily(day) for i, day in enumerate(self.days) if i != 40))
+        self.write("lday", "000004", b"".join(daily(day) for day in self.days[-3:]))
+        serial = QuoteAnalysis(self.quotes, max_workers=1)
+        self.addCleanup(serial.close)
+        for day in (self.days[10], self.days[40], self.days[-1]):
+            for adjust in ("none", "qfq", "hfq"):
+                with self.subTest(day=day, adjust=adjust):
+                    payload = {"codes": codes, "date": day, "adjust": adjust, "metricIds": ["macd", "volume"]}
+                    expected = self.wait_job(serial, serial.start(payload)["id"])
+                    actual = self.wait_job(self.analysis, self.analysis.start(payload)["id"])
+                    self.assertEqual(actual["status"], "complete", actual)
+                    self.assertEqual(actual["rows"], expected["rows"])
+                    self.assertEqual(actual["completed"], len(codes))
+        self.provider.stock.assert_not_called()
+        self.provider.factors.assert_not_called()
+
+    def test_factor_reads_are_batched_and_preserve_resolver_priority(self):
+        codes = self.many_stocks(65)
+        for stock in self.stocks:
+            self.factors(code=stock["code"], **{day: 1 for day in self.days})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("CREATE TABLE factors(code,date,value,fetched,PRIMARY KEY(code,date))")
+            db.execute("INSERT INTO factors VALUES (?,?,?,?)", (self.stocks[0]["code"], self.days[-1], 2, "2026-01-05T18:00:00+08:00"))
+        with patch.object(self.quotes, "_factors", wraps=self.quotes._factors) as factors:
+            result = self.wait_job(self.analysis, self.analysis.start({"codes": codes, "adjust": "qfq"})["id"])
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(sorted(len(call.args[0]) for call in factors.call_args_list), [1, 1, 32, 32, 32, 32])
+        self.assertTrue(all(row["windows"]["3"] for row in result["rows"]))
+        last = len(self.days) - 1
+        self.assertAlmostEqual(result["rows"][0]["windows"]["3"]["changePct"],
+                               ((1000 + last * 10) * 2 / (1000 + (last - 3) * 10) - 1) * 100)
+
+    def test_default_pool_limit_and_cache_hits_do_not_launch_compute_processes(self):
+        for cpus, expected in ((None, 1), (2, 2), (16, 4)):
+            with patch("quote_analysis.os.cpu_count", return_value=cpus):
+                analysis = QuoteAnalysis(self.quotes)
+                self.assertEqual(analysis.max_workers, expected)
+                analysis.close()
+        self.run_job()
+        with patch.object(self.analysis, "_launch", side_effect=AssertionError("cache hit launched Node")):
+            result, _ = self.run_job()
+        self.assertEqual(result["cached"], 1)
+
+    def test_compute_launch_failure_fails_the_job_and_releases_the_pool(self):
+        self.analysis.catalog()
+        with patch.object(self.analysis, "_launch", side_effect=OSError("cannot spawn")):
+            job = self.analysis.start({"codes": [{"key": "000001"}], "adjust": "none"})
+            result = self.wait_job(self.analysis, job["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("计算进程启动失败", result["error"])
+        self.assertEqual(result["completed"], 0)
+        self.assertFalse(self.analysis.jobs[job["id"]]["processes"])
+        self.run_job()
+
+    def test_broken_or_incomplete_worker_protocol_is_a_process_failure(self):
+        for output in ("", "invalid\n", "[]\n", '{}\n', '{"error":"计算失败"}\n', '{"missing":{}}\n'):
+            with self.subTest(output=output):
+                process = Mock(stdin=io.StringIO(), stdout=io.StringIO(output))
+                with self.assertRaisesRegex(AnalysisProcessError, "计算进程异常"):
+                    self.analysis._exchange(process, {"fields": ["windows"]})
+
+    def test_results_publish_only_contiguous_request_order_with_independent_processes(self):
+        codes = self.many_stocks()
+        first, release, later = threading.Event(), threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        self.analysis.catalog()
+        original = self.analysis._launch
+        processes = set()
+
+        def launch():
+            process = original()
+            processes.add(process)
+            return process
+
+        # Block the first requested stock before its pipeline launches a process.
+        read = self.analysis._daily
+
+        def daily_read(stock, *args):
+            if stock["key"] == "000001":
+                first.set()
+                release.wait(10)
+            return read(stock, *args)
+
+        publish = self.analysis._publish
+
+        def published(job, ordinal, *args):
+            publish(job, ordinal, *args)
+            if ordinal >= 32:
+                later.set()
+
+        with patch.object(self.analysis, "_daily", side_effect=daily_read), patch.object(self.analysis, "_publish", side_effect=published), patch.object(self.analysis, "_launch", side_effect=launch):
+            job = self.analysis.start({"codes": codes, "adjust": "none"})
+            self.assertTrue(first.wait(5))
+            self.assertTrue(later.wait(5))
+            partial = self.analysis.results(job["id"])
+            self.assertEqual((partial["completed"], partial["rows"]), (0, []))
+            self.assertGreaterEqual(len(self.analysis.jobs[job["id"]]["processes"]), 1)
+            release.set()
+            result = self.wait_job(self.analysis, job["id"])
+        self.assertEqual([row["key"] for row in result["rows"]], [row["key"] for row in codes])
+        self.assertEqual(result["completed"], 96)
+        self.assertEqual(self.analysis.results(job["id"], 31, 3)["rows"], result["rows"][31:34])
+        # Every launched pipeline uses distinct pipes and is reaped on completion.
+        self.assertEqual(len(processes), 3)
+        self.assertTrue(all(process.poll() is not None and process.stdin.closed and process.stdout.closed for process in processes))
+        self.assertFalse(self.analysis.jobs[job["id"]]["processes"])
+
+    def test_shared_pool_bounds_all_jobs_and_cancellation_rejects_cache_writes(self):
+        codes = self.many_stocks(128)
+        self.analysis.catalog()
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        counts = {"active": 0, "peak": 0}
+        lock = threading.Lock()
+        original = self.analysis._daily
+
+        def slow(*args):
+            with lock:
+                counts["active"] += 1
+                counts["peak"] = max(counts["peak"], counts["active"])
+                if counts["active"] == self.analysis.max_workers:
+                    entered.set()
+            try:
+                release.wait(10)
+                return original(*args)
+            finally:
+                with lock:
+                    counts["active"] -= 1
+
+        with patch.object(self.analysis, "_daily", side_effect=slow):
+            jobs = [self.analysis.start({"codes": codes, "adjust": "none"}) for _ in range(3)]
+            self.assertTrue(entered.wait(5))
+            started = time.monotonic()
+            for job in jobs:
+                self.assertEqual(self.analysis.cancel(job["id"])["status"], "cancelled")
+            self.assertLess(time.monotonic() - started, .5)
+            release.set()
+            for job in jobs:
+                result = self.wait_job(self.analysis, job["id"])
+                self.assertEqual((result["completed"], result["cached"], result["rows"]), (0, 0, []))
+        self.assertEqual(counts["peak"], self.analysis.max_workers)
+        self.assertFalse(self.analysis.cache)
+        self.assertFalse(self.analysis.fast_cache)
+
+    def test_cancel_and_process_failure_reap_every_pipeline(self):
+        codes = self.many_stocks(128)
+        original = self.analysis._exchange
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                entered, release = threading.Event(), threading.Event()
+                self.addCleanup(release.set)
+                processes = set()
+
+                def blocked(process, command):
+                    with self.analysis.lock:
+                        processes.add(process)
+                        if len(processes) == self.analysis.max_workers:
+                            entered.set()
+                    release.wait(10)
+                    return original(process, command)
+
+                with patch.object(self.analysis, "_exchange", side_effect=blocked):
+                    job = self.analysis.start({"codes": codes, "adjust": "none"})
+                    self.assertTrue(entered.wait(5))
+                    if fail:
+                        next(iter(processes)).kill()
+                    else:
+                        self.analysis.cancel(job["id"])
+                    release.set()
+                    result = self.wait_job(self.analysis, job["id"])
+                self.assertEqual(result["status"], "failed" if fail else "cancelled")
+                if fail:
+                    self.assertIn("计算进程异常", result["error"])
+                self.assertEqual(len(processes), self.analysis.max_workers)
+                self.assertTrue(all(process.poll() is not None and process.stdin.closed and process.stdout.closed for process in processes))
+                self.assertFalse(self.analysis.jobs[job["id"]]["processes"])
+
+    def test_date_conversion_validates_invalid_values_and_reuses_shared_dates(self):
+        daily_date.cache_clear()
+        for packed, expected in ((20260228, "2026-02-28"), (20260229, None), (20261301, None), (0, None)):
+            self.assertEqual(daily_date(packed), expected)
+            self.assertEqual(daily_date(packed), expected)
+        self.assertEqual(daily_date.cache_info().hits, 4)
 
     def test_fixed_windows_cross_year_historical_cutoff_and_shared_time(self):
         target = self.days[30]
