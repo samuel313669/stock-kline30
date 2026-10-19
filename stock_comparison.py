@@ -40,6 +40,38 @@ def sample_segments(segments, target):
     return result
 
 
+def build_curve(timeline, closes, baseline_at, target, missing_label):
+    """Cumulative percent versus one close. The anchor may sit outside the timeline."""
+    if baseline_at not in closes:
+        kind = "统一起点" if baseline_at == timeline[0] else "0轴"
+        raise DataError(f"缺少{kind} {baseline_at} 的{missing_label}。")
+    baseline = closes[baseline_at]
+    segments, segment, last = [], [], -1
+    for index, stamp in enumerate(timeline):
+        if stamp not in closes:
+            if segment:
+                segments.append(segment)
+                segment = []
+            continue
+        value = 0.0 if stamp == baseline_at else (closes[stamp] / baseline - 1) * 100
+        if not math.isfinite(value):
+            raise DataError("累计涨跌幅计算结果无效。")
+        if index != last + 1 and segment:
+            segments.append(segment)
+            segment = []
+        segment.append([index, value])
+        last = index
+    if segment:
+        segments.append(segment)
+    if not segments:
+        raise DataError("参考时间轴内没有可用收盘。")
+    sampled = sample_segments(segments, target)
+    observed = sum(map(len, segments))
+    return {"segments": sampled, "count": observed, "missing": len(timeline) - observed,
+            "lastAt": timeline[last], "lastPct": segments[-1][-1][1],
+            "sampled": sum(map(len, sampled)) < observed}
+
+
 class StockComparison:
     def __init__(self, provider, clock=now, boards=None):
         self.provider = provider
@@ -74,6 +106,10 @@ class StockComparison:
     def filter_metrics(self, payload):
         from comparison_filter import filter_metrics
         return filter_metrics(self, payload)
+
+    def baseline_stats(self, payload):
+        from comparison_baseline_stats import baseline_stats
+        return baseline_stats(self, payload)
 
     def recent(self, payload):
         """Return shared trading-day ranges, bounded by an optional window end."""
@@ -271,32 +307,43 @@ class StockComparison:
             f"{end // 60:02}:{end % 60:02}"
             for start in (570, 780) for end in range(start + int(period), start + 121, int(period))
         }
-        previous, groups = None, set()
-        for point in timeline:
+        def closed(point):
             try:
                 if not isinstance(point, str) or len(point) != 16:
                     raise ValueError()
                 stamp = dt.datetime.strptime(point, "%Y-%m-%d %H:%M").replace(tzinfo=TZ)
                 if stamp.strftime("%Y-%m-%d %H:%M") != point or point[11:] not in slots:
                     raise ValueError()
-                if (previous is not None and point <= previous) or stamp > clock:
+                if stamp > clock or (daily and stamp.date() > cutoff) or (not daily and stamp.year != clock.year):
                     raise ValueError()
-                if (daily and stamp.date() > cutoff) or (not daily and stamp.year != clock.year):
-                    raise ValueError()
-                group = stamp.date().isocalendar()[:2] if period == "week" else point[:7] if period == "month" else point
-                if group in groups:
-                    raise ValueError()
-                groups.add(group)
-                previous = point
+                return stamp
             except (ValueError, TypeError):
-                raise DataError("参考时间轴须按时间递增，使用对应周期已收盘的北京时间，不能重复。") from None
+                return None
+
+        previous, groups = None, set()
+        for point in timeline:
+            stamp = closed(point)
+            if stamp is None or (previous is not None and point <= previous):
+                raise DataError("参考时间轴须按时间递增，使用对应周期已收盘的北京时间，不能重复。")
+            group = stamp.date().isocalendar()[:2] if period == "week" else point[:7] if period == "month" else point
+            if group in groups:
+                raise DataError("参考时间轴须按时间递增，使用对应周期已收盘的北京时间，不能重复。")
+            groups.add(group)
+            previous = point
+        raw = payload.get("baselineAt", None)
+        if raw is None:
+            baseline_at = timeline[0]
+        elif closed(raw) is None:
+            raise DataError("0轴时间须为对应周期已收盘的北京时间。")
+        else:
+            baseline_at = raw
         series, issues = [], []
         for code in codes:
             try:
-                series.append(self._one(catalog[code], timeline, period, mode, target, refresh, clock))
+                series.append(self._one(catalog[code], timeline, period, mode, target, refresh, clock, baseline_at))
             except (DataError, OSError) as exc:
                 issues.append({"key": code, "reason": redact(str(exc))})
-        result = {"baselineAt": timeline[0], "period": period, "adjust": mode,
+        result = {"baselineAt": baseline_at, "period": period, "adjust": mode,
                   "series": series, "issues": issues, "processed": len(codes)}
         if include_caps:
             result["marketCaps"] = self.market_caps.rows([catalog[code] for code in codes], clock, refresh)
@@ -318,46 +365,37 @@ class StockComparison:
             raise DataError("绘图采样数量须为8—5000的整数，或0（完整数据）。")
         if type(payload.get("refresh", False)) is not bool:
             raise DataError("刷新标志须为布尔值。")
+        raw = payload.get("baselineAt", None)
+        if raw is None:
+            baseline_at = timeline[0]
+        elif not isinstance(raw, str) or raw not in allowed:
+            raise DataError("0轴时间须为参考涨跌段的区间终点。")
+        else:
+            baseline_at = raw
         series, issues = [], []
+        covered = [row for row in ranges if row["end"] in set(timeline) or row["end"] == baseline_at]
+        start, end = min(row["start"] for row in covered), max(timeline[-1], baseline_at)
         for key in payload["codes"]:
             try:
                 stock = catalog[key]
                 source = load_base(self.provider, key, context["basePeriod"], "none" if stock.get("instrumentType") else mode,
                                    boards=self.boards, refresh=payload.get("refresh", False), clock=self.clock(),
-                                   baseline_date=payload.get("baselineDate"),
-                                   start=next(row["start"] for row in ranges if row["end"] == timeline[0]), end=timeline[-1])
-                selected_ranges = [row for row in ranges if row["end"] in set(timeline)]
-                bars, metadata = aggregate(source["bars"], selected_ranges)
+                                   baseline_date=payload.get("baselineDate"), start=start, end=end)
+                bars, metadata = aggregate(source["bars"], covered)
                 closes = {row[0] + " " + row[1]: row[5] for row in bars
                           if not metadata[row[0] + " " + row[1]]["missingCount"]}
-                if timeline[0] not in closes:
-                    raise DataError("缺少统一起点 " + timeline[0] + " 的完整涨跌段行情。")
-                baseline, segments, segment, last = closes[timeline[0]], [], [], -1
-                for index, stamp in enumerate(timeline):
-                    if stamp not in closes:
-                        if segment:
-                            segments.append(segment)
-                            segment = []
-                        continue
-                    segment.append([index, (closes[stamp] / baseline - 1) * 100])
-                    last = index
-                if segment:
-                    segments.append(segment)
-                sampled = sample_segments(segments, target)
-                observed = sum(map(len, segments))
-                series.append({"key": key, "segments": sampled, "count": observed, "missing": len(timeline) - observed,
-                               "lastAt": timeline[last], "lastPct": segments[-1][-1][1],
-                               "sampled": sum(map(len, sampled)) < observed, "meta": source["meta"]})
+                curve = build_curve(timeline, closes, baseline_at, target, "完整涨跌段行情")
+                series.append({"key": key, **curve, "meta": source["meta"]})
             except (DataError, OSError) as exc:
                 issues.append({"key": key, "reason": redact(str(exc))})
-        return {"baselineAt": timeline[0], "period": "cycle", "adjust": mode, "cycleContext": context,
+        return {"baselineAt": baseline_at, "period": "cycle", "adjust": mode, "cycleContext": context,
                 "series": series, "issues": issues, "processed": len(payload["codes"])}
 
-    def _one(self, stock, timeline, period, mode, target, refresh, clock):
+    def _one(self, stock, timeline, period, mode, target, refresh, clock, baseline_at):
         if stock.get("synthetic"):
             source = self.boards.synthetic_reader().chart(stock["key"], stock.get("baselineDate"), period=period, refresh=refresh)
             closes = {row[0] + " " + row[1]: row[5] for row in source["bars"]}
-            return self._series(stock["key"], timeline, closes, source["meta"], target)
+            return {"key": stock["key"], **build_curve(timeline, closes, baseline_at, target, "收盘行情"), "meta": source["meta"]}
         if stock.get("instrumentType"):
             mode = "none"
         daily = period in ("day", "week", "month")
@@ -367,9 +405,11 @@ class StockComparison:
             raise DataError("缺少本地日线文件。" if daily else "缺少本地5分钟行情文件。")
         before = path.stat()
         if daily:
-            cutoff = min(clock.date() - dt.timedelta(days=clock.hour < 15), dt.date.fromisoformat(timeline[-1][:10]))
+            first = min(timeline[0][:10], baseline_at[:10])
+            last = max(timeline[-1][:10], baseline_at[:10])
+            cutoff = min(clock.date() - dt.timedelta(days=clock.hour < 15), dt.date.fromisoformat(last))
             try:
-                rows = parse_daily(path.read_bytes(), cutoff, since=dt.date.fromisoformat(timeline[0][:10]))
+                rows = parse_daily(path.read_bytes(), cutoff, since=dt.date.fromisoformat(first))
             except DataError as exc:
                 raise DataError(str(exc).replace("指数", "个股")) from None
             closes = {row["date"] + " 15:00": row["close"] for row in rows}
@@ -379,51 +419,19 @@ class StockComparison:
         after = path.stat()
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise DataError("行情文件正在更新，请稍后刷新对比。")
-        if timeline[0] not in closes:
-            raise DataError("缺少统一起点 " + timeline[0] + " 的收盘行情。")
-        observed = [(index, closes[point]) for index, point in enumerate(timeline) if point in closes]
+        if baseline_at not in closes:
+            kind = "统一起点" if baseline_at == timeline[0] else "0轴"
+            raise DataError(f"缺少{kind} {baseline_at} 的收盘行情。")
         meta = {"localUpdatedAt": dt.datetime.fromtimestamp(after.st_mtime, TZ).isoformat(timespec="seconds"), **self._index_meta(stock)}
         factors = None
         if mode != "none":
-            required = {timeline[index][:10] for index, _ in observed}
+            required = {point[:10] for point in timeline if point in closes}
+            required.add(baseline_at[:10])
             factors, details = self.provider.factors(stock["code"], clock.year,
                 required, refresh, as_of=clock, fill_missing=True)
             if not isinstance(factors, dict) or any(not valid_factor(day, factors.get(day)) for day in required):
                 raise DataError("复权因子未完整覆盖参考行情，不能生成累计涨跌幅。")
             meta.update(details)
-        baseline = closes[timeline[0]] * (factors[timeline[0][:10]] if factors is not None else 1)
-        segments, segment, last = [], [], -1
-        for index, close in observed:
-            value = (close * (factors[timeline[index][:10]] if factors is not None else 1) / baseline - 1) * 100
-            if not math.isfinite(value):
-                raise DataError("累计涨跌幅计算结果无效。")
-            if index != last + 1 and segment:
-                segments.append(segment)
-                segment = []
-            segment.append([index, 0.0 if index == 0 else value])
-            last = index
-        segments.append(segment)
-        sampled = sample_segments(segments, target)
-        return {"key": stock["key"], "segments": sampled, "count": len(observed),
-                "missing": len(timeline) - len(observed), "lastAt": timeline[last],
-                "lastPct": segments[-1][-1][1], "sampled": sum(map(len, sampled)) < len(observed), "meta": meta}
-
-    @staticmethod
-    def _series(key, timeline, closes, meta, target):
-        if timeline[0] not in closes:
-            raise DataError("缺少统一起点 " + timeline[0] + " 的收盘行情。")
-        segments, segment, last = [], [], -1
-        for index, point in enumerate(timeline):
-            if point not in closes:
-                if segment:
-                    segments.append(segment)
-                    segment = []
-                continue
-            segment.append([index, (closes[point] / closes[timeline[0]] - 1) * 100])
-            last = index
-        if segment:
-            segments.append(segment)
-        observed = sum(map(len, segments))
-        sampled = sample_segments(segments, target)
-        return {"key": key, "segments": sampled, "count": observed, "missing": len(timeline) - observed,
-                "lastAt": timeline[last], "lastPct": segments[-1][-1][1], "sampled": sum(map(len, sampled)) < observed, "meta": meta}
+        adjusted = {point: closes[point] * (factors[point[:10]] if factors is not None else 1)
+                    for point in (*timeline, baseline_at) if point in closes}
+        return {"key": stock["key"], **build_curve(timeline, adjusted, baseline_at, target, "收盘行情"), "meta": meta}

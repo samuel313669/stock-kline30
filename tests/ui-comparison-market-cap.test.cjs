@@ -19,6 +19,7 @@ function setup(t, rows, values, intercept) {
   window.HTMLCanvasElement.prototype.getContext = () => drawing;
   window.ResizeObserver = class { observe() {} disconnect() {} };
   window.Element.prototype.getBoundingClientRect = () => ({ width: 1100, height: 420, left: 0, top: 0 });
+  window.eval(fs.readFileSync(path.join(project, 'comparison-baseline-stats.js'), 'utf8'));
   window.eval(fs.readFileSync(path.join(project, 'stock-comparison.js'), 'utf8'));
   const root = window.document.getElementById('comparison');
   const context = { stockKey: rows[0].key, stockName: '参考股票', period: 'day', periodLabel: '日线', adjust: 'none',

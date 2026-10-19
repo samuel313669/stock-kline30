@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from contextlib import closing
 import datetime as dt
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -21,6 +22,22 @@ MINUTE = np.dtype([("date", "<u2"), ("minute", "<u2"), ("open", "<f4"), ("high",
 SLOTS = (*range(575, 691, 5), *range(785, 901, 5))
 
 
+@lru_cache(maxsize=32768)
+def daily_date(value):
+    try:
+        return dt.datetime.strptime(str(value), "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+@lru_cache(maxsize=32768)
+def minute_date(value):
+    try:
+        return dt.date(value // 2048 + 2004, value % 2048 // 100, value % 2048 % 100)
+    except ValueError:
+        return None
+
+
 def fingerprint(path):
     try:
         stat = path.stat()
@@ -29,7 +46,8 @@ def fingerprint(path):
         return None
 
 
-def stamp(value):
+@lru_cache(maxsize=8192)
+def _stamp(value):
     try:
         if isinstance(value, str) and value.endswith("Z"):
             value = value[:-1] + "+00:00"
@@ -39,11 +57,15 @@ def stamp(value):
         return float("-inf")
 
 
+def stamp(value):
+    return _stamp(value) if isinstance(value, str) else float("-inf")
+
+
 class Quotes:
     def __init__(self, provider, boards=None, *, factor_path=None, clock=now):
         self.provider, self.boards, self.clock = provider, boards, clock
         self.factor_path = Path(factor_path) if factor_path else ROOT / ".cache/indicator-stats.sqlite"
-        self._raw_cache, self._json_cache = OrderedDict(), OrderedDict()
+        self._raw_cache, self._json_cache, self._minute_cache = OrderedDict(), OrderedDict(), OrderedDict()
         self._lock = threading.Lock()
         self._calendar_cache = None
         self._day_files = None
@@ -93,10 +115,9 @@ class Quotes:
             for path in paths:
                 try:
                     for packed in np.unique(self._read(path, DAILY)["date"]):
-                        try:
-                            dates.add(dt.datetime.strptime(str(int(packed)), "%Y%m%d").date().isoformat())
-                        except ValueError:
-                            pass
+                        day = daily_date(int(packed))
+                        if day is not None:
+                            dates.add(day.isoformat())
                 except (OSError, DataError):
                     continue
             dates = sorted(dates)
@@ -113,10 +134,9 @@ class Quotes:
                     for path in fallback:
                         try:
                             for packed in np.unique(self._read(path, DAILY)["date"]):
-                                try:
-                                    dates.add(dt.datetime.strptime(str(int(packed)), "%Y%m%d").date().isoformat())
-                                except ValueError:
-                                    pass
+                                day = daily_date(int(packed))
+                                if day is not None:
+                                    dates.add(day.isoformat())
                         except (OSError, DataError):
                             continue
                     dates = sorted(dates)
@@ -126,7 +146,7 @@ class Quotes:
         return {"dates": [date for date in dates if date <= clock.date().isoformat()], "source": source,
                 "asOf": clock.isoformat(timespec="seconds")}
 
-    def _json(self, path):
+    def _json(self, path, *, cache_status=None):
         signature = fingerprint(path)
         if signature is None:
             return {}
@@ -139,7 +159,13 @@ class Quotes:
             if not isinstance(value, dict):
                 value = {}
         except (OSError, ValueError):
-            value = {}
+            if cache_status is not None:
+                cache_status["complete"] = False
+            return {}  # A transient read failure must not become a cached absence.
+        if fingerprint(path) != signature:
+            if cache_status is not None:
+                cache_status["complete"] = False
+            return value
         with self._lock:
             self._json_cache[path] = signature, value
             self._json_cache.move_to_end(path)
@@ -147,9 +173,11 @@ class Quotes:
                 self._json_cache.popitem(last=False)
         return value
 
-    def _factors(self, needs):
+    def _factors(self, needs, *, cache_status=None):
         """Resolve by record timestamp; equal timestamps favor the shared DB."""
         result = {}
+        if cache_status is not None:
+            cache_status["complete"] = True
 
         def add(code, day, value, fetched, priority):
             if day not in needs.get(code, ()) or not valid_factor(day, value):
@@ -162,14 +190,37 @@ class Quotes:
             try:
                 with closing(sqlite3.connect(self.factor_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
                     codes = list(needs)
-                    dates = sorted({day for values in needs.values() for day in values})
                     for start in range(0, len(codes), 400):
                         batch = codes[start:start + 400]
-                        for code, day, value, fetched in db.execute(
-                                f"SELECT code,date,value,fetched FROM factors WHERE code IN ({','.join('?' for _ in batch)}) AND date IN ({','.join('?' for _ in dates)})", [*batch, *dates]):
-                            add(code, day, value, fetched, 1)
+                        dates = sorted({day for code in batch for day in needs[code]})
+                        if not dates:
+                            continue
+                        select = "SELECT code,date,value,fetched FROM factors WHERE "
+                        queries = []
+                        if len(dates) <= 32:
+                            queries.append((select + f"code IN ({','.join('?' for _ in batch)}) AND date IN ({','.join('?' for _ in dates)})", [*batch, *dates]))
+                        else:
+                            # Large IN sets probe every code/date pair. Dense daily
+                            # histories use one indexed range per code instead;
+                            # add() still excludes unrequested dates and bad values.
+                            for code in batch:
+                                requested = sorted(needs[code])
+                                if not requested:
+                                    continue
+                                try:
+                                    span = (dt.date.fromisoformat(requested[-1]) - dt.date.fromisoformat(requested[0])).days + 1
+                                except (TypeError, ValueError):
+                                    span = math.inf
+                                if span <= len(requested) * 4:
+                                    queries.append((select + "code=? AND date>=? AND date<=?", [code, requested[0], requested[-1]]))
+                                else:
+                                    queries.append((select + f"code=? AND date IN ({','.join('?' for _ in requested)})", [code, *requested]))
+                        for query, parameters in queries:
+                            for code, day, value, fetched in db.execute(query, parameters):
+                                add(code, day, value, fetched, 1)
             except sqlite3.Error:
-                pass
+                if cache_status is not None:
+                    cache_status["complete"] = False
         directory = self.provider.cache_dir
         day_directory = directory / "days"
         day_signature = fingerprint(day_directory)
@@ -183,17 +234,20 @@ class Quotes:
                 self._day_files = day_signature, available_days
         days = {}
         for code, dates in needs.items():
-            for year in {day[:4] for day in dates}:
-                data = self._json(directory / f"{code}-{year}.json")
+            years = {}
+            for day in dates:
+                years.setdefault(day[:4], []).append(day)
+            for year, year_dates in years.items():
+                data = self._json(directory / f"{code}-{year}.json", cache_status=cache_status)
                 if data.get("source") == "Tushare" and data.get("code") == code and isinstance(data.get("factors"), dict):
-                    for day in dates:
-                        if day.startswith(year):
-                            add(code, day, data["factors"].get(day), data.get("fetchedAt") or data.get("fetchedDate"), 0)
+                    fetched = data.get("fetchedAt") or data.get("fetchedDate")
+                    for day in year_dates:
+                        add(code, day, data["factors"].get(day), fetched, 0)
             for day in dates:
                 if day in available_days:
                     days.setdefault(day, []).append(code)
         for day, codes in days.items():
-            data = self._json(directory / "days" / f"{day}.json")
+            data = self._json(directory / "days" / f"{day}.json", cache_status=cache_status)
             if data.get("source") == "Tushare" and data.get("date") == day and isinstance(data.get("factors"), dict):
                 for code in codes:
                     add(code, day, data["factors"].get(code), data.get("fetchedAt"), 0)
@@ -208,6 +262,63 @@ class Quotes:
         if len(blob) % 32 or fingerprint(path) != before:
             raise DataError("行情文件正在写入或不完整，请稍后刷新报价。")
         return np.frombuffer(blob, dtype=dtype)
+
+    def latest_date(self, stock, clock):
+        """Find the same quote date without building prices, totals or previous closes.
+
+        Return the input signature and validity interval for the analysis input
+        cache. Existing quote snapshots are shared; failed reads stay retryable.
+        """
+        exchange, code = stock["exchange"], stock["code"][:6]
+        root = self.provider.home / "vipdoc" / exchange
+        daily_path, minute_path = root / "lday" / f"{exchange}{code}.day", root / "fzline" / f"{exchange}{code}.lc5"
+        signature = fingerprint(daily_path), fingerprint(minute_path)
+        with self._lock:
+            cached = self._raw_cache.get((exchange, code))
+            if cached and cached[0] == signature and cached[1] <= clock < cached[2]:
+                return (*cached[:3], cached[3]["date"])
+        # All stored availability boundaries are on five-minute slots, including
+        # 15:00 daily closes. Never reuse a later snapshot for an earlier cutoff.
+        expiry = clock.replace(second=0, microsecond=0, minute=clock.minute // 5 * 5) + dt.timedelta(minutes=5)
+        day, complete = None, True
+        try:
+            rows = self._read(daily_path, DAILY)
+            limit = int((clock.date() - dt.timedelta(days=clock.hour < 15)).strftime("%Y%m%d"))
+            valid = ((rows["date"] <= limit) & (rows["low"] > 0)
+                     & (rows["low"] <= np.minimum(rows["open"], rows["close"]))
+                     & (rows["high"] >= np.maximum(rows["open"], rows["close"])))
+            # Match _raw's last three valid records before validating dates,
+            # including repeated and malformed records.
+            for packed_day in np.sort(rows["date"][valid])[-3:]:
+                parsed = daily_date(int(packed_day))
+                if parsed is not None:
+                    day = parsed.isoformat()
+        except (OSError, DataError):
+            complete = False
+        try:
+            rows = self._read(minute_path, MINUTE)
+            packed = (clock.year - 2004) * 2048 + clock.month * 100 + clock.day
+            valid_slot = np.isin(rows["minute"], SLOTS)
+            available = valid_slot & ((rows["date"] < packed) | ((rows["date"] == packed) & (rows["minute"] <= clock.hour * 60 + clock.minute)))
+            for packed_day in np.unique(rows["date"][available])[-3:][::-1]:
+                parsed = minute_date(int(packed_day))
+                if parsed is None or day is not None and parsed.isoformat() <= day:
+                    continue
+                points = rows[available & (rows["date"] == packed_day)][::-1]
+                # The last duplicate slot wins even when its price is invalid.
+                points = points[np.unique(points["minute"], return_index=True)[1]]
+                prices = np.column_stack([points[field] for field in ("open", "high", "low", "close")])
+                good = (np.all(np.isfinite(prices) & (prices > 0), axis=1)
+                        & (points["low"] <= np.minimum(points["open"], points["close"]))
+                        & (points["high"] >= np.maximum(points["open"], points["close"])))
+                if np.any(good):
+                    day = parsed.isoformat()
+                    break
+        except (OSError, DataError):
+            complete = False
+        if not complete or signature != (fingerprint(daily_path), fingerprint(minute_path)):
+            expiry = clock  # Keep partial results out of the reusable cache.
+        return signature, clock, expiry, day
 
     def _raw(self, stock, clock, refresh):
         exchange, code = stock["exchange"], stock["code"][:6]
@@ -224,50 +335,89 @@ class Quotes:
         daily, minute, issues = [], [], []
         for path, dtype in ((daily_path, DAILY), (minute_path, MINUTE)):
             try:
+                if dtype == MINUTE:
+                    packed = (clock.year - 2004) * 2048 + clock.month * 100 + clock.day
+                    cutoff = packed, clock.hour * 60 + clock.minute
+                    daily_days = sorted({r["date"] for r in daily})
+
+                    def covered(day):
+                        return day is None or day in daily_days or (len(daily_days) >= 2 and day < daily_days[-2])
+
+                    with self._lock:
+                        cached_minutes = self._minute_cache.get(identity)
+                    # The cached summary describes the entire validated file. Once
+                    # its last slot is available and all candidate days are covered
+                    # by daily closes, changing dates needs no minute-file reread.
+                    if (not refresh and cached_minutes and cached_minutes[0] == signature[1]
+                            and cached_minutes[1] <= cutoff and all(covered(day) for day in cached_minutes[2])):
+                        continue
                 rows = self._read(path, dtype)
                 if dtype == DAILY:
                     limit = int((clock.date() - dt.timedelta(days=clock.hour < 15)).strftime("%Y%m%d"))
                     future = rows[rows["date"] > limit]
                     if len(future):
-                        try:
-                            day = dt.datetime.strptime(str(int(future["date"].min())), "%Y%m%d").date()
+                        day = daily_date(int(future["date"].min()))
+                        if day is not None:
                             expiry = min(expiry, dt.datetime.combine(day, dt.time(15), TZ))
-                        except ValueError:
-                            pass
                     rows = rows[rows["date"] <= limit]
                     good = ((rows["low"] > 0) & (rows["low"] <= np.minimum(rows["open"], rows["close"]))
                             & (rows["high"] >= np.maximum(rows["open"], rows["close"])))
                     rows = rows[good]
-                    for row in rows[np.argsort(rows["date"], kind="stable")][-3:]:
-                        try:
-                            day = dt.datetime.strptime(str(int(row["date"])), "%Y%m%d").date().isoformat()
-                        except ValueError:
+                    for packed_day, opening, high, low, close, amount, volume, _ in rows[np.argsort(rows["date"], kind="stable")][-3:].tolist():
+                        parsed = daily_date(packed_day)
+                        if parsed is None:
                             continue
-                        daily.append({"date": day, "asOf": day + "T15:00:00+08:00", "latest": int(row["close"]) / 100,
-                                      **{field: int(row[field]) / 100 for field in ("open", "high", "low")},
-                                      "volume": int(row["volume"]), "amount": float(row["amount"]) if math.isfinite(float(row["amount"])) and row["amount"] >= 0 else None,
+                        day = parsed.isoformat()
+                        daily.append({"date": day, "asOf": day + "T15:00:00+08:00", "latest": close / 100,
+                                      "open": opening / 100, "high": high / 100, "low": low / 100,
+                                      "volume": volume, "amount": amount if math.isfinite(amount) and amount >= 0 else None,
                                       "source": "daily", "missing": {}})
                 else:
-                    packed = (clock.year - 2004) * 2048 + clock.month * 100 + clock.day
                     valid_slot = np.isin(rows["minute"], SLOTS)
+                    file_days = np.unique(rows["date"][valid_slot])
+                    if len(file_days):
+                        last_day = int(file_days[-1])
+                        last_slot = int(rows["minute"][valid_slot & (rows["date"] == last_day)].max())
+                        last_available = last_day, last_slot
+                    else:
+                        last_available = -1, -1
+                    days = [minute_date(int(day)) for day in file_days[-3:]]
+                    summary = signature[1], last_available, tuple(day.isoformat() if day is not None else None for day in days)
+                    if fingerprint(path) == signature[1]:
+                        with self._lock:
+                            self._minute_cache[identity] = summary
+                            self._minute_cache.move_to_end(identity)
+                            while len(self._minute_cache) > 6000:
+                                self._minute_cache.popitem(last=False)
                     future = rows[valid_slot & ((rows["date"] > packed) | ((rows["date"] == packed) & (rows["minute"] > clock.hour * 60 + clock.minute)))]
                     if len(future):
                         order = np.lexsort((future["minute"], future["date"]))
                         row = future[order[0]]
-                        try:
-                            day = dt.date(int(row["date"]) // 2048 + 2004, int(row["date"]) % 2048 // 100, int(row["date"]) % 2048 % 100)
+                        day = minute_date(int(row["date"]))
+                        if day is not None:
                             expiry = min(expiry, dt.datetime.combine(day, dt.time(int(row["minute"]) // 60, int(row["minute"]) % 60), TZ))
-                        except ValueError:
-                            pass
-                    rows = rows[valid_slot & ((rows["date"] < packed) | ((rows["date"] == packed) & (rows["minute"] <= clock.hour * 60 + clock.minute)))]
-                    for packed_day in np.unique(rows["date"])[-3:]:
-                        try:
-                            day = dt.date(int(packed_day) // 2048 + 2004, int(packed_day) % 2048 // 100, int(packed_day) % 2048 % 100).isoformat()
-                        except ValueError:
+                    available = valid_slot & ((rows["date"] < packed) | ((rows["date"] == packed) & (rows["minute"] <= clock.hour * 60 + clock.minute)))
+                    available_days = file_days[file_days < packed].tolist()
+                    if np.any(available & (rows["date"] == packed)):
+                        available_days.append(packed)
+                    for packed_day in available_days[-3:]:
+                        parsed = minute_date(int(packed_day))
+                        if parsed is None:
                             continue
-                        points = {int(row["minute"]): row for row in rows[rows["date"] == packed_day]}
-                        good = {m: r for m, r in points.items() if all(math.isfinite(float(r[f])) and r[f] > 0 for f in ("open", "high", "low", "close"))
-                                and r["low"] <= min(r["open"], r["close"]) and r["high"] >= max(r["open"], r["close"])}
+                        day = parsed.isoformat()
+                        # A closed daily bar wins every minute bar on the same day.
+                        # Days before two existing daily closes cannot supply either
+                        # the latest quote or its previous close. Still read and
+                        # validate the minute file above, preserving warnings/expiry.
+                        if covered(day):
+                            continue
+                        points = {r[1]: r for r in rows[available & (rows["date"] == packed_day)].tolist()}
+                        good = {}
+                        for m, r in points.items():
+                            _, _, opening, high, low, close, _, _, _ = r
+                            if (all(math.isfinite(v) and v > 0 for v in (opening, high, low, close))
+                                    and low <= min(opening, close) and high >= max(opening, close)):
+                                good[m] = r
                         if not good:
                             continue
                         last = max(good)
@@ -275,12 +425,12 @@ class Quotes:
                         reason = "当日5分钟记录缺段或价格无效，无法确认当日累计值。"
                         missing = {} if complete else {f: reason for f in ("open", "high", "low", "volume", "amount")}
                         minute.append({"date": day, "asOf": f"{day}T{last // 60:02}:{last % 60:02}:00+08:00",
-                                       "latest": round(float(good[last]["close"]), 4),
-                                       "open": round(float(good[575]["open"]), 4) if 575 in good else None,
-                                       "high": round(max(float(r["high"]) for r in good.values()), 4) if complete else None,
-                                       "low": round(min(float(r["low"]) for r in good.values()), 4) if complete else None,
-                                       "volume": sum(int(r["volume"]) for r in good.values()) if complete else None,
-                                       "amount": sum(float(r["amount"]) for r in good.values()) if complete and all(math.isfinite(float(r["amount"])) and r["amount"] >= 0 for r in good.values()) else None,
+                                       "latest": round(good[last][5], 4),
+                                       "open": round(good[575][2], 4) if 575 in good else None,
+                                       "high": round(max(r[3] for r in good.values()), 4) if complete else None,
+                                       "low": round(min(r[4] for r in good.values()), 4) if complete else None,
+                                       "volume": sum(r[7] for r in good.values()) if complete else None,
+                                       "amount": sum(r[6] for r in good.values()) if complete and all(math.isfinite(r[6]) and r[6] >= 0 for r in good.values()) else None,
                                        "source": "minute", "missing": missing})
                         if 575 in good:
                             minute[-1]["missing"].pop("open", None)

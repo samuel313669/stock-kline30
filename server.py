@@ -44,6 +44,7 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/industry-breadth.js": ("industry-breadth.js", "text/javascript"),
           "/stock-event-markers.js": ("stock-event-markers.js", "text/javascript"),
           "/stock-comparison.js": ("stock-comparison.js", "text/javascript"),
+          "/comparison-baseline-stats.js": ("comparison-baseline-stats.js", "text/javascript"),
           "/comparison-filter.js": ("comparison-filter.js", "text/javascript"),
           "/indicator-stats-core.js": ("indicator-stats-core.js", "text/javascript"),
           "/indicator-statistics.js": ("indicator-statistics.js", "text/javascript"),
@@ -55,6 +56,7 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/research-tools.js": ("research-tools.js", "text/javascript"),
           "/request-client.js": ("request-client.js", "text/javascript"),
           "/search-utils.js": ("search-utils.js", "text/javascript"),
+          "/stock-search-window.js": ("stock-search-window.js", "text/javascript"),
           "/data-status.js": ("data-status.js", "text/javascript"),
           "/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
           "/app.js": ("app.js", "text/javascript"), "/market-stats.js": ("market-stats.js", "text/javascript"),
@@ -182,7 +184,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     raise DataError("请求必须为 JSON 对象。")
                 path = urlparse(self.path).path
                 if path == "/api/quotes/query":
-                    self.json(200, quotes.query(payload))
+                    with quote_analysis.foreground():
+                        self.json(200, quotes.query(payload))
                 elif path == "/api/quotes/analysis/jobs":
                     self.json(202, quote_analysis.start(payload))
                 elif path.startswith("/api/quotes/analysis/jobs/") and path.endswith("/cancel"):
@@ -203,6 +206,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     self.json(200, stock_comparison.query(payload))
                 elif path == "/api/stock-comparison/recent":
                     self.json(200, stock_comparison.recent(payload))
+                elif path == "/api/stock-comparison/baseline-stats":
+                    self.json(200, stock_comparison.baseline_stats(payload))
                 elif path == "/api/stock-comparison/filter-metrics":
                     self.json(200, stock_comparison.filter_metrics(payload))
                 elif path == "/api/stock-events/jobs":
@@ -254,7 +259,9 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     filename, mime = STATIC[parsed.path]
                     self.send_body(200, (ROOT / filename).read_bytes(), mime)
                 elif parsed.path == "/api/health":
-                    self.json(200, {"ok": True, "app": "kline30", "year": now().year})
+                    self.json(200, {"ok": True, "app": "kline30", "year": now().year,
+                                    "quoteAnalysisWorkers": quote_analysis.max_workers,
+                                    "quoteAnalysisMemory": quote_analysis.memory.info()})
                 elif parsed.path == "/api/stocks":
                     self.json(200, provider.catalog())
                 elif parsed.path == "/api/groups":

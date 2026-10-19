@@ -410,6 +410,42 @@ class StockComparisonTests(unittest.TestCase):
         self.assertEqual(self.path(0).read_bytes(), original)
         self.assertEqual(self.provider.factors.call_args.args[2], {point[:10] for point in self.timeline})
 
+    def test_baseline_at_can_sit_inside_or_outside_the_visible_window(self):
+        self.assertEqual(self.query()["baselineAt"], self.timeline[0])
+        self.write_days(0, [("2026-01-02", 800), ("2026-01-05", 1000), ("2026-01-06", 500), ("2026-01-07", 1000), ("2026-01-08", 1600)])
+        inside = self.query(baselineAt="2026-01-06 15:00")
+        self.assertEqual(inside["baselineAt"], "2026-01-06 15:00")
+        self.assertEqual(inside["series"][0]["segments"], [[[0, 100.0], [1, 0.0], [2, 100.0]]])
+        before = self.query(baselineAt="2026-01-02 15:00")
+        self.assertEqual(before["baselineAt"], "2026-01-02 15:00")
+        self.assertAlmostEqual(before["series"][0]["segments"][0][0][1], (1000 / 800 - 1) * 100)
+        self.assertTrue(all(point[1] != 0 for segment in before["series"][0]["segments"] for point in segment))
+        after = self.query(baselineAt="2026-01-08 15:00")
+        self.assertAlmostEqual(after["series"][0]["segments"][0][0][1], (1000 / 1600 - 1) * 100)
+        self.assertNotIn(3, [point[0] for segment in after["series"][0]["segments"] for point in segment])
+        self.provider.factors.return_value = ({"2026-01-02": 1, "2026-01-05": 1, "2026-01-06": 2, "2026-01-07": 2, "2026-01-08": 2}, {"factorCache": True})
+        adjusted = self.query(adjust="qfq", baselineAt="2026-01-02 15:00")["series"][0]
+        self.assertAlmostEqual(adjusted["segments"][0][0][1], (1000 / 800 - 1) * 100)
+        self.assertAlmostEqual(adjusted["segments"][0][1][1], (1000 / 800 - 1) * 100)
+        self.assertAlmostEqual(adjusted["segments"][0][2][1], (2000 / 800 - 1) * 100)
+        self.assertIn("2026-01-02", self.provider.factors.call_args.args[2])
+        self.write_days(0, [("2026-01-05", 1000), ("2026-01-06", 500), ("2026-01-07", 1000)])
+        missing = self.query(baselineAt="2026-01-02 15:00")
+        self.assertEqual(missing["series"], [])
+        self.assertIn("缺少0轴 2026-01-02 15:00", missing["issues"][0]["reason"])
+        for baseline in ("2026-01-05", "2026-04-09 15:00", "2026-01-05 14:01", 1, ""):
+            with self.subTest(baseline=baseline), self.assertRaises(DataError):
+                self.query(baselineAt=baseline)
+        day, later = dt.date(2026, 1, 5), dt.date(2026, 1, 6)
+        times = [*range(575, 691, 5), *range(785, 901, 5)]
+        self.path(0, True).write_bytes(b"".join(minute(day, time, (20, 20, 20, 20)) for time in times)
+                                       + b"".join(minute(later, time, (30, 30, 30, 30)) for time in times))
+        minute_row = self.query(period="30", timeline=["2026-01-06 10:00", "2026-01-06 15:00"], baselineAt="2026-01-05 15:00")["series"][0]
+        self.assertAlmostEqual(minute_row["segments"][0][0][1], 50)
+        self.assertAlmostEqual(minute_row["lastPct"], 50)
+        with self.assertRaises(DataError):
+            self.query(period="30", timeline=["2026-01-06 10:00"], baselineAt="2025-01-05 10:00")
+
     def test_missing_base_excluded_and_later_gaps_split_curves(self):
         self.write_days(0, [("2026-01-05", 1000), ("2026-01-07", 1100)])
         self.write_days(1, [("2026-01-06", 2000)])

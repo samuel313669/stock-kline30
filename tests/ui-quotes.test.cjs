@@ -62,9 +62,9 @@ test('group switch, global search, Ins, Enter and double click retain the list a
   assert.deepEqual(rows(ui), []);
   fill(ui, '股票甲'); await settled(ui);
   assert.deepEqual(rows(ui), ['000001']);
-  assert.equal(ui.$('[data-quote-membership]').textContent, '不在当前列表');
+  assert.equal(ui.$('[data-quote-membership]').textContent, '未入列');
   key(ui, 'Insert'); await settled(ui);
-  assert.equal(ui.$('[data-quote-membership]').textContent, '在当前列表');
+  assert.equal(ui.$('[data-quote-membership]').textContent, '在列');
   assert.deepEqual(JSON.parse(ui.window.localStorage.getItem('kline30.favorite-groups.v2')).groups[8].codes, ['000001']);
   fill(ui, '股票乙'); await settled(ui);
   const count = fullRequests(ui).length;

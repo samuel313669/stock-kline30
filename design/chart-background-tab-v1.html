@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>背景独立页 · 设计预览</title>
+  <style>
+    :root {
+      --bg: #0e141e; --panel: #151e2c; --panel2: #192435; --border: #29364a;
+      --text: #e6edf6; --muted: #91a1b8; --up: #f16b73; --down: #45c791;
+      --accent: #77aaff; --select: #20324a; --select-border: #426895;
+      --high: #f16c89; --low: #42c7ad; --vol-low: #8d92ef; --vol-high: #efad46;
+      --gap-up: #6fa8ff; --gap-down: #b995ff;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { color: var(--text); background: var(--bg); font: 13px/1.45 "Microsoft YaHei", "PingFang SC", sans-serif; }
+    button, input, select { font: inherit; color: inherit; background: transparent; }
+    button { cursor: pointer; }
+    [hidden] { display: none !important; }
+    kbd { display: inline-block; min-width: 16px; padding: 0 4px; border: 1px solid #41516a; border-radius: 4px; background: #111b29; color: var(--muted); font: 11px/1.6 Consolas, monospace; text-align: center; }
+    .layout { height: 100%; display: grid; grid-template-columns: 220px minmax(0, 1fr) 400px; }
+    .sidebar, .tools { min-height: 0; background: var(--panel); }
+    .sidebar { display: flex; flex-direction: column; padding: 14px 12px; border-right: 1px solid var(--border); }
+    .row, .nav-heading, .legend { display: flex; align-items: center; gap: 8px; }
+    .nav-heading h2, h3 { margin: 0; font-size: 13px; font-weight: 600; }
+    .badge, .preview-tag { margin-left: auto; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); font-size: 11px; line-height: 20px; }
+    .search, select, .num input { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px; background: #0e1723; }
+    .pills, .tool-tabs, .segments { display: flex; gap: 4px; }
+    .pills { margin: 10px 0 8px; }
+    .pills button, .tool-tabs button, .segments button, .choice { border: 1px solid var(--border); border-radius: 5px; color: var(--muted); }
+    .pills button { flex: 1; min-height: 28px; font-size: 12px; }
+    .pills button.on, .tool-tabs button.on, .segments button.on, .choice.on { color: #bcd6ff; border-color: var(--select-border); background: var(--select); }
+    .list { flex: 1; min-height: 0; overflow: auto; }
+    .stock { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; margin-bottom: 4px; padding: 8px 8px 8px 10px; border: 1px solid transparent; border-radius: 7px; text-align: left; }
+    .stock.on { border-color: #426c9e; background: #1b2d45; box-shadow: inset 3px 0 var(--accent); }
+    .stock b { color: var(--text); }
+    .code, .px { color: var(--muted); font: 11px Consolas, monospace; }
+    .px { text-align: right; }
+    .up { color: var(--up); } .down { color: var(--down); }
+    .foot { margin-top: 8px; color: var(--muted); font-size: 11px; }
+    .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--down); }
+    .workspace { min-width: 0; display: flex; flex-direction: column; padding: 12px 14px 10px; gap: 8px; }
+    .topbar { display: flex; align-items: center; gap: 10px; }
+    .name { display: flex; align-items: baseline; gap: 8px; }
+    .name h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .quote { font: 600 18px Consolas, monospace; }
+    .quote small { font: 12px Consolas, monospace; }
+    .views { margin-left: auto; display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+    .views button { border: 0; background: var(--panel); min-height: 32px; padding: 4px 9px; font-size: 12px; }
+    .views button + button { border-left: 1px solid var(--border); }
+    .views button.on { color: var(--accent); background: var(--select); }
+    .preview-tag { color: var(--accent); border-color: #334e70; background: #1b2a40; }
+    .toolbar { display: flex; align-items: center; gap: 6px; }
+    .segments { flex: none; }
+    .segments button { flex: none; min-height: 30px; padding: 2px 8px; font-size: 12px; white-space: nowrap; }
+    .spacer { flex: 1; }
+    .chart-card { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); overflow: hidden; }
+    .legend { flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+    .legend b { color: var(--text); font-weight: 600; }
+    .legend i { width: 10px; height: 10px; border-radius: 2px; }
+    svg.chart { flex: 1; width: 100%; min-height: 220px; display: block; }
+    .tools { display: flex; flex-direction: column; border-left: 1px solid var(--border); background: #121a27; }
+    .tool-tabs { position: sticky; top: 0; z-index: 2; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--border); }
+    .tool-tabs button { flex: 1; min-width: 0; min-height: 34px; padding: 4px 0; font-size: 12px; }
+    .sheet { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: grid; gap: 10px; align-content: start; }
+    .intro, .hint, .status { margin: 0; color: var(--muted); font-size: 12px; }
+    .card, .block { padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+    .card { display: grid; gap: 8px; }
+    .switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+    .switch b { font-size: 13px; }
+    .types, .ranges { display: grid; gap: 8px; }
+    .types { grid-template-columns: 1fr 1fr; }
+    .choice { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 8px; color: var(--text); text-align: left; }
+    .choice i { width: 10px; height: 10px; border-radius: 2px; }
+    .choice small { margin-left: auto; color: var(--muted); font-size: 11px; }
+    .range { display: grid; grid-template-columns: 42px 1fr 1fr; gap: 8px; align-items: end; }
+    .range strong { padding-bottom: 8px; font-size: 12px; }
+    .num { display: grid; gap: 4px; color: var(--muted); font-size: 11px; }
+    .count { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .count button { min-width: 0; padding: 6px 0; font-size: 12px; white-space: nowrap; }
+    .block h3 { margin-bottom: 8px; }
+    .head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    details { color: var(--muted); font-size: 12px; }
+    details summary { cursor: pointer; }
+    details p { margin: 6px 0 0; line-height: 1.55; }
+    .status { display: flex; gap: 8px; }
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      .sidebar, .views, .preview-tag, .quote small { display: none; }
+      .workspace { padding: 8px; }
+      .name h1 { font-size: 16px; }
+      .toolbar { flex-wrap: wrap; }
+      .chart-card { flex: none; height: 220px; }
+      .tools { border-left: 0; border-top: 1px solid var(--border); }
+      .tool-tabs button { min-height: 40px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="nav-heading"><h2>股票</h2><span class="badge">自选 1</span></div>
+      <input class="search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" aria-label="搜索股票">
+      <div class="pills"><button type="button" class="on">自选</button><button type="button">全部</button></div>
+      <div class="pills"><button type="button" class="on">全部</button><button type="button">沪</button><button type="button">深</button><button type="button">北</button></div>
+      <div class="list" id="stocks"></div>
+      <div class="foot"><span class="dot"></span>已连接 · 本地行情</div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div class="name"><h1>平安银行</h1><span class="code">000001.SZ</span></div>
+        <div class="quote up">11.42 <small>+0.86%</small></div>
+        <div class="views">
+          <button type="button" class="on">行情分析</button>
+          <button type="button">股票列表</button>
+          <button type="button">股票对比</button>
+          <button type="button">策略回测</button>
+          <button type="button">市场统计</button>
+        </div>
+        <span class="preview-tag">设计预览</span>
+      </header>
+      <div class="toolbar">
+        <div class="segments">
+          <button type="button">5分</button><button type="button">15分</button><button type="button">30分</button>
+          <button type="button">60分</button><button type="button">120分</button><button type="button" class="on">日线</button>
+          <button type="button">周线</button><button type="button">月线</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="segments">
+          <button type="button">20</button><button type="button">60</button><button type="button" class="on">120</button>
+          <button type="button">240</button><button type="button">480</button>
+        </div>
+      </div>
+      <section class="chart-card">
+        <div class="legend" id="legend">
+          <span><i style="background:var(--high)"></i>新高</span>
+          <span><i style="background:var(--low)"></i>新低</span>
+          <span><i style="background:var(--vol-high)"></i>天量</span>
+          <span><i style="background:var(--vol-low)"></i>地量</span>
+          <span><i style="background:var(--gap-up)"></i>向上缺口</span>
+          <span><i style="background:var(--gap-down)"></i>向下缺口</span>
+          <span class="spacer"></span>
+          <span>背景 <b id="legend-state">开</b></span>
+        </div>
+        <svg class="chart" id="chart" viewBox="0 0 860 520" role="img" aria-label="带新高新低、量能背景和价格缺口的示例K线"></svg>
+      </section>
+    </main>
+    <aside class="tools" aria-label="背景">
+      <div class="tool-tabs" role="tablist">
+        <button type="button">图表</button>
+        <button type="button" class="on" aria-selected="true">背景</button>
+        <button type="button">K线配色</button>
+        <button type="button">副图</button>
+        <button type="button">标记</button>
+        <button type="button">图表信息</button>
+      </div>
+      <div class="sheet">
+        <div>
+          <div class="row"><h3>背景</h3><span class="badge">Alt+B</span></div>
+          <p class="intro">控制图上的信号色块和价格缺口。K线红绿仍在「K线配色」。</p>
+        </div>
+        <section class="card">
+          <div class="switch"><b>显示背景色块</b>
+            <div class="segments" id="master" role="group" aria-label="显示背景色块">
+              <button type="button" class="on" data-master="on">开</button>
+              <button type="button" data-master="off">关</button>
+            </div>
+          </div>
+          <p class="hint">与图上的「背景色块」按钮同步。关闭后隐藏新高、新低、天量、地量及副图信号背景，范围仍保留。</p>
+        </section>
+        <section class="block" id="signals">
+          <div class="head"><h3>新高、新低与量能</h3>
+            <div class="segments" id="group" role="group" aria-label="这一组背景">
+              <button type="button" class="on" data-group="on">显示</button>
+              <button type="button" data-group="off">隐藏</button>
+            </div>
+          </div>
+          <div class="types" id="types"></div>
+          <h3>价格范围 · 交易日</h3>
+          <div class="ranges" id="price-ranges"></div>
+          <h3>量能范围 · 交易日</h3>
+          <div class="ranges" id="volume-ranges"></div>
+          <p class="hint">默认 3–480，可设 1–2400。周期越长，背景越高、颜色越深。天量、地量按完整交易日比较，不随分钟、周、月换算。</p>
+        </section>
+        <section class="block">
+          <div class="head"><h3>价格缺口</h3>
+            <div class="segments" id="gaps" role="group" aria-label="显示价格缺口">
+              <button type="button" class="on" data-gap="on">显示</button>
+              <button type="button" data-gap="off">隐藏</button>
+            </div>
+          </div>
+          <div class="num">显示数量
+            <div class="segments count" role="group" aria-label="价格缺口显示数量">
+              <button type="button">最近5个</button>
+              <button type="button">最近10个</button>
+              <button type="button" class="on">最近20个</button>
+              <button type="button">最近50个</button>
+              <button type="button">全部</button>
+            </div>
+          </div>
+          <p class="hint">缺口色块、边框和编号单独开关，不受上面的背景总开关影响。跳空缺口的 K 线着色仍在「K线配色」。</p>
+        </section>
+        <details>
+          <summary>背景说明</summary>
+          <p>新高用最高价、新低用最低价，严格高于或低于此前 K 线。新高贴主图底部，新低贴主图顶部。天量、地量贴副图顶部。不含当前根，相等不算突破。</p>
+        </details>
+        <p class="status"><span>选择即时生效</span><span class="spacer"></span><span><kbd>Alt+B</kbd> 切换这一组</span></p>
+      </div>
+    </aside>
+  </div>
+  <script>
+    const stocks = [["平安银行", "000001.SZ", "11.42", 0.86], ["招商银行", "600036.SH", "38.16", 0.42], ["贵州茅台", "600519.SH", "1488.00", -0.31], ["宁德时代", "300750.SZ", "248.60", 1.24], ["比亚迪", "002594.SZ", "286.40", -0.67], ["东方财富", "300059.SZ", "23.18", 2.05]];
+    document.getElementById("stocks").innerHTML = stocks.map((row, index) => `<button class="stock${index ? "" : " on"}" type="button"><b>${row[0]}</b><span class="px ${row[3] >= 0 ? "up" : "down"}">${row[3] >= 0 ? "+" : ""}${row[3].toFixed(2)}%</span><span class="code">${row[1]}</span><span class="px">${row[2]}</span></button>`).join("");
+    const types = [["high", "新高", "主图底部", "#f16c89"], ["low", "新低", "主图顶部", "#42c7ad"], ["volumeHigh", "天量", "副图顶部", "#efad46"], ["volumeLow", "地量", "副图顶部", "#8d92ef"]];
+    const state = { master: true, group: true, gaps: true, selected: new Set(types.map(item => item[0])), price: { high: [3, 480], low: [3, 480] }, volume: { volumeHigh: [3, 480], volumeLow: [3, 480] } };
+    const typeRoot = document.getElementById("types");
+    typeRoot.innerHTML = types.map(([id, label, place, color]) => `<button class="choice on" type="button" data-type="${id}" aria-pressed="true"><i style="background:${color}"></i>${label}<small>${place}</small></button>`).join("");
+    function rangeRow(id, label, values) {
+      return `<div class="range"><strong>${label}</strong><label class="num">最小<input class="num" data-range="${id}" data-bound="0" value="${values[0]}" aria-label="${label}最小"></label><label class="num">最大<input data-range="${id}" data-bound="1" value="${values[1]}" aria-label="${label}最大"></label></div>`;
+    }
+    document.getElementById("price-ranges").innerHTML = rangeRow("high", "新高", state.price.high) + rangeRow("low", "新低", state.price.low);
+    document.getElementById("volume-ranges").innerHTML = rangeRow("volumeHigh", "天量", state.volume.volumeHigh) + rangeRow("volumeLow", "地量", state.volume.volumeLow);
+    const bars = (() => {
+      const rows = []; let price = 11.15;
+      for (let i = 0; i < 48; i += 1) {
+        const wave = Math.sin(i / 6) * 0.42 + Math.sin(i / 14) * 0.28;
+        const open = price + Math.sin(i * 1.2) * 0.08;
+        const close = open + Math.sin(i * 0.9) * 0.16 + wave * 0.05;
+        rows.push({ open, close, high: Math.max(open, close) + 0.08, low: Math.min(open, close) - 0.07, volume: 40 + Math.abs(close - open) * 240 + (i % 6) * 14, anchor: 11.2 + wave });
+        price = close * 0.6 + (11.2 + wave) * 0.4;
+      }
+      return rows;
+    })();
+    function draw() {
+      const svg = document.getElementById("chart");
+      const width = 860, height = 520, left = 16, right = 54, top = 18, priceBottom = 348, volumeTop = 390, volumeBottom = 500;
+      const max = Math.max(...bars.map(bar => bar.high)) + 0.12, min = Math.min(...bars.map(bar => bar.low)) - 0.12;
+      const slot = (width - left - right) / bars.length;
+      const y = value => top + (max - value) / (max - min) * (priceBottom - top);
+      const maxVolume = Math.max(...bars.map(bar => bar.volume));
+      const showBands = state.master && state.group;
+      let body = `<rect width="${width}" height="${height}" fill="#151e2c"/>`;
+      for (let step = 0; step <= 3; step += 1) {
+        const line = y(min + (max - min) * step / 3);
+        body += `<line x1="${left}" y1="${line}" x2="${width - right}" y2="${line}" stroke="#263347"/>`;
+      }
+      body += `<line x1="${left}" y1="${volumeTop - 14}" x2="${width - right}" y2="${volumeTop - 14}" stroke="#29364a"/>`;
+      const marks = { high: [10, 28], low: [18, 36], volumeHigh: [14], volumeLow: [32] };
+      bars.forEach((bar, index) => {
+        const x = left + index * slot + 2, w = Math.max(slot - 5, 4);
+        if (showBands && state.selected.has("high") && marks.high.includes(index)) body += `<rect x="${x - 1}" y="${priceBottom - 78}" width="${w + 2}" height="78" fill="#f16c89" opacity="0.28"/>`;
+        if (showBands && state.selected.has("low") && marks.low.includes(index)) body += `<rect x="${x - 1}" y="${top}" width="${w + 2}" height="64" fill="#42c7ad" opacity="0.28"/>`;
+        if (state.gaps && (index === 16 || index === 33)) {
+          const previous = bars[index - 1], up = bar.low > previous.high;
+          const gapTop = y(up ? bar.low : previous.low), gapBottom = y(up ? previous.high : bar.high);
+          body += `<rect x="${x - slot * 0.35}" y="${Math.min(gapTop, gapBottom)}" width="${slot * 0.7}" height="${Math.max(Math.abs(gapBottom - gapTop), 8)}" fill="${up ? "#6fa8ff" : "#b995ff"}" opacity="0.35"/>`;
+        }
+        const color = bar.close >= bar.open ? "#f16b73" : "#45c791";
+        const center = x + w / 2;
+        body += `<line x1="${center}" y1="${y(bar.high)}" x2="${center}" y2="${y(bar.low)}" stroke="${color}"/>`;
+        const y1 = y(Math.max(bar.open, bar.close)), h = Math.max(y(Math.min(bar.open, bar.close)) - y1, 1.5);
+        body += `<rect x="${x}" y="${y1}" width="${w}" height="${h}" fill="${bar.close >= bar.open ? "none" : color}" stroke="${color}"/>`;
+        const vh = Math.max(6, bar.volume / maxVolume * (volumeBottom - volumeTop));
+        if (showBands && state.selected.has("volumeHigh") && marks.volumeHigh.includes(index)) body += `<rect x="${x - 1}" y="${volumeTop}" width="${w + 2}" height="46" fill="#efad46" opacity="0.35"/>`;
+        if (showBands && state.selected.has("volumeLow") && marks.volumeLow.includes(index)) body += `<rect x="${x - 1}" y="${volumeTop}" width="${w + 2}" height="28" fill="#8d92ef" opacity="0.4"/>`;
+        body += `<rect x="${x}" y="${volumeBottom - vh}" width="${w}" height="${vh}" fill="${color}" opacity="0.9"/>`;
+      });
+      svg.innerHTML = body;
+      document.getElementById("legend-state").textContent = state.master ? "开" : "关";
+      document.getElementById("signals").style.opacity = state.master ? "1" : "0.55";
+    }
+    document.body.addEventListener("click", event => {
+      const master = event.target.closest("[data-master]");
+      const group = event.target.closest("[data-group]");
+      const gap = event.target.closest("[data-gap]");
+      const type = event.target.closest("[data-type]");
+      if (master) state.master = master.dataset.master === "on";
+      else if (group) state.group = group.dataset.group === "on";
+      else if (gap) state.gaps = gap.dataset.gap === "on";
+      else if (type) {
+        const id = type.dataset.type;
+        if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+        type.classList.toggle("on", state.selected.has(id));
+        type.setAttribute("aria-pressed", String(state.selected.has(id)));
+      } else return;
+      for (const button of document.querySelectorAll("[data-master]")) button.classList.toggle("on", (button.dataset.master === "on") === state.master);
+      for (const button of document.querySelectorAll("[data-group]")) button.classList.toggle("on", (button.dataset.group === "on") === state.group);
+      for (const button of document.querySelectorAll("[data-gap]")) button.classList.toggle("on", (button.dataset.gap === "on") === state.gaps);
+      draw();
+    });
+    draw();
+  </script>
+</body>
+</html>

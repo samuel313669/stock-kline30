@@ -30,11 +30,12 @@ function setup(t, { count = 7, saved, intercept = () => undefined, quoteValues =
       const result = intercept(req); if (result !== undefined) return await result;
       if (route === '/api/quotes/calendar') return { dates: [previous, target], asOf: '2026-10-17T16:00:00+08:00' };
       if (route === '/api/quotes/query') return { rows: options.body.codes.map(({ key }) => quote(key, quoteValues(key, options.body))) };
-      if (route === '/api/quotes/analysis/jobs') { const id = 'job-' + ++job; jobs.set(id, options.body); return { id }; }
+      if (route === '/api/quotes/analysis/jobs') { const id = 'job-' + ++job; jobs.set(id, options.body); return { id, background: !!options.body.background }; }
       if (route.endsWith('/cancel')) return {};
-      const id = route.match(/jobs\/([^/]+)/)?.[1], body = jobs.get(id), offset = Number(new URL(route, 'http://localhost').searchParams.get('offset'));
+      const id = route.match(/jobs\/([^/]+)/)?.[1], body = jobs.get(id), params = new URL(route, 'http://localhost').searchParams;
+      const offset = Number(params.get('offset')), limit = Number(params.get('limit') || 300);
       return { status: 'complete', total: body.codes.length, date: body.date === 'latest' ? target : body.date,
-        rows: body.codes.slice(offset, offset + 300).map(({ key }) => quote(key, analysisValues(key, body))) };
+        rows: body.codes.slice(offset, offset + limit).map(({ key }) => quote(key, analysisValues(key, body))) };
     }
   });
   const $ = selector => root.querySelector(selector);

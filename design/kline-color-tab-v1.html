@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>K线配色独立页 · 设计预览</title>
+  <style>
+    :root {
+      --bg: #0e141e;
+      --panel: #151e2c;
+      --panel2: #192435;
+      --border: #29364a;
+      --text: #e6edf6;
+      --muted: #91a1b8;
+      --up: #f16b73;
+      --down: #45c791;
+      --accent: #77aaff;
+      --grid: #263347;
+      --orange: #efad46;
+      --blue: #548de0;
+      --select: #20324a;
+      --select-border: #426895;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      color: var(--text);
+      background: var(--bg);
+      font: 13px/1.45 "Microsoft YaHei", "PingFang SC", sans-serif;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; background: transparent; }
+    [hidden] { display: none !important; }
+    kbd {
+      display: inline-block;
+      min-width: 16px;
+      padding: 0 4px;
+      border: 1px solid #41516a;
+      border-radius: 4px;
+      background: #111b29;
+      color: var(--muted);
+      font: 11px/1.6 Consolas, monospace;
+      text-align: center;
+    }
+    .layout { height: 100%; display: grid; grid-template-columns: 228px minmax(0, 1fr) 368px; }
+    .sidebar, .tools { min-height: 0; background: var(--panel); }
+    .sidebar { display: flex; flex-direction: column; padding: 14px 12px 12px; border-right: 1px solid var(--border); }
+    .nav-heading, .row, .legend, .status-line { display: flex; align-items: center; gap: 8px; }
+    .nav-heading { margin-bottom: 12px; }
+    .nav-heading h2, .section-heading h3, .block-title { margin: 0; font-size: 13px; font-weight: 600; }
+    .badge, .preview-tag {
+      margin-left: auto;
+      padding: 0 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 20px;
+    }
+    .search, select, .stepper input {
+      width: 100%;
+      min-height: 32px;
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: #0e1723;
+      color: var(--text);
+    }
+    .nav-tabs, .markets, .segments, .tool-tabs { display: flex; gap: 4px; }
+    .nav-tabs { margin: 10px 0 8px; }
+    .nav-tabs button, .markets button, .segments button, .tool-tabs button, .choice, .style-card {
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: transparent;
+      color: var(--muted);
+    }
+    .nav-tabs button, .markets button { flex: 1; min-height: 28px; font-size: 12px; }
+    .nav-tabs button.on, .markets button.on, .segments button.on, .tool-tabs button.on,
+    .choice.on, .style-card.on, .cat.on {
+      color: #bcd6ff;
+      border-color: var(--select-border);
+      background: var(--select);
+    }
+    .markets { margin-bottom: 8px; }
+    .list { flex: 1; min-height: 0; overflow: auto; }
+    .stock {
+      width: 100%;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 2px 8px;
+      margin-bottom: 4px;
+      padding: 8px 8px 8px 10px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      text-align: left;
+    }
+    .stock.on { border-color: #426c9e; background: #1b2d45; box-shadow: inset 3px 0 var(--accent); }
+    .stock b { font-size: 13px; font-weight: 600; color: var(--text); }
+    .stock .code, .stock .px { color: var(--muted); font: 11px Consolas, monospace; }
+    .stock .px { text-align: right; }
+    .stock .px.up { color: var(--up); }
+    .stock .px.down { color: var(--down); }
+    .foot { margin-top: 8px; color: var(--muted); font-size: 11px; }
+    .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--down); }
+    .workspace { min-width: 0; display: flex; flex-direction: column; padding: 12px 14px 10px; gap: 8px; }
+    .topbar { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+    .name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .name h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .code { color: var(--muted); font: 12px Consolas, monospace; }
+    .quote { display: flex; align-items: baseline; gap: 6px; font: 600 18px Consolas, monospace; }
+    .quote small { font: 12px Consolas, monospace; }
+    .up { color: var(--up); }
+    .down { color: var(--down); }
+    .flat { color: var(--muted); }
+    .views { margin-left: auto; display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+    .views button { border: 0; border-radius: 0; background: var(--panel); color: var(--text); min-height: 32px; padding: 4px 9px; font-size: 12px; }
+    .views button + button { border-left: 1px solid var(--border); }
+    .views button.on { color: var(--accent); background: var(--select); }
+    .preview-tag { margin-left: 8px; color: var(--accent); border-color: #334e70; background: #1b2a40; }
+    .toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .toolbar .segments { flex: none; }
+    .segments button { min-height: 30px; padding: 2px 8px; font-size: 12px; }
+    .spacer { flex: 1; }
+    .chart-card {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    .legend { flex-wrap: wrap; padding: 8px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); }
+    .legend b { color: var(--text); font-weight: 600; }
+    .swatch { width: 14px; height: 3px; border-radius: 2px; background: #ffd000; }
+    .swatch.dash { background: repeating-linear-gradient(90deg, #ffd000 0 5px, transparent 5px 8px); }
+    svg.chart { flex: 1; width: 100%; min-height: 180px; display: block; }
+    .tools {
+      display: flex;
+      flex-direction: column;
+      border-left: 1px solid var(--border);
+      background: #121a27;
+    }
+    .tool-tabs {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      padding: 8px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .tool-tabs button { flex: 1; min-width: 0; min-height: 34px; padding: 4px 2px; font-size: 12px; }
+    .sheet { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+    .section-heading { margin-bottom: 8px; }
+    .section-heading p, .hint, .rule { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .current {
+      margin-bottom: 10px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    .current-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+    .current-head span { color: var(--muted); font-size: 12px; }
+    .current-head strong { font-size: 14px; }
+    .mini { width: 100%; height: 72px; display: block; border-radius: 4px; background: #101826; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px 10px; margin-top: 8px; color: var(--muted); font-size: 11px; }
+    .chips i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; vertical-align: 0; }
+    .cats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; }
+    .cat {
+      min-height: 48px;
+      padding: 7px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--text);
+      text-align: left;
+    }
+    .cat small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .cat.on small { color: #9eb6d8; }
+    .block-title { margin: 12px 0 6px; }
+    .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .choice { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 36px; padding: 6px 8px; color: var(--text); text-align: left; font-size: 12px; line-height: 1.3; }
+    .choice .mark { flex: none; color: var(--accent); font-size: 11px; }
+    .panel-card {
+      margin-top: 8px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    .panel-card label, .field { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+    .panel-card label + label, .field + .field { margin-top: 8px; }
+    .stepper { display: flex; align-items: center; gap: 6px; }
+    .stepper button {
+      width: 28px;
+      height: 32px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--panel2);
+      color: var(--text);
+    }
+    .stepper input { width: 72px; text-align: center; background: var(--panel2); }
+    .stepper em { color: var(--muted); font-style: normal; }
+    .segments.fit { margin-top: 8px; }
+    .segments.fit button { flex: 1; }
+    .styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .style-card { padding: 8px 4px 6px; color: var(--text); }
+    .style-card svg { display: block; margin: 0 auto 4px; }
+    .style-card span { display: block; font-size: 12px; }
+    details { margin-top: 10px; color: var(--muted); font-size: 12px; }
+    details summary { cursor: pointer; }
+    details p { margin: 6px 0 0; line-height: 1.55; }
+    .status-line { margin-top: 10px; color: var(--muted); font-size: 11px; }
+    .close-drawer { display: none; }
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      .sidebar { display: none; }
+      .workspace { padding: 8px; }
+      .views, .preview-tag, .quote small { display: none; }
+      .name h1 { font-size: 16px; }
+      .toolbar { flex-wrap: wrap; }
+      .chart-card { flex: none; height: 228px; }
+      .tools { border-left: 0; border-top: 1px solid var(--border); }
+      .legend { font-size: 11px; }
+      .tool-tabs { top: 0; }
+      .tool-tabs button { min-height: 40px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" aria-label="股票">
+      <div class="nav-heading"><h2>股票</h2><span class="badge">自选 1</span></div>
+      <input class="search" type="search" value="" placeholder="名称 / 代码 / 拼音 / 首字母" aria-label="搜索股票">
+      <div class="nav-tabs" role="tablist">
+        <button type="button" class="on">自选</button>
+        <button type="button">全部</button>
+      </div>
+      <div class="markets" role="group" aria-label="市场">
+        <button type="button" class="on">全部</button>
+        <button type="button">沪</button>
+        <button type="button">深</button>
+        <button type="button">北</button>
+      </div>
+      <div class="list" id="stock-list"></div>
+      <div class="foot"><span class="dot"></span>已连接 · 本地行情</div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div class="name"><h1>平安银行</h1><span class="code">000001.SZ</span></div>
+        <div class="quote up">11.42 <small>+0.86%</small></div>
+        <div class="views" role="group" aria-label="分析视图">
+          <button type="button" class="on">行情分析</button>
+          <button type="button">股票列表</button>
+          <button type="button">股票对比</button>
+          <button type="button">策略回测</button>
+          <button type="button">市场统计</button>
+        </div>
+        <span class="preview-tag">设计预览</span>
+      </header>
+      <div class="toolbar">
+        <div class="segments" role="group" aria-label="周期">
+          <button type="button">5分</button>
+          <button type="button">15分</button>
+          <button type="button">30分</button>
+          <button type="button">60分</button>
+          <button type="button">120分</button>
+          <button type="button" class="on">日线</button>
+          <button type="button">周线</button>
+          <button type="button">月线</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="segments" role="group" aria-label="窗口">
+          <button type="button">20</button>
+          <button type="button">60</button>
+          <button type="button" class="on">120</button>
+          <button type="button">240</button>
+          <button type="button">480</button>
+        </div>
+      </div>
+      <section class="chart-card" aria-label="示例K线">
+        <div class="legend">
+          <span class="swatch" id="legend-swatch"></span>
+          <span id="legend-name">昨收</span>
+          <span>当前配色 <b id="legend-mode">昨日收盘</b></span>
+          <span id="legend-style">阳空阴实</span>
+        </div>
+        <svg class="chart" id="chart" viewBox="0 0 820 460" preserveAspectRatio="none" role="img" aria-label="平安银行日线示例，按昨日收盘着色"></svg>
+      </section>
+    </main>
+    <aside class="tools" aria-label="K线配色">
+      <div class="tool-tabs" role="tablist">
+        <button type="button" role="tab">图表</button>
+        <button type="button" role="tab" class="on" aria-selected="true">K线配色</button>
+        <button type="button" role="tab">副图</button>
+        <button type="button" role="tab">标记</button>
+        <button type="button" role="tab">图表信息</button>
+      </div>
+      <div class="sheet">
+        <div class="section-heading">
+          <div class="row"><h3>K线配色</h3><span class="badge">Alt+C</span></div>
+          <p>只设置 K 线与量额柱怎么着色。选择后立即生效。</p>
+        </div>
+        <section class="current" aria-live="polite">
+          <div class="current-head"><span>当前规则</span><strong id="current-name">昨日收盘</strong></div>
+          <svg class="mini" id="mini" viewBox="0 0 280 72" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="chips" id="chips"></div>
+          <p class="rule" id="rule"></p>
+        </section>
+        <div class="cats" id="cats" role="tablist" aria-label="配色分类"></div>
+        <h3 class="block-title" id="mode-title">价格基准</h3>
+        <div class="choices" id="modes" role="group"></div>
+        <div id="extra"></div>
+        <h3 class="block-title">着色方式</h3>
+        <div class="segments fit" id="color-style" role="group" aria-label="普通配色方式">
+          <button type="button" class="on" data-style="segments">跨基准分段</button>
+          <button type="button" data-style="whole">整根着色</button>
+        </div>
+        <p class="hint" id="style-hint">同一根可以在基准上下分成红、绿两段。开盘走势和固定色规则不使用这项。</p>
+        <h3 class="block-title">K线样式</h3>
+        <div class="styles" id="candle-style" role="group" aria-label="K线样式"></div>
+        <p class="hint" id="candle-hint">阳线空心、阴线实心。颜色仍由当前配色决定。</p>
+        <details>
+          <summary>配色规则说明</summary>
+          <p>价格基准按前一周期的收盘、最低、最高或开盘比较；日线的“今日开盘”取当前 K 线开盘。缺少基准时为灰色。幅度越大颜色越深，20% 及以上最深。</p>
+          <p>阶段新高、新低、天量、地量的比较范围仍在「图表」页设置。背景色块和缺口色块的显示开关也留在「图表」，不改变这里的着色。</p>
+        </details>
+        <div class="status-line"><span>已写入浏览器偏好</span><span class="spacer"></span><span><kbd>Alt+C</kbd> 切换 <kbd>Alt+Shift+C</kbd> 反向</span></div>
+      </div>
+    </aside>
+  </div>
+  <script>
+    const stocks = [
+      ["平安银行", "000001.SZ", "11.42", 0.86],
+      ["招商银行", "600036.SH", "38.16", 0.42],
+      ["贵州茅台", "600519.SH", "1488.00", -0.31],
+      ["宁德时代", "300750.SZ", "248.60", 1.24],
+      ["比亚迪", "002594.SZ", "286.40", -0.67],
+      ["东方财富", "300059.SZ", "23.18", 2.05],
+      ["中信证券", "600030.SH", "27.44", 0.18]
+    ];
+    document.getElementById("stock-list").innerHTML = stocks.map((row, index) =>
+      `<button class="stock${index ? "" : " on"}" type="button"><b>${row[0]}</b><span class="px ${row[3] >= 0 ? "up" : "down"}">${row[3] >= 0 ? "+" : ""}${row[3].toFixed(2)}%</span><span class="code">${row[1]}</span><span class="px">${row[2]}</span></button>`
+    ).join("");
+
+    const categories = [
+      { id: "price", label: "价格基准", note: "9 种比较" },
+      { id: "trend", label: "趋势与区间", note: "均线 / 回归 / 缺口" },
+      { id: "stage", label: "阶段与价量", note: "8 种突出" },
+      { id: "open", label: "开盘走势", note: "四项可多选" }
+    ];
+    const modes = {
+      price: [
+        ["previousClose", "昨日收盘", "实体和影线相对昨收分成红绿；量柱按收盘相对同一基准。"],
+        ["previousLow", "昨日最低价", "全部与昨日最低价比较，高于为红、低于为绿。"],
+        ["previousHigh", "昨日最高价", "全部与昨日最高价比较，高于为红、低于为绿。"],
+        ["previousOpen", "昨日开盘价", "全部与昨日开盘价比较，高于为红、低于为绿。"],
+        ["todayOpen", "今日开盘价", "与本根开盘比较。分钟图使用当天第一根开盘。"],
+        ["openVsPreviousOpen", "开盘比昨开", "用今日开盘相对昨日开盘决定全天颜色。"],
+        ["openVsPreviousClose", "开盘比昨收", "用今日开盘相对昨日收盘决定全天颜色。"],
+        ["firstHigh", "首根最高价", "第一根比昨收，其后比首根最高价。"],
+        ["firstLow", "首根最低价", "第一根比昨收，其后比首根最低价。"]
+      ],
+      trend: [
+        ["aboveMa", "均线之上", "收盘严格高于均线时保留红绿，其余灰色。"],
+        ["regression", "回归线", "所选价格高于回归线为红，低于为绿。"],
+        ["gapContext", "跳空缺口", "缺口前为蓝，向上缺口后为红，向下缺口后为绿，其余灰色。"]
+      ],
+      stage: [
+        ["stageLowBull", "阶段新低阳线", "只突出阶段新低中的阳线，其余灰色。"],
+        ["stageHighBull", "阶段新高阳线", "只突出阶段新高中的阳线，其余灰色。"],
+        ["stageHighBear", "阶段新高阴线", "只突出阶段新高中的阴线，其余灰色。"],
+        ["stageLowBear", "阶段新低阴线", "只突出阶段新低中的阴线，其余灰色。"],
+        ["stageHighNewLow", "最高价创新低", "最高价创出新低时固定绿色，不分阴阳。"],
+        ["stageLowNewHigh", "最低价创新高", "最低价创出新高时固定红色，不分阴阳。"],
+        ["priceVolumeLow", "地价地量", "价格与成交量同时创新低时固定绿色。"],
+        ["priceVolumeHigh", "天价天量", "价格与成交量同时创新高时固定红色。"]
+      ]
+    };
+    const opens = [
+      ["highUp", "高开高走", "#f16b73"],
+      ["lowDown", "低开低走", "#45c791"],
+      ["highDown", "高开低走", "#efad46"],
+      ["lowUp", "低开高走", "#548de0"]
+    ];
+    const candleStyles = [
+      ["solid", "实心", "全部实体实心"],
+      ["upHollow", "阳空阴实", "阳线空心，阴线实心"],
+      ["hollow", "全空心", "阳线、阴线都是空心"]
+    ];
+    const state = {
+      category: "price",
+      mode: "previousClose",
+      colorStyle: "segments",
+      candleStyle: "upHollow",
+      opens: ["highUp", "lowDown"],
+      ma: 20,
+      regressionBasis: "price",
+      regressionPeriod: 20,
+      gapSpan: 10,
+      extrema: "sameField",
+      priceVolume: "highLow"
+    };
+    const initial = new URLSearchParams(location.search).get("state");
+    if (initial === "regression") { state.category = "trend"; state.mode = "regression"; }
+    if (initial === "opening") { state.category = "open"; state.mode = "openingTrend"; }
+    if (initial === "stage") { state.category = "stage"; state.mode = "stageLowBull"; }
+    if (initial === "gap") { state.category = "trend"; state.mode = "gapContext"; }
+
+    const round = value => Math.round(value * 100) / 100;
+    const bars = (() => {
+      const rows = [];
+      let price = 11.08;
+      for (let i = 0; i < 52; i += 1) {
+        const wave = Math.sin(i / 5.4) * 0.28 + Math.sin(i / 13) * 0.46;
+        const anchor = 11.2 + wave;
+        const open = price + Math.sin(i * 1.17) * 0.11;
+        const close = open + Math.sin(i * 0.83 + 0.6) * 0.2 + (anchor - price) * 0.18;
+        const high = Math.max(open, close) + 0.06 + (i % 3) * 0.03;
+        const low = Math.min(open, close) - 0.06 - (i % 4) * 0.02;
+        rows.push({ open: round(open), high: round(high), low: round(low), close: round(close), anchor: round(anchor),
+          volume: 46 + Math.abs(close - open) * 260 + (i % 5) * 16 });
+        price = close * 0.62 + anchor * 0.38;
+      }
+      return rows;
+    })();
+
+    function modeMeta() {
+      if (state.category === "open") {
+        const picked = opens.filter(item => state.opens.includes(item[0]));
+        return {
+          name: picked.length ? picked.map(item => item[1]).join("、") : "开盘走势",
+          rule: picked.length
+            ? "只突出已选走势，未选中、平开或持平为灰色。可同时打开多项。"
+            : "仍是开盘走势，目前全部显示灰色。"
+        };
+      }
+      const found = modes[state.category].find(item => item[0] === state.mode);
+      return { name: found[1], rule: found[2] };
+    }
+
+    function barColor(bar, index) {
+      const previous = bars[index - 1];
+      const gray = "#7d8da3";
+      if (state.category === "open") {
+        if (!previous) return gray;
+        const kind = bar.open === previous.close || bar.close === bar.open ? "flat"
+          : bar.open > previous.close
+            ? (bar.close > bar.open ? "highUp" : "highDown")
+            : (bar.close < bar.open ? "lowDown" : "lowUp");
+        const palette = { highUp: "#f16b73", lowDown: "#45c791", highDown: "#efad46", lowUp: "#548de0" };
+        return state.opens.includes(kind) ? palette[kind] : gray;
+      }
+      if (state.mode === "regression" || state.mode === "aboveMa") return bar.close >= bar.anchor ? "#f16b73" : "#45c791";
+      if (state.mode === "gapContext") {
+        const band = index % 16;
+        if (band === 6) return "#548de0";
+        if (band === 7 || band === 8) return "#f16b73";
+        if (band === 12) return "#548de0";
+        if (band === 13 || band === 14) return "#45c791";
+        return gray;
+      }
+      if (state.category === "stage") {
+        if (index % 8 !== 4) return gray;
+        return ["stageHighBear", "stageLowBear", "stageHighNewLow", "priceVolumeLow"].includes(state.mode) ? "#45c791" : "#f16b73";
+      }
+      if (!previous) return gray;
+      if (bar.close > previous.close) return "#f16b73";
+      if (bar.close < previous.close) return "#45c791";
+      return gray;
+    }
+
+    function drawChart() {
+      const svg = document.getElementById("chart");
+      const width = 860, height = 520, left = 12, right = 54, top = 16;
+      const priceBottom = 360, volumeTop = 388, volumeBottom = 500;
+      const values = bars.flatMap(bar => [bar.high, bar.low, bar.anchor]);
+      const max = Math.max(...values) + 0.08, min = Math.min(...values) - 0.08;
+      const slot = (width - left - right) / bars.length;
+      const y = value => top + (max - value) / (max - min) * (priceBottom - top);
+      const maxVolume = Math.max(...bars.map(bar => bar.volume));
+      let body = `<rect width="${width}" height="${height}" fill="#151e2c"/>`;
+      for (let step = 0; step <= 4; step += 1) {
+        const price = min + (max - min) * step / 4;
+        const line = y(price);
+        body += `<line x1="${left}" y1="${line}" x2="${width - right}" y2="${line}" stroke="#263347"/>`;
+        body += `<text x="${width - 8}" y="${line + 4}" fill="#91a1b8" font-size="11" text-anchor="end" font-family="Consolas, monospace">${price.toFixed(2)}</text>`;
+      }
+      body += `<line x1="${left}" y1="${volumeTop - 12}" x2="${width - right}" y2="${volumeTop - 12}" stroke="#29364a"/>`;
+      const guide = bars.map((bar, index) => {
+        const ref = state.mode === "previousClose" ? (bars[index - 1]?.close ?? bar.open) : bar.anchor;
+        return `${left + index * slot + slot * 0.5},${y(ref)}`;
+      }).join(" ");
+      bars.forEach((bar, index) => {
+        const x = left + index * slot + slot * 0.18;
+        const widthBar = Math.max(slot * 0.64, 3);
+        const color = barColor(bar, index);
+        const hollow = state.candleStyle === "hollow" || (state.candleStyle === "upHollow" && bar.close >= bar.open);
+        const center = x + widthBar / 2;
+        body += `<line x1="${center}" y1="${y(bar.high)}" x2="${center}" y2="${y(bar.low)}" stroke="${color}" stroke-width="1.2"/>`;
+        const bodyY = y(Math.max(bar.open, bar.close));
+        const bodyH = Math.max(y(Math.min(bar.open, bar.close)) - bodyY, 1.5);
+        body += `<rect x="${x}" y="${bodyY}" width="${widthBar}" height="${bodyH}" fill="${hollow ? "#151e2c" : color}" stroke="${color}" stroke-width="1.2"/>`;
+        const volumeH = Math.max(4, bar.volume / maxVolume * (volumeBottom - volumeTop));
+        body += `<rect x="${x}" y="${volumeBottom - volumeH}" width="${widthBar}" height="${volumeH}" fill="${color}" opacity="0.9"/>`;
+      });
+      const showGuide = state.category === "price" || state.mode === "regression" || state.mode === "aboveMa";
+      if (showGuide) body += `<polyline points="${guide}" fill="none" stroke="#ffd000" stroke-width="1.6" stroke-dasharray="${state.mode === "regression" || state.mode === "aboveMa" ? "0" : "5 4"}"/>`;
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.innerHTML = body;
+    }
+
+    function drawMini() {
+      const svg = document.getElementById("mini");
+      const sample = [10.2, 10.55, 10.3, 10.8, 10.45, 11.05, 10.7];
+      let price = 10.15;
+      const rows = sample.map(close => {
+        const open = price;
+        price = close;
+        return { open, close, high: Math.max(open, close) + 0.12, low: Math.min(open, close) - 0.1 };
+      });
+      const max = 11.3, min = 9.9;
+      const y = value => 8 + (max - value) / (max - min) * 56;
+      const guide = state.mode === "regression" || state.mode === "aboveMa" ? 10.55 : 10.62;
+      let body = `<line x1="8" y1="${y(guide)}" x2="272" y2="${state.mode === "regression" ? y(guide) - 10 : y(guide)}" stroke="#ffd000" stroke-dasharray="4 3"/>`;
+      rows.forEach((bar, index) => {
+        const up = bar.close >= guide;
+        const color = state.category === "stage" && index % 2 ? "#66788f" : up ? "#f16b73" : "#45c791";
+        const x = 18 + index * 38;
+        body += `<line x1="${x + 7}" y1="${y(bar.high)}" x2="${x + 7}" y2="${y(bar.low)}" stroke="${color}"/><rect x="${x}" y="${y(Math.max(bar.open, bar.close))}" width="14" height="${Math.max(y(Math.min(bar.open, bar.close)) - y(Math.max(bar.open, bar.close)), 2)}" fill="${bar.close >= bar.open ? "none" : color}" stroke="${color}"/>`;
+      });
+      svg.innerHTML = body;
+    }
+
+    function candleIcon(kind) {
+      const upFill = kind === "solid" ? "#f16b73" : "none";
+      const downFill = kind === "hollow" ? "none" : "#45c791";
+      return `<svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true"><line x1="10" y1="3" x2="10" y2="25" stroke="#f16b73"/><rect x="6" y="8" width="8" height="10" fill="${upFill}" stroke="#f16b73"/><line x1="24" y1="4" x2="24" y2="24" stroke="#45c791"/><rect x="20" y="9" width="8" height="10" fill="${downFill}" stroke="#45c791"/></svg>`;
+    }
+
+    function render() {
+      document.getElementById("cats").innerHTML = categories.map(item =>
+        `<button class="cat${item.id === state.category ? " on" : ""}" type="button" data-category="${item.id}" aria-pressed="${item.id === state.category}">${item.label}<small>${item.note}</small></button>`
+      ).join("");
+      const meta = modeMeta();
+      document.getElementById("current-name").textContent = meta.name;
+      document.getElementById("rule").textContent = meta.rule;
+      document.getElementById("legend-mode").textContent = meta.name;
+      document.getElementById("legend-name").textContent = state.category === "open" ? "开盘走势" : state.mode === "regression" ? "回归线 20" : state.mode === "aboveMa" ? "均线 20" : state.mode === "gapContext" ? "缺口前后" : "昨收";
+      document.getElementById("legend-swatch").className = "swatch" + (state.mode === "previousClose" ? " dash" : "");
+      const chips = state.category === "open"
+        ? opens.map(item => `<span><i style="background:${state.opens.includes(item[0]) ? item[2] : "#66788f"}"></i>${item[1]}</span>`).join("") + `<span><i style="background:#66788f"></i>未选中</span>`
+        : state.mode === "gapContext"
+          ? `<span><i style="background:#548de0"></i>缺口前</span><span><i style="background:#f16b73"></i>向上之后</span><span><i style="background:#45c791"></i>向下之后</span><span><i style="background:#66788f"></i>其余</span>`
+          : `<span><i style="background:#f16b73"></i>高于基准</span><span><i style="background:#45c791"></i>低于基准</span><span><i style="background:#66788f"></i>无有效基准</span>`;
+      document.getElementById("chips").innerHTML = chips;
+      const title = { price: "选择比较价格", trend: "选择规则", stage: "选择要突出的K线", open: "开盘走势 · 可多选" }[state.category];
+      document.getElementById("mode-title").textContent = title;
+      const modeRoot = document.getElementById("modes");
+      if (state.category === "open") {
+        modeRoot.innerHTML = opens.map(item =>
+          `<button class="choice${state.opens.includes(item[0]) ? " on" : ""}" type="button" data-open="${item[0]}" aria-pressed="${state.opens.includes(item[0])}"><span><i style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:${item[2]}"></i>${item[1]}</span>${state.opens.includes(item[0]) ? '<span class="mark">已选</span>' : ""}</button>`
+        ).join("");
+      } else {
+        modeRoot.innerHTML = modes[state.category].map(item =>
+          `<button class="choice${item[0] === state.mode ? " on" : ""}" type="button" data-mode="${item[0]}" aria-pressed="${item[0] === state.mode}"><span>${item[1]}</span>${item[0] === state.mode ? '<span class="mark">当前</span>' : ""}</button>`
+        ).join("");
+      }
+      document.getElementById("extra").innerHTML = extraHtml();
+      const styleBox = document.getElementById("color-style");
+      const priceOnly = state.category === "price";
+      styleBox.hidden = !priceOnly;
+      styleBox.previousElementSibling.hidden = !priceOnly;
+      document.getElementById("style-hint").hidden = !priceOnly;
+      styleBox.querySelectorAll("button").forEach(button => button.classList.toggle("on", button.dataset.style === state.colorStyle));
+      document.getElementById("style-hint").textContent = state.colorStyle === "segments"
+        ? "同一根可以在基准上下分成红、绿两段。"
+        : "整根按所选价格统一成红、绿或灰，量柱同步。";
+      document.getElementById("candle-style").innerHTML = candleStyles.map(item =>
+        `<button class="style-card${item[0] === state.candleStyle ? " on" : ""}" type="button" data-candle="${item[0]}" aria-pressed="${item[0] === state.candleStyle}">${candleIcon(item[0])}<span>${item[1]}</span></button>`
+      ).join("");
+      document.getElementById("candle-hint").textContent = candleStyles.find(item => item[0] === state.candleStyle)[2] + "。颜色仍由当前配色决定。";
+      document.getElementById("legend-style").textContent = candleStyles.find(item => item[0] === state.candleStyle)[1];
+      drawMini();
+      drawChart();
+    }
+
+    function extraHtml() {
+      if (state.mode === "aboveMa") return fieldCard(`<label>均线周期（当前K线数）<span class="stepper"><button type="button" data-step="ma" data-dir="-1">−</button><input value="${state.ma}" aria-label="均线周期" readonly><button type="button" data-step="ma" data-dir="1">+</button><em>1–12000 根</em></span></label><p class="hint">收盘严格高于这条均线才保留红绿。与主图均线是否显示无关。</p>`);
+      if (state.mode === "regression") return fieldCard(`<label>比较规则<select aria-label="回归线配色规则"><option>收盘价与回归线比较</option><option>开盘价与回归线比较</option><option>最高价与回归线比较</option><option>最低价与回归线比较</option><option>回归线方向</option></select></label><label>回归周期（当前K线数）<span class="stepper"><button type="button">−</button><input value="20" aria-label="回归周期" readonly><button type="button">+</button><em>2–12000 根</em></span></label><p class="hint">回归线使用最近 N 根收盘价，与主图回归线参数分开保存。</p>`);
+      if (state.mode === "gapContext") return fieldCard(`<label>缺口前后各（当前K线数）<span class="stepper"><button type="button">−</button><input value="${state.gapSpan}" aria-label="缺口配色范围" readonly><button type="button">+</button><em>1–2400 根</em></span></label><p class="hint">只给当前窗口缺口列表里的缺口着色，固定颜色，不随幅度加深。</p>`);
+      if (state.mode === "stageHighNewLow" || state.mode === "stageLowNewHigh") return fieldCard(`<label>极值口径<div class="segments fit"><button type="button" class="on">同类价格</button><button type="button">整根突破</button></div></label><p class="hint">比较长度沿用「图表」页的新高、新低范围，默认 3–480 根。</p>`);
+      if (state.mode === "priceVolumeLow" || state.mode === "priceVolumeHigh") return fieldCard(`<label>价格口径<div class="segments fit"><button type="button" class="on">最高／最低价</button><button type="button">收盘价</button></div></label><p class="hint">量能范围沿用「图表」页的天量、地量，单位是当前周期 K 线数。</p>`);
+      if (state.category === "stage") return `<p class="hint">范围沿用「图表」页的新高、新低设置。命中的保持红绿，其余灰色。</p>`;
+      return "";
+    }
+    function fieldCard(html) { return `<div class="panel-card">${html}</div>`; }
+
+    document.body.addEventListener("click", event => {
+      const category = event.target.closest("[data-category]");
+      const mode = event.target.closest("[data-mode]");
+      const open = event.target.closest("[data-open]");
+      const style = event.target.closest("[data-style]");
+      const candle = event.target.closest("[data-candle]");
+      if (category) {
+        state.category = category.dataset.category;
+        if (state.category === "open") state.mode = "openingTrend";
+        else if (!modes[state.category].some(item => item[0] === state.mode)) state.mode = modes[state.category][0][0];
+      } else if (mode) state.mode = mode.dataset.mode;
+      else if (open) {
+        state.category = "open";
+        state.mode = "openingTrend";
+        state.opens = state.opens.includes(open.dataset.open)
+          ? state.opens.filter(item => item !== open.dataset.open)
+          : opens.map(item => item[0]).filter(item => state.opens.includes(item) || item === open.dataset.open);
+      } else if (style) state.colorStyle = style.dataset.style;
+      else if (candle) state.candleStyle = candle.dataset.candle;
+      else return;
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>

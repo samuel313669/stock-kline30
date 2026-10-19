@@ -4,7 +4,7 @@
   const core = typeof module !== "undefined" ? require("./indicator-stats-core.js") : globalThis.KlineIndicatorStats;
   const chart = typeof module !== "undefined" ? require("./chart-indicators.js") : globalThis.KlineIndicators;
   const params = typeof module !== "undefined" ? require("./indicator-parameters.js") : globalThis.KlineIndicatorParameters;
-  const windows = [3, 7, 13, 23, 37];
+  const windows = [1, 3, 7, 13, 23, 37];
   const catalogs = new Map();
   const forMetric = (raw, kind) => ({ ...raw, ...(raw.quoteParameters?.[kind] || {}) });
   function chartValues(id, bars, settings, chipRows = [], initial = {}) {
@@ -53,12 +53,17 @@
     const baseline = bars[start - 1]?.c, slice = bars.slice(start, end + 1);
     if (!(baseline > 0) || !Number.isFinite(baseline) || !slice.length) return null;
     const changePct = slice.every(closeValid) ? (bars[end].c / baseline - 1) * 100 : null;
+    const pricePct = price => Number.isFinite(price) && price > 0 ? (price / baseline - 1) * 100 : null;
+    const openPct = pricePct(slice[0].o);
+    const highPct = slice.every(bar => Number.isFinite(bar.h) && bar.h > 0) ? pricePct(Math.max(...slice.map(bar => bar.h))) : null;
+    const lowPct = slice.every(bar => Number.isFinite(bar.l) && bar.l > 0) ? pricePct(Math.min(...slice.map(bar => bar.l))) : null;
     const amplitude = slice.every(bar => Number.isFinite(bar.h) && Number.isFinite(bar.l) && bar.l > 0 && bar.h >= bar.l)
       ? (Math.max(...slice.map(bar => bar.h)) - Math.min(...slice.map(bar => bar.l))) / baseline * 100 : null;
-    return changePct === null && amplitude === null ? null : { start: bars[start].date, end: bars[end].date, changePct, amplitude };
+    if ([changePct, openPct, highPct, lowPct, amplitude].every(value => value === null)) return null;
+    return { start: bars[start].date, end: bars[end].date, changePct, openPct, highPct, lowPct, amplitude };
   }
-  function streak(bars) {
-    const end = bars.length - 1;
+  function streak(bars, end = bars.length - 1) {
+    if (end < 0) return null;
     let direction = 0, days = 0, start = end;
     for (let i = end; i > 0; i--) {
       if (!closeValid(bars[i]) || !closeValid(bars[i - 1])) break;
@@ -73,18 +78,32 @@
   }
   function calculate({ bars = [], parameters = {}, metricIds = ["macd"], fields = ["windows", "streak", "indicators"], chipRows = [] }) {
     const description = catalog(parameters), end = bars.length - 1, missing = {}, result = { missing };
+    const noteWindow = (key, value, label) => {
+      if (!value) missing["window:" + key] = label + "前收的行情／必要因子缺失；不向更早日期补齐。";
+      else {
+        for (const field of ["changePct", "amplitude"]) if (value[field] === null) missing[`window:${key}:${field}`] = "窗口所需的收盘／高低价缺失。";
+        if (value.openPct === null) missing[`window:${key}:openPct`] = "窗口首根开盘价缺失。";
+        if (value.highPct === null) missing[`window:${key}:highPct`] = "窗口最高价缺失。";
+        if (value.lowPct === null) missing[`window:${key}:lowPct`] = "窗口最低价缺失。";
+      }
+    };
     if (fields.includes("windows")) {
       result.windows = {};
       for (const n of windows) {
         result.windows[n] = end >= n ? range(bars, end - n + 1, end) : null;
-        if (!result.windows[n]) missing["window:" + n] = "窗口或首日前收的行情／必要因子缺失；不向更早日期补齐。";
-        else for (const field of ["changePct", "amplitude"]) if (result.windows[n][field] === null) missing[`window:${n}:${field}`] = "窗口所需的收盘／高低价缺失。";
+        noteWindow(n, result.windows[n], "窗口或首日");
       }
+      result.windows.prev = end >= 2 ? range(bars, end - 1, end - 1) : null;
+      noteWindow("prev", result.windows.prev, "前一交易日或其");
     }
     if (fields.includes("streak")) {
-      result.streak = streak(bars);
-      if (!result.streak) missing.streak = "缺少连续有效行情／因子，或缺口之后尚无涨跌方向。";
-      else if (result.streak.amplitude === null) missing["streak:amplitude"] = "连续段高低价缺失，无法计算振幅。";
+      const current = streak(bars, end), previous = end >= 1 ? streak(bars, end - 1) : null;
+      result.streak = current;
+      result.streakPrev = previous;
+      if (!current) missing.streak = "缺少连续有效行情／因子，或缺口之后尚无涨跌方向。";
+      else if (current.amplitude === null) missing["streak:amplitude"] = "连续段高低价缺失，无法计算振幅。";
+      if (!previous) missing["streak:prev"] = "昨日缺少连续有效行情／因子，或缺口之后尚无涨跌方向。";
+      else if (previous.amplitude === null) missing["streak:prev:amplitude"] = "昨日连续段高低价缺失，无法计算振幅。";
     }
     if (fields.includes("indicators")) {
       const settings = chart.normalizeSettings({ ...chart.defaults(), ...parameters });

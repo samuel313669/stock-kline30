@@ -43,20 +43,35 @@
   <script src="trading-engine.js" defer></script>
   <script src="trading-chart-review.js" defer></script>
   <script src="trading-system.js" defer></script>
+  <script src="comparison-baseline-stats.js" defer></script>
   <script src="stock-comparison.js" defer></script>
   <script src="comparison-filter.js" defer></script>
   <script src="stock-event-markers.js" defer></script>
   <script src="custom-time-markers.js" defer></script>
   <script src="quotes.js" defer></script>
+  <script src="stock-search-window.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="layout">
     <aside id="stock-navigation" class="sidebar" aria-label="股票导航">
-      <button class="btn sidebar-close" data-close-sidebar="left" type="button" aria-label="关闭股票导航">关闭 ×</button>
-      <div class="nav-heading"><h2>股票</h2><span id="stock-count" class="badge">—</span></div>
+      <div class="stock-window-heading">
+        <div class="nav-heading"><button id="stock-window-drag" class="text-button" type="button" aria-label="移动搜索浮窗" title="拖动标题栏移动；聚焦此按钮后用方向键微调，Shift加快，Home复位" hidden><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" stroke-width="3"/></svg></button><h2>股票</h2><span class="stock-window-title stock-window-only">股票搜索</span><span id="stock-count" class="badge">—</span></div>
+        <div class="stock-window-actions"><button id="stock-window-more" class="btn stock-window-only" type="button" aria-label="更多搜索窗口设置" title="更多搜索窗口设置" aria-haspopup="dialog" aria-expanded="false" aria-controls="stock-window-menu" hidden><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button><button class="btn sidebar-close" data-close-sidebar="left" type="button" aria-label="关闭股票导航" title="关闭股票导航"><span class="stock-window-fixed-label">关闭 ×</span><svg class="stock-window-icon stock-window-only" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+      </div>
+      <div id="stock-window-menu" role="dialog" aria-label="搜索窗口设置" hidden></div>
+      <div id="stock-window-settings-home">
+      <div class="stock-window-settings" role="group" aria-label="搜索窗口位置设置">
+        <label>显示方式<select id="stock-window-mode" aria-label="搜索窗口显示方式"><option value="fixed">固定侧栏</option><option value="floating">浮动窗口</option></select></label>
+        <label id="stock-window-position-label" hidden>位置<select id="stock-window-position" aria-label="搜索浮窗位置"><option value="left">左上</option><option value="center">居中</option><option value="right">右上</option><option value="custom" disabled>自定义</option></select></label>
+        <button id="stock-window-lock" class="btn" type="button" aria-label="锁定搜索浮窗位置" aria-pressed="false" hidden><span class="stock-window-fixed-label">锁定</span><svg class="stock-window-icon stock-window-only" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path class="stock-window-lock-closed" d="M8 10V7a4 4 0 0 1 8 0v3"/><path class="stock-window-lock-open" d="M8 10V7a4 4 0 0 1 8 0M12 14v3"/></svg></button>
+        <button id="stock-window-reset" class="text-button" type="button" title="恢复浮窗左上位置" hidden>复位</button>
+      </div>
+      </div>
       <label class="search-label" for="stock-search">搜索股票</label>
+      <div class="stock-window-search"><svg class="stock-window-icon stock-window-only" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
       <input id="stock-search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" title="非编辑状态输入字母直接选股；纯数字代码请先聚焦此框。全局搜索股票、大盘指数、行业指数、概念指数及等权／中位数合成行业指数，不受分类、自选组和沪深北筛选限制；支持拼音全拼和首字母，如 pinganyinhang / payh；↑/↓切换股票并保留搜索词，回车确认当前股票（不在结果中时选择第一只）后清空搜索、收起列表，恢复原筛选第一页" autocomplete="off" aria-keyshortcuts="/ ArrowUp ArrowDown Enter Escape" aria-describedby="stock-search-status" disabled>
+      <kbd class="stock-window-only" aria-hidden="true">/</kbd></div>
       <p id="stock-search-status" class="stock-search-status section-note" role="status" hidden></p>
       <button id="retry-search-indices" class="text-button" type="button" hidden>重试读取指数目录</button>
       <div class="stock-navigation-tabs" role="tablist" aria-label="股票导航选项卡" aria-keyshortcuts="Alt+L Alt+Shift+L" title="Alt+L循环切换列表分类，Alt+Shift+L反向切换">
@@ -87,11 +102,13 @@
       <p id="favorite-status" class="section-note" role="status"></p>
       <section id="comparison-sort" class="comparison-sort" aria-label="涨跌幅排序" hidden><h3>涨跌幅排序</h3><div class="comparison-sort-ranges"><button type="button" class="btn" data-sort-range="days6to10" aria-pressed="false">6—10日</button><button type="button" class="btn" data-sort-range="days11to20" aria-pressed="false">11—20日</button><button type="button" class="btn" data-sort-range="recent3" aria-pressed="false">最近3日</button><button type="button" class="btn" data-sort-range="recent6" aria-pressed="false">最近6日</button><button type="button" class="btn" data-sort-range="recent10" aria-pressed="false">最近10日</button><button type="button" class="btn" data-sort-range="recent20" aria-pressed="false">最近20日</button></div><div class="comparison-sort-recent"><button type="button" class="btn" data-sort-mode="recent" aria-pressed="false">最近 X 日</button><label><input id="comparison-sort-days" type="number" min="1" max="3840" step="1" value="20" aria-label="最近交易日数量">交易日</label></div><button type="button" class="btn" data-sort-mode="window" aria-pressed="true">窗口涨跌幅</button><div class="comparison-sort-directions"><button type="button" class="btn" data-sort-order="asc" aria-pressed="false">升序 ↑</button><button type="button" class="btn" data-sort-order="desc" aria-pressed="true">降序 ↓</button></div><p class="section-note" data-sort-status role="status"></p></section>
       <section id="comparison-added" class="comparison-added" aria-label="手动加入对比的对象" hidden><div class="comparison-added-heading"><h3 id="comparison-added-count">额外加入 0 只</h3><button id="comparison-added-clear" class="text-button" type="button">清空</button></div><div id="comparison-added-list"></div></section>
-      <div class="list-caption"><span>股票 / 最新收盘</span><span>年内涨跌</span></div>
+      <div class="stock-window-filters" hidden></div>
+      <div class="list-caption"><span><span class="stock-list-scope">股票 / 最新收盘</span><span class="stock-window-only">名称 / 代码</span></span><span id="stock-window-price-caption" class="stock-window-only">最新收盘</span><span>年内涨跌</span></div>
       <nav id="stock-list" aria-label="选择股票" aria-busy="true"><p class="nav-message">正在加载股票列表…</p></nav>
       <p id="search-empty" class="nav-message" hidden>没有匹配的股票</p>
       <div id="nav-pagination" class="nav-pagination" hidden><button id="nav-prev" class="btn" type="button" aria-label="上一页股票">←</button><span id="nav-page"></span><button id="nav-next" class="btn" type="button" aria-label="下一页股票">→</button></div>
       <div class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span><span id="load-status" role="status">正在加载历史数据</span><small>多周期走势 · 上红下绿 · 配色基准可切换</small></div>
+      <p class="stock-window-hint stock-window-only"><span>↑↓ 选择</span><span>Enter 确认</span><span>Esc 收起</span></p>
     </aside>
     <main class="workspace">
       <div class="workspace-grid">
@@ -116,16 +133,18 @@
         </div>
         <aside id="chart-tools" class="workspace-tools" aria-label="图表设置与筛选">
           <button class="btn sidebar-close" data-close-sidebar="right" type="button" aria-label="关闭图表设置">关闭 ×</button>
-          <div class="tool-tabs" role="tablist" aria-label="图表工具"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" aria-selected="true" aria-controls="primary-tools">图表</button><button class="btn" id="tool-tab-sub-indicators" type="button" role="tab" data-tool-tab="subIndicators" aria-label="副图指标配置" aria-selected="false" aria-controls="sub-indicator-tools" tabindex="-1">副图</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">标记</button><button class="btn" id="tool-tab-information" type="button" role="tab" data-tool-tab="information" aria-selected="false" aria-controls="chart-information" tabindex="-1">图表信息</button></div>
+          <div class="tool-tabs" role="tablist" aria-label="图表工具"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" aria-selected="true" aria-controls="primary-tools" title="图表">图表</button><button class="btn" id="tool-tab-backgrounds" type="button" role="tab" data-tool-tab="backgrounds" aria-label="背景" title="背景" aria-selected="false" aria-controls="chart-background-tools" tabindex="-1">背景</button><button class="btn" id="tool-tab-colors" type="button" role="tab" data-tool-tab="colors" aria-label="K线配色" title="K线配色" aria-selected="false" aria-controls="candle-color-tools" tabindex="-1">配色</button><button class="btn" id="tool-tab-sub-indicators" type="button" role="tab" data-tool-tab="subIndicators" aria-label="副图指标配置" title="副图" aria-selected="false" aria-controls="sub-indicator-tools" tabindex="-1">副图</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" aria-label="标记" title="标记" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">标记</button><button class="btn" id="tool-tab-information" type="button" role="tab" data-tool-tab="information" aria-label="图表信息" title="图表信息" aria-selected="false" aria-controls="chart-information" tabindex="-1">信息</button></div>
           <div id="chart-setting-panels">
           <div id="primary-tools" role="tabpanel" aria-labelledby="tool-tab-primary">
           <div class="data-toolbar"><div><label for="adjustment">复权</label><select id="adjustment"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select><button id="favorite-current" title="加入或移出当前自选组（Alt+W）" aria-keyshortcuts="Alt+W" type="button" class="btn" aria-pressed="false" disabled>☆ 自选</button></div><button id="resume-chart-shortcuts" class="text-button" type="button" aria-controls="app" title="启用快捷键并返回图表">键盘控制：已开启</button></div>
-          <section id="chart-indicators" class="chart-settings" aria-label="主图指标与配色"></section>
-          <section id="comparison-help" class="comparison-help" hidden><h3>列表对象同图对比</h3><p class="section-note">比较左侧筛选范围的全部对象，包含所有分页，可混合加入股票、大盘指数、行业指数和概念指数。切换筛选保留手动加入对象；起点缺行情或复权因子不足会在覆盖明细中说明。</p><p class="section-note">点击“股票列表”或按 / 展开列表并搜索，再按 / 收起。全屏内打开列表会退出全屏。</p><p class="section-note">覆盖明细跟随光标日期，点击固定时点，Esc恢复窗口末点。未来1、3、5、10、20日按基准收盘至后续交易日收盘计算，缺数据留空。</p><p class="section-note">Shift＋滚轮或左右拖动平移；Ctrl＋滚轮或手机双指缩放。滚轮停止后更新日期窗口，双击放大或还原整个图表；“全区间”恢复全部行情。</p><p class="section-note">左右键移动光标，Shift＋左右键平移，上下键或＋／－键缩放。周期、预设、滑块及前后移动按钮与行情分析同步。</p><p class="section-note">“标记设置”配置指数、行业和统计标记。“图表信息”显示所选对象的开高低收、成交量和涨跌幅；悬停查看，点击或左右键固定，Esc取消固定。</p></section>
+          <section id="chart-indicators" class="chart-settings" aria-label="主图指标"></section>
+          <section id="comparison-help" class="comparison-help" hidden><h3>列表对象同图对比</h3><p class="section-note">图表下沿可上下拖拽调整高度，双击手柄恢复自动；全屏自动适配，退出后恢复高度。选择0轴日期后，顶部显示前后5、10、15、20、30、40个交易日的区间涨跌幅；其中5—20日与右侧信息栏共用统计结果，信息栏每档左右并列。涨幅越大红色越深，跌幅越大绿色越深。行情分析、策略回测和股票对比共用“固定0轴｜跟随光标”偏好，跟随模式按当前页面光标柱的结束日期统计，清除光标后恢复0轴。顶部注明实际统计日期，悬停读数查看起止日期或缺失原因。默认列表股票汇总，点选股票查看单股，点击“返回列表汇总”切回，顶部仍显示当前对象；前侧涨幅按此前收盘至基准收盘计算，后侧按基准至此后收盘计算。</p><p class="section-note">比较左侧筛选范围的全部对象，包含所有分页，可混合加入股票、大盘指数、行业指数和概念指数。切换筛选保留手动加入对象；起点缺行情或复权因子不足会在覆盖明细中说明。</p><p class="section-note">点击“股票列表”或按 / 展开列表并搜索，再按 / 收起。全屏内打开列表会退出全屏。</p><p class="section-note">覆盖明细跟随光标日期，点击固定时点，Esc恢复窗口末点。未来1、3、5、10、20日按基准收盘至后续交易日收盘计算，缺数据留空。</p><p class="section-note">Shift＋滚轮或左右拖动平移；Ctrl＋滚轮或手机双指缩放。滚轮停止后更新日期窗口，双击放大或还原整个图表；“全区间”恢复全部行情。</p><p class="section-note">左右键移动光标，Shift＋左右键平移，上下键或＋／－键缩放。周期、预设、滑块及前后移动按钮与行情分析同步。</p><p class="section-note">“标记设置”配置指数、行业和统计标记。“图表信息”显示所选对象的开高低收、成交量和涨跌幅；悬停查看，点击或左右键固定，Esc取消固定。点击顶部股票名称旁的“× 取消选中”（全屏时在图表工具栏）清除当前对象高亮及单股读数，信息栏回到列表汇总；再次点选股票或指数恢复查看。</p></section>
           <section id="trading-settings" class="panel" aria-label="交易策略配置" hidden></section>
           <details class="panel research-panel"><summary>研究方案</summary><section id="research-tools" class="research-toolbar" aria-label="研究方案"></section></details>
           <details id="data-status" class="data-status"><summary>数据状态 · 等待加载</summary><div class="data-status-grid"></div><p class="section-note">本地历史行情，各来源截至日期可能不同。</p></details>
           </div>
+          <section id="chart-background-tools" class="chart-settings" role="tabpanel" aria-labelledby="tool-tab-backgrounds" hidden></section>
+          <section id="candle-color-tools" class="chart-settings" role="tabpanel" aria-labelledby="tool-tab-colors" hidden></section>
           <section id="sub-indicator-tools" class="chart-settings" role="tabpanel" aria-labelledby="tool-tab-sub-indicators" hidden></section>
           </div>
           <section id="chart-reference-markers" class="panel reference-markers" role="tabpanel" aria-labelledby="tool-tab-references" aria-label="参考事件、个股公告与统计信息标记" hidden></section>

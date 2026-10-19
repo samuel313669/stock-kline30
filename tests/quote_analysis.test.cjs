@@ -46,7 +46,12 @@ test('neutral is a separate state segment, gaps reset runs and target absence yi
   result = analysis.calculate({ bars: [...flat, { ...flat.at(-1), c: null, h: null, l: null }] });
   assert.equal(result.indicators.macd.state, null);
   assert.equal(result.streak, null);
-  assert.equal(result.windows[3], null);
+  assert.equal(result.windows[3].changePct, null);
+  assert.equal(result.windows[3].highPct, null);
+  assert.equal(result.windows[3].lowPct, null);
+  assert.equal(result.windows[3].amplitude, null);
+  assert.equal(result.windows[3].openPct, 0);
+  assert.match(result.missing['window:3:changePct'], /收盘/);
 });
 
 test('independent absolute comparisons, max/min rankings, ties, zero and raw values', () => {
@@ -65,12 +70,62 @@ test('independent absolute comparisons, max/min rankings, ties, zero and raw val
   assert.deepEqual(separate.histogram, [null, null, null, 8, -9, null]);
 });
 
+test('yesterday streak ends on the previous bar and keeps the prior run after today reverses', () => {
+  const series = [10, 11, 11, 12, 12].map((close, index) => ({ date: `2026-01-0${index + 1}`, o: close, h: close + 1, l: close - 1, c: close }));
+  let result = analysis.calculate({ bars: series, fields: ['streak'] });
+  assert.equal(result.streak.direction, '连涨');
+  assert.equal(result.streak.days, 2);
+  assert.equal(result.streak.flatContinuation, true);
+  assert.equal(result.streakPrev.direction, '连涨');
+  assert.equal(result.streakPrev.days, 2);
+  assert.equal(result.streakPrev.end, '2026-01-04');
+  assert.equal(result.streakPrev.flatContinuation, false);
+  assert.ok(Math.abs(result.streakPrev.changePct - 20) < 1e-9);
+  result = analysis.calculate({ bars: [...series, { date: '2026-01-06', o: 11.5, h: 12, l: 11, c: 11.5 }], fields: ['streak'] });
+  assert.equal(result.streak.direction, '连跌');
+  assert.equal(result.streak.days, 1);
+  assert.equal(result.streakPrev.direction, '连涨');
+  assert.equal(result.streakPrev.days, 2);
+  assert.equal(result.streakPrev.end, '2026-01-05');
+  assert.equal(result.streakPrev.flatContinuation, true);
+  const short = analysis.calculate({ bars: series.slice(0, 1), fields: ['streak'] });
+  assert.equal(short.streak, null);
+  assert.equal(short.streakPrev, null);
+  assert.match(short.missing['streak:prev'], /昨日/);
+});
+
+test('today and the previous session use the same one-day baseline without borrowing older bars', () => {
+  const result = analysis.calculate({ bars, fields: ['windows'] });
+  const end = bars.length - 1;
+  const today = (bars[end].c / bars[end - 1].c - 1) * 100;
+  const previous = (bars[end - 1].c / bars[end - 2].c - 1) * 100;
+  assert.equal(result.windows[1].changePct, today);
+  assert.equal(result.windows[1].openPct, (bars[end].o / bars[end - 1].c - 1) * 100);
+  assert.equal(result.windows[1].highPct, (bars[end].h / bars[end - 1].c - 1) * 100);
+  assert.equal(result.windows[1].lowPct, (bars[end].l / bars[end - 1].c - 1) * 100);
+  assert.equal(result.windows[1].start, bars[end].date);
+  assert.equal(result.windows.prev.changePct, previous);
+  assert.equal(result.windows.prev.openPct, (bars[end - 1].o / bars[end - 2].c - 1) * 100);
+  assert.equal(result.windows.prev.highPct, (bars[end - 1].h / bars[end - 2].c - 1) * 100);
+  assert.equal(result.windows.prev.lowPct, (bars[end - 1].l / bars[end - 2].c - 1) * 100);
+  assert.equal(result.windows.prev.end, bars[end - 1].date);
+  assert.equal(result.windows.prev.start, bars[end - 1].date);
+  const two = analysis.calculate({ bars: bars.slice(0, 2), fields: ['windows'] });
+  assert.ok(Number.isFinite(two.windows[1].changePct));
+  assert.equal(two.windows.prev, null);
+  assert.match(two.missing['window:prev'], /前一交易日/);
+});
+
 test('a missing intraday high leaves close-based return and direction available with an amplitude reason', () => {
   const data = bars.slice(0, 40).map(b => ({ ...b }));
   data.at(-1).h = null;
   const result = analysis.calculate({ bars: data, metricIds: ['macd', 'volume'] });
   assert.ok(Number.isFinite(result.windows[3].changePct));
   assert.equal(result.windows[3].amplitude, null);
+  assert.equal(result.windows[3].highPct, null);
+  assert.match(result.missing['window:3:highPct'], /最高价/);
+  assert.ok(Number.isFinite(result.windows[3].openPct));
+  assert.ok(Number.isFinite(result.windows[3].lowPct));
   assert.match(result.missing['window:3:amplitude'], /高低价/);
   assert.ok(Number.isFinite(result.indicators.volume.values['成交量']));
   assert.equal(result.indicators.volume.state, null);

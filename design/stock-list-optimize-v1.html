@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>股票列表优化效果图</title>
+  <style>
+    :root {
+      --bg: #101722;
+      --panel: #151f2d;
+      --panel2: #1b2839;
+      --border: #273347;
+      --text: #e6edf6;
+      --muted: #91a1b8;
+      --up: #f16b73;
+      --down: #45c791;
+      --accent: #77aaff;
+      --dash: #66788f;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      color: var(--text);
+      background: var(--bg);
+      font: 13px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    kbd {
+      display: inline-block;
+      min-width: 16px;
+      padding: 0 4px;
+      border: 1px solid #41516a;
+      border-radius: 4px;
+      background: #111b29;
+      color: var(--muted);
+      font: 11px/1.6 Consolas, monospace;
+      text-align: center;
+    }
+    .app { height: 100%; display: flex; flex-direction: column; padding: 12px; gap: 10px; }
+    .topbar { display: flex; align-items: center; gap: 8px; flex: none; }
+    .topbar .spacer { flex: 1; }
+    .btn {
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--panel2);
+      color: var(--text);
+      padding: 4px 10px;
+      font-size: 11px;
+      min-height: 34px;
+    }
+    .btn.on { color: var(--accent); border-color: #426895; background: #20324a; }
+    .views { display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+    .views button { border: 0; border-radius: 0; background: var(--panel); min-height: 34px; padding: 6px 10px; font-size: 12px; color: var(--text); }
+    .views button + button { border-left: 1px solid var(--border); }
+    .views button.on { color: var(--accent); background: #20324a; }
+    .utils { display: flex; gap: 5px; }
+    .board {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 12px 14px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    .heading, .tools, .summary, .pager { display: flex; align-items: center; gap: 8px; flex: none; }
+    .heading { min-height: 36px; }
+    h1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; letter-spacing: 0; }
+    h1 span { color: var(--muted); font: 400 12px Consolas, monospace; }
+    .chip {
+      padding: 1px 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--accent);
+      font-size: 11px;
+      line-height: 18px;
+    }
+    .heading .spacer, .tools .spacer, .summary .spacer, .pager .spacer { flex: 1; }
+    .field { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+    select, input[type="date"] {
+      min-height: 32px;
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--panel2);
+      color: var(--text);
+    }
+    .step { display: flex; align-items: center; gap: 4px; }
+    .step .btn { min-width: 32px; padding: 4px 8px; }
+    .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .when-short { display: none; }
+    .segments { display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+    .segments button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      min-height: 32px;
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+    .segments button + button { border-left: 1px solid var(--border); }
+    .segments button.on { color: var(--accent); background: #20324a; }
+    .tool-actions { display: flex; gap: 6px; }
+    .tools { min-height: 40px; margin-top: 8px; }
+    .summary {
+      min-height: 34px;
+      margin-top: 8px;
+      padding: 4px 2px 6px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .metric { display: inline-flex; align-items: baseline; gap: 5px; margin-left: 14px; white-space: nowrap; }
+    .metric b { font: 600 13px Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--text); }
+    .metric b.up { color: var(--up); }
+    .metric b.down { color: var(--down); }
+    .link {
+      border: 0;
+      background: none;
+      color: var(--accent);
+      padding: 0;
+      font-size: 12px;
+    }
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    table {
+      width: 100%;
+      min-width: 1240px;
+      border-collapse: separate;
+      border-spacing: 0;
+      table-layout: fixed;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    col.c-order { width: 64px; }
+    col.c-code { width: 108px; }
+    col.c-name { width: 104px; }
+    col.c-px { width: 76px; }
+    col.c-pct { width: 88px; }
+    col.c-amp { width: 76px; }
+    col.c-chg { width: 76px; }
+    col.c-vol { width: 124px; }
+    col.c-amt { width: auto; }
+    col.c-time { width: 72px; }
+    th, td {
+      height: 32px;
+      padding: 0 8px;
+      white-space: nowrap;
+      text-align: right;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      height: 34px;
+      background: var(--panel2);
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 12px;
+    }
+    th.left, td.left { text-align: left; }
+    th.mid, td.mid { text-align: center; }
+    .sort { color: var(--accent); }
+    .hcell { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+    .hcell.left { justify-content: flex-start; }
+    .sieve {
+      flex: 0 0 auto;
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 16px;
+    }
+    td.code, th.code { font-family: Consolas, monospace; }
+    td.name { font-weight: 600; color: var(--text); }
+    td.sticky, th.sticky { position: sticky; z-index: 2; }
+    th.sticky { z-index: 4; }
+    td.edge, th.edge { border-right: 1px solid var(--border); }
+    .up { color: var(--up); }
+    .down { color: var(--down); }
+    td.heat.up { background: #f16b731f; }
+    td.heat.down { background: #45c7911f; }
+    td.miss { color: var(--dash); }
+    tbody tr.selected td { background: #233954; box-shadow: inset 0 1px #466893, inset 0 -1px #466893; }
+    tbody tr.selected td.heat.up { background: #f16b7333; }
+    tbody tr.selected td.heat.down { background: #45c79133; }
+    tbody tr.selected td:first-child { box-shadow: inset 3px 0 var(--accent), inset 0 1px #466893, inset 0 -1px #466893; }
+    .num { font-family: Consolas, monospace; }
+    .pager { min-height: 36px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+    .pager .btn:disabled { color: var(--dash); }
+    .hint { white-space: nowrap; }
+    @media (max-width: 760px) {
+      .app { padding: 8px; gap: 8px; }
+      .topbar { flex-wrap: wrap; }
+      .topbar .spacer { display: none; }
+      .views { flex: 1 1 100%; overflow-x: auto; }
+      .views button { flex: 0 0 auto; padding: 6px 8px; white-space: nowrap; }
+      .board { padding: 10px; }
+      .heading, .summary, .pager { flex-wrap: wrap; }
+      h1 { flex-basis: 100%; }
+      .tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; }
+      .tools .spacer { display: none; }
+      .step { grid-area: 1 / 1; min-width: 0; }
+      .step input[type="date"] { width: 126px; }
+      .step .btn { min-width: 30px; padding: 4px 6px; }
+      .field { grid-area: 1 / 2; }
+      .when-full { display: none; }
+      .when-short { display: inline; grid-area: 2 / 1 / 2 / -1; }
+      .segments { grid-area: 3 / 1 / 3 / -1; overflow-x: auto; scrollbar-width: none; }
+      .segments::-webkit-scrollbar { display: none; }
+      .segments button { padding: 4px 7px; }
+      .tool-actions { grid-area: 4 / 1 / 4 / -1; }
+      .segments button, .tool-actions .btn { white-space: nowrap; }
+      .tool-actions .btn { min-height: 36px; }
+      .summary { align-items: flex-start; gap: 4px 0; }
+      .metric { margin: 0 12px 0 0; }
+      .hint { flex-basis: 100%; white-space: normal; }
+      table { width: max-content; }
+      col.c-order { width: 0; }
+      th:first-child, td:first-child { display: none; width: 0; padding: 0; border: 0; }
+      th, td { height: 40px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <button class="btn on" type="button">← 股票</button>
+      <div class="spacer"></div>
+      <div class="views" role="group" aria-label="分析视图">
+        <button type="button">行情分析</button>
+        <button class="on" type="button">股票列表 F6</button>
+        <button type="button">股票对比</button>
+        <button type="button">策略回测</button>
+        <button type="button">市场统计</button>
+      </div>
+      <div class="utils">
+        <button class="btn" type="button">快捷键</button>
+        <button class="btn" type="button">刷新</button>
+      </div>
+    </header>
+    <section class="board" aria-label="股票列表报价">
+      <div class="heading">
+        <h1>深振业A<span>000006.SZ</span></h1>
+        <div class="spacer"></div>
+        <label class="field">自选组
+          <select aria-label="报价自选组"><option>自选1</option></select>
+        </label>
+        <button class="btn" type="button">刷新报价</button>
+        <button class="btn" type="button">管理名单</button>
+      </div>
+      <div class="tools">
+        <div class="step">
+          <button class="btn" type="button" aria-label="前一交易日">‹</button>
+          <input type="date" value="2026-10-16" aria-label="统计日期">
+          <button class="btn" type="button" aria-label="后一交易日">›</button>
+          <button class="btn" type="button">最新</button>
+        </div>
+        <span class="when when-full">2026-10-16 15:00 收盘</span>
+        <span class="when when-short">2026-10-16 15:00 收盘</span>
+        <label class="field">复权
+          <select aria-label="统计复权"><option>前复权</option><option>后复权</option><option>不复权</option></select>
+        </label>
+        <div class="spacer"></div>
+        <div class="segments" role="group" aria-label="报价视图">
+          <button class="on" type="button">基础报价</button>
+          <button type="button">区间涨跌</button>
+          <button type="button">连涨连跌</button>
+          <button type="button">指标情况</button>
+          <button type="button">全部</button>
+          <button type="button">自定义</button>
+        </div>
+        <div class="tool-actions">
+          <button class="btn" type="button">筛选</button>
+          <button class="btn" type="button">列显示</button>
+          <button class="btn" type="button">选择指标</button>
+          <button class="btn" type="button">统计口径</button>
+        </div>
+      </div>
+      <div class="summary">
+        <span title="自选 / 自选1 · 已加载 5580 / 5580 项 · 分析 5580 / 5580 完成">自选1 · 5580 项 · 分析完成</span>
+        <span class="chip" title="自选1 · 包含全部分页，不受全局搜索影响">在列</span>
+        <div class="spacer"></div>
+        <span class="metric" title="上涨家数">涨 <b class="up">3201</b></span>
+        <span class="metric" title="下跌家数">跌 <b class="down">2104</b></span>
+        <span class="metric" title="平盘家数">平 <b>275</b></span>
+        <span class="metric" title="平均涨跌">均涨跌 <b class="up">0.67%</b></span>
+        <span class="metric" title="中位涨跌">中涨跌 <b class="up">1.08%</b></span>
+        <span class="metric" title="平均振幅">均振幅 <b>6.34%</b></span>
+        <span class="metric" title="中位振幅">中振幅 <b>5.33%</b></span>
+        <button class="link" type="button">恢复名单顺序</button>
+      </div>
+      <div class="scroll">
+        <table>
+          <colgroup>
+            <col class="c-order"><col class="c-code"><col class="c-name">
+            <col class="c-px"><col class="c-pct"><col class="c-amp"><col class="c-chg">
+            <col class="c-px"><col class="c-px"><col class="c-px"><col class="c-px">
+            <col class="c-vol"><col class="c-amt"><col class="c-time">
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="mid sticky sort" style="left:0">序号 ↑</th>
+              <th class="left sticky code" style="left:64px">代码</th>
+              <th class="left sticky edge" style="left:172px">名称</th>
+              <th>最新价</th>
+              <th><div class="hcell">涨跌幅 <button class="sieve" type="button" aria-label="筛选涨跌幅">筛</button></div></th>
+              <th title="当日振幅">振幅</th>
+              <th>涨跌额</th>
+              <th>昨收</th>
+              <th>今开</th>
+              <th>最高</th>
+              <th>最低</th>
+              <th title="成交量（股）">成交量</th>
+              <th title="成交额（元）">成交额</th>
+              <th title="截至时间">截至</th>
+            </tr>
+          </thead>
+          <tbody id="quotes"></tbody>
+        </table>
+      </div>
+      <footer class="pager">
+        <button class="btn" type="button" disabled>上一页</button>
+        <span>1 / 56 · 每页100项</span>
+        <button class="btn" type="button">下一页</button>
+        <div class="spacer"></div>
+        <span class="hint" title="[ ] 前／后交易日 · Home 最新 · Enter 打开行情 · Ins 加入名单 · Esc 返回"><kbd>[</kbd> <kbd>]</kbd> · <kbd>Home</kbd> · <kbd>Enter</kbd> · <kbd>Ins</kbd> · <kbd>Esc</kbd></span>
+      </footer>
+    </section>
+  </div>
+  <script>
+    const rows = [
+      ["000001.SZ", "平安银行", 11.50, 0.44, 1.93],
+      ["000002.SZ", "万科A", 3.66, 1.67, 8.33],
+      ["000006.SZ", "深振业A", 6.75, -0.88, 5.47],
+      ["000007.SZ", "全新好", 10.20, 0.59, 3.45],
+      ["000008.SZ", "神州高铁", 2.32, -2.11, 4.62],
+      ["000009.SZ", "中国宝安", 6.58, 1.23, 2.78],
+      ["000010.SZ", "*ST美丽", null, null, null],
+      ["000011.SZ", "深物业A", 11.40, 3.26, 6.10],
+      ["000012.SZ", "南玻A", 3.52, -0.56, 2.26],
+      ["000014.SZ", "沙河股份", 10.58, 1.15, 6.34],
+      ["000016.SZ", "*ST康佳A", 2.46, -4.28, 7.00],
+      ["000017.SZ", "深中华A", 6.87, 0.29, 4.82],
+      ["000019.SZ", "深粮控股", 6.84, -1.16, 2.45],
+      ["000020.SZ", "深华发A", 12.82, 2.07, 5.18],
+      ["000021.SZ", "深科技", 28.35, -0.35, 2.04],
+      ["000025.SZ", "特力A", 14.86, 0.81, 2.49],
+      ["000026.SZ", "飞亚达", 16.60, -1.42, 2.20],
+      ["000027.SZ", "深圳能源", 6.20, 0.16, 1.62]
+    ];
+    const num = (value, digits) => value.toLocaleString("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    const round = (value, digits) => Math.round(value * 10 ** digits) / 10 ** digits;
+    document.getElementById("quotes").innerHTML = rows.map((row, index) => {
+      const [code, name, price, pct, amp] = row;
+      const selected = code === "000006.SZ";
+      if (price == null) {
+        const miss = "<td class=\"miss\">—</td>".repeat(11);
+        return `<tr><td class="mid sticky num" style="left:0">${index + 1}</td><td class="left sticky code" style="left:64px">${code}</td><td class="left sticky name edge" style="left:172px">${name}</td>${miss}</tr>`;
+      }
+      const prev = round(price / (1 + pct / 100), 2);
+      const change = round(price - prev, 2);
+      const open = round(prev * (1 + (pct > 0 ? 0.15 : -0.12) * Math.abs(pct) / 100), 2);
+      const span = prev * amp / 100;
+      const realHigh = round(Math.max(price, open, prev) + span * 0.35, 2);
+      const realLow = round(Math.min(price, open, prev) - span * 0.25, 2);
+      const dir = pct > 0 ? "up" : pct < 0 ? "down" : "";
+      const volume = [111185080, 443373472, 28956090, 4617955, 31841200, 12109979, 16252200, 91102704, 11897700, 14903552, 8644200, 32824424, 13020939, 12670600, 48805688, 4975301, 6153400, 19624928][index];
+      const cells = [
+        [num(price, 2), "num " + dir],
+        [num(pct, 2) + "%", "num heat " + dir],
+        [num(amp, 2) + "%", "num"],
+        [num(change, 2), "num " + dir],
+        [num(prev, 2), "num"],
+        [num(open, 2), "num"],
+        [num(realHigh, 2), "num"],
+        [num(realLow, 2), "num"],
+        [num(volume, 0), "num"],
+        [num(Math.round(volume * price), 0), "num"],
+        ["15:00", "num"]
+      ];
+      return `<tr class="${selected ? "selected" : ""}"><td class="mid sticky num" style="left:0">${index + 1}</td><td class="left sticky code" style="left:64px">${code}</td><td class="left sticky name edge" style="left:172px">${name}</td>${cells.map(([text, cls]) => `<td class="${cls}">${text}</td>`).join("")}</tr>`;
+    }).join("");
+    function pinColumns() {
+      const sample = document.querySelector("tbody tr");
+      const rows = [...document.querySelectorAll("tr")];
+      for (let i = 0; i < 3; i++) sample.children[i].style.left = "0px";
+      let left = 0;
+      for (let i = 0; i < 3; i++) {
+        for (const tr of rows) tr.children[i].style.left = left + "px";
+        left += sample.children[i].offsetWidth;
+      }
+    }
+    pinColumns();
+    window.addEventListener("resize", pinColumns);
+  </script>
+</body>
+</html>

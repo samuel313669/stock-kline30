@@ -146,6 +146,37 @@ class CycleIntegrationTests(unittest.TestCase):
         patch("market_data.now", lambda: self.clock).start()
         self.context = {"reference": "000001", "basePeriod": "day", "basis": "close"}
 
+    def test_cycle_baseline_can_precede_or_follow_the_visible_segments(self):
+        response = chart(self.provider, "000001", "none", self.context, clock=self.clock)
+        ends = [row[0] + " " + row[1] for row in response["bars"]]
+        self.assertGreaterEqual(len(ends), 2)
+        manager = StockComparison(self.provider, clock=lambda: self.clock)
+        payload = {"codes": ["000001"], "period": "cycle", "adjust": "none", "cycleContext": response["cycleContext"]}
+        omitted = manager.query({**payload, "timeline": ends})
+        self.assertEqual(omitted["baselineAt"], ends[0])
+        full = [point for segment in omitted["series"][0]["segments"] for point in segment]
+        self.assertEqual(full[0], [0, 0.0])
+        self.assertGreater(len(full), 1)
+        before = manager.query({**payload, "timeline": ends[1:], "baselineAt": ends[0]})
+        self.assertEqual(before["baselineAt"], ends[0])
+        before_points = [point for segment in before["series"][0]["segments"] for point in segment]
+        self.assertAlmostEqual(before_points[0][1], full[1][1])
+        self.assertNotEqual(before_points[0][1], 0)
+        self.assertTrue(all(point[1] != 0 for point in before_points))
+        inside = manager.query({**payload, "timeline": ends, "baselineAt": ends[-1]})
+        points = [point for segment in inside["series"][0]["segments"] for point in segment]
+        anchor = full[-1][1]
+        for point, source in zip(points, full):
+            expected = 0.0 if source[0] == full[-1][0] else ((source[1] / 100 + 1) / (anchor / 100 + 1) - 1) * 100
+            self.assertAlmostEqual(point[1], expected)
+        self.assertEqual(points[-1], [len(ends) - 1, 0.0])
+        self.assertNotEqual(points[0][1], 0)
+        missing = manager.query({**payload, "codes": ["000002"], "timeline": [ends[0]], "baselineAt": ends[-1]})
+        self.assertEqual(missing["series"], [])
+        self.assertIn("缺少0轴 " + ends[-1], missing["issues"][0]["reason"])
+        with self.assertRaisesRegex(DataError, "0轴时间"):
+            manager.query({**payload, "timeline": ends, "baselineAt": "2026-01-05 09:30"})
+
     def test_api_alignment_and_signature_reject_stale_context(self):
         reference = chart(self.provider, "000001", "none", self.context, clock=self.clock)
         target = chart(self.provider, "000002", "none", reference["cycleContext"], clock=self.clock)

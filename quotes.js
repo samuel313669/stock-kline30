@@ -1,11 +1,26 @@
 "use strict";
 (() => {
   const views = { all: "全部", basic: "基础报价", windows: "区间涨跌／振幅", streak: "连涨连跌", indicators: "指标情况", custom: "自定义" };
-  const fixed = ["order", "code", "name"], widths = { order: 48, code: 106, name: 120 }, stateLabels = { bull: "多头", bear: "空头", neutral: "中性" };
+  const viewChoices = [["basic", "基础报价", "基础报价"], ["windows", "区间涨跌", "区间涨跌／振幅"], ["streak", "连涨连跌", "连涨连跌"], ["indicators", "指标情况", "指标情况"], ["all", "全部", "全部"], ["custom", "自定义", "自定义"]];
+  const fixed = ["order", "code", "name"], widths = { order: 64, code: 108, name: 120 }, stateLabels = { bull: "多头", bear: "空头", neutral: "中性" };
   window.createQuoteTable = ({ root, request, getScope, getGroups, getMembership, onGroup, onSelect, onProgress, onOpen, onManage, onSave, escapeHTML, saved,
     getAnalysisContext = () => ({ adjust: "qfq", parameters: {} }), onAdjustment = () => {} }) => {
     let active = false, signature = null, generation = 0, controller = null, jobId = null, timer = null;
+    let prewarm = null, prewarmKey = null, prewarmDirection = -1;
     let instruments = [], quotes = new Map(), loaded = 0, analysed = 0, analysisDone = false, analysisError = "", calendar = [], calendarDate = null, actualDate = null;
+    let held = null, switchError = "";
+    const shownQuotes = () => held ? held.quotes : quotes;
+    const shownLoaded = () => held ? held.loaded : loaded;
+    const shownAnalysed = () => held ? held.analysed : analysed;
+    const shownAnalysisDone = () => held ? held.analysisDone : analysisDone;
+    const shownAnalysisError = () => held ? held.analysisError : analysisError;
+    const shownActualDate = () => held ? held.actualDate : actualDate;
+    const shownCutoff = () => held ? held.cutoff : cutoff;
+    const shownCompletedFields = () => held ? held.completedFields : completedFields;
+    const shownCompletedMetrics = () => held ? held.completedMetrics : completedMetrics;
+    const shownFailedFields = () => held ? held.failedFields : failedFields;
+    const shownFailedMetrics = () => held ? held.failedMetrics : failedMetrics;
+    const shownSummaryCache = () => held ? held.summaryCache : summaryCache;
     let page = 0, selectedKey = typeof saved?.selectedKey === "string" ? saved.selectedKey : null;
     let date = typeof saved?.date === "string" ? saved.date : "latest", view = Object.hasOwn(views, saved?.view) ? saved.view : "all";
     let metricIds = Array.isArray(saved?.metricIds) ? saved.metricIds.filter(id => typeof id === "string") : ["macd"];
@@ -13,6 +28,7 @@
     let registry = [], columns = [], dragKey = null, suppressSort = false;
     let summaryCache = new Map(), timeContext = null, cutoff = null;
     let filters = saved?.filters && typeof saved.filters === "object" && !Array.isArray(saved.filters) ? saved.filters : {};
+    let showColumnSummary = false;
     let cohortCache = null, orderedCache = null, loading = false, analysing = false;
     let completedFields = new Set(), completedMetrics = new Set(), failedFields = new Set(), failedMetrics = new Set();
     const comparisons = { gte: "大于等于 ≥", gt: "大于 >", lte: "小于等于 ≤", lt: "小于 <", eq: "等于 =", between: "区间（含上下限）" };
@@ -24,13 +40,18 @@
       filterType: numeric ? "number" : null, days: key.endsWith(":days") });
     function buildColumns() {
       registry = window.KlineQuoteAnalysis.catalog(getAnalysisContext().parameters).metrics;
-      columns = [["order", "序号"], ["code", "代码"], ["name", "名称"], ["latest", "最新价"], ["changePct", "涨跌幅"], ["amplitude", "当日振幅"], ["change", "涨跌额"],
-        ["previousClose", "昨收"], ["open", "今开"], ["high", "最高"], ["low", "最低"], ["volume", "成交量（股）"], ["amount", "成交额（元）"], ["asOf", "截至时间"]]
-        .map(([key, label], i) => define(key, label, i < 3 ? "fixed" : "basic", i >= 3 && key !== "asOf", ["changePct", "amplitude"].includes(key)));
-      for (const n of [3, 7, 13, 23, 37]) for (const [field, label] of [["changePct", "涨跌幅"], ["amplitude", "振幅"]]) columns.push(define(`w${n}:${field}`, `${n}日${label}`, "windows", true, true));
-      for (const [key, label, numeric, percent] of [["direction", "方向"], ["days", "天数", true], ["start", "开始"], ["end", "结束"],
-        ["changePct", "累计涨跌幅", true, true], ["amplitude", "振幅", true, true], ["flatContinuation", "平盘延续"]]) columns.push({
-          ...define("streak:" + key, "连涨跌·" + label, "streak", numeric, percent), ...(key === "direction" ? { filterType: "choice", choices: ["连涨", "连跌"] } : {}) });
+      const hints = { amplitude: "当日振幅", volume: "成交量（股）", amount: "成交额（元）", asOf: "截至时间" };
+      const units = { volume: "股", amount: "元" };
+      columns = [["order", "序号"], ["code", "代码"], ["name", "名称"], ["latest", "最新价"], ["changePct", "涨跌幅"], ["amplitude", "振幅"], ["change", "涨跌额"],
+        ["previousClose", "昨收"], ["open", "今开"], ["high", "最高"], ["low", "最低"], ["volume", "成交量"], ["amount", "成交额"], ["asOf", "截至"]]
+        .map(([key, label], i) => ({ ...define(key, label, i < 3 ? "fixed" : "basic", i >= 3 && key !== "asOf", ["changePct", "amplitude"].includes(key)),
+          ...(hints[key] ? { hint: hints[key] } : {}), ...(units[key] ? { unit: units[key] } : {}) }));
+      const windowLabels = [["changePct", "涨跌幅", "涨跌幅"], ["highPct", "最高", "最高涨跌幅"], ["lowPct", "最低", "最低涨跌幅"], ["openPct", "开盘", "开盘涨跌幅"], ["amplitude", "振幅", "振幅"]];
+      for (const [n, name] of [[1, "今日"], ["prev", "昨日"], [3, "3日"], [7, "7日"], [13, "13日"], [23, "23日"], [37, "37日"]]) for (const [field, short, full] of windowLabels) columns.push({ ...define(`w${n}:${field}`, name + short, "windows", true, true), ...(short === full ? {} : { hint: name + full }) });
+      const streakFields = [["direction", "方向"], ["days", "天数", true], ["start", "开始"], ["end", "结束"],
+        ["changePct", "累计涨跌幅", true, true], ["amplitude", "振幅", true, true], ["flatContinuation", "平盘延续"]];
+      for (const [prefix, title] of [["", "连涨跌·"], ["prev:", "昨日·"]]) for (const [key, label, numeric, percent] of streakFields) columns.push({
+        ...define("streak:" + prefix + key, title + label, "streak", numeric, percent), ...(key === "direction" ? { filterType: "choice", choices: ["连涨", "连跌"] } : {}) });
       columns.push(define("analysisAsOf", "分析实际截至", "analysis"), define("provisional", "数据状态", "analysis"));
       const labels = { state: "状态", days: "连续天数", start: "开始", end: "结束", changePct: "区间涨跌幅", amplitude: "区间振幅", active: "当日" };
       for (const metric of registry) {
@@ -46,7 +67,70 @@
           ...define(base + "e:" + event + ":" + field, name + "·" + window.KlineIndicatorStats.labels[event] + "·" + labels[field], "indicators", ["days", "changePct", "amplitude"].includes(field), ["changePct", "amplitude"].includes(field)), metric: metric.id });
       }
     }
+    const windowPeriods = ["1", "prev", "3", "7", "13", "23", "37"];
+    const windowFieldsByDate = ["changePct", "highPct", "lowPct", "openPct", "amplitude"];
+    const windowFieldsByOhlc = ["openPct", "highPct", "lowPct", "changePct", "amplitude"];
+    const basicFields = ["latest", "changePct", "amplitude", "change", "previousClose", "open", "high", "low", "volume", "amount", "asOf"];
+    const basicFieldsByPrice = ["open", "high", "low", "latest", "changePct", "amplitude", "change", "previousClose", "volume", "amount", "asOf"];
+    const streakFields = ["direction", "days", "start", "end", "changePct", "amplitude", "flatContinuation"];
+    const streakPrefixes = ["", "prev:"];
+    const indicatorStateFields = ["state", "days", "start", "end", "changePct", "amplitude"];
+    const indicatorEventFields = ["active", "days", "start", "end", "changePct", "amplitude"];
+    const headerChoices = {
+      basic: [["group", "默认", "保持最新价、涨跌幅到截至的现有列序"], ["field", "开高低收", "价格列改为今开、最高、最低、最新价，其余列跟在后面"]],
+      windows: [["group", "按日期", "同一区间的列排在一起，从今日、昨日到37日"], ["field", "开高低收", "按开盘、最高、最低、收盘涨跌幅、振幅分组，组内从今日到37日"]],
+      streak: [["group", "按日期", "先排当前连涨跌的全部字段，再排昨日"], ["field", "按字段", "方向、天数、开始、结束、累计涨跌幅、振幅、平盘延续各组内先当前再昨日"]],
+      indicators: [["group", "按指标", "每个指标的列排在一起"], ["field", "按字段", "先排各指标的状态、天数和区间，再按数值名和事件字段分组"]],
+      all: [["group", "按分组", "基础报价、区间、连涨跌和指标各自使用原来的分组顺序"], ["field", "按字段", "基础报价和区间按开高低收，连涨跌和指标按字段"]],
+      custom: [["group", "按分组", "已显示的基础报价、区间、连涨跌和指标各自使用原来的分组顺序"], ["field", "按字段", "已显示的基础报价和区间按开高低收，连涨跌和指标按字段"]]
+    };
     function available() { return columns.filter(col => !col.metric || metricIds.includes(col.metric)); }
+    function headerLayout() {
+      const value = prefs().headerLayout;
+      if (value === "custom") return "custom";
+      if (value === "ohlc" || value === "field") return "field";
+      return "group";
+    }
+    function windowHeaderKeys(layout) {
+      const fields = layout === "field" ? windowFieldsByOhlc : windowFieldsByDate;
+      return layout === "field" ? fields.flatMap(field => windowPeriods.map(period => `w${period}:${field}`)) : windowPeriods.flatMap(period => fields.map(field => `w${period}:${field}`));
+    }
+    function streakHeaderKeys(layout) {
+      return layout === "field" ? streakFields.flatMap(field => streakPrefixes.map(prefix => "streak:" + prefix + field)) : streakPrefixes.flatMap(prefix => streakFields.map(field => "streak:" + prefix + field));
+    }
+    function indicatorHeaderKeys(layout) {
+      const present = available().filter(col => col.category === "indicators").map(col => col.key);
+      if (layout !== "field") return present;
+      const metrics = registry.filter(metric => metricIds.includes(metric.id)), defined = new Set(present), keys = [];
+      const add = key => { if (defined.has(key) && !keys.includes(key)) keys.push(key); };
+      for (const field of indicatorStateFields) for (const metric of metrics) add("i:" + metric.id + ":" + field);
+      const valueLabels = [];
+      for (const metric of metrics) for (const label of metric.valueFields || []) if (!valueLabels.includes(label)) valueLabels.push(label);
+      for (const label of valueLabels) for (const metric of metrics) if ((metric.valueFields || []).includes(label)) add("i:" + metric.id + ":v:" + label);
+      for (const field of indicatorEventFields) for (const metric of metrics) for (const event of (metric.states || []).filter(key => !Object.hasOwn(stateLabels, key))) add("i:" + metric.id + ":e:" + event + ":" + field);
+      for (const key of present) add(key);
+      return keys;
+    }
+    function layoutGroups() {
+      const layout = headerLayout();
+      if (layout === "custom") return [];
+      const categories = view === "all" || view === "custom" ? ["basic", "windows", "streak", "indicators"] : [view];
+      const keysFor = { basic: () => layout === "field" ? basicFieldsByPrice : basicFields, windows: () => windowHeaderKeys(layout), streak: () => streakHeaderKeys(layout), indicators: () => indicatorHeaderKeys(layout) };
+      return categories.filter(category => keysFor[category]).map(category => keysFor[category]());
+    }
+    function columnOrder() {
+      const allowed = new Set(available().map(col => col.key));
+      let order = [...new Set([...(prefs().order || []), ...available().map(col => col.key)])].filter(key => allowed.has(key));
+      for (const keys of layoutGroups()) {
+        const present = keys.filter(key => allowed.has(key));
+        if (!present.length) continue;
+        const keySet = new Set(present), without = order.filter(key => !keySet.has(key));
+        const at = order.findIndex(key => keySet.has(key));
+        without.splice(at < 0 ? without.length : order.slice(0, at).filter(key => !keySet.has(key)).length, 0, ...present);
+        order = without;
+      }
+      return order;
+    }
     function preset() { return available().filter(col => col.category === "fixed" || view === "all" || view === "custom" || col.category === view || col.category === "analysis" && view !== "basic").map(col => col.key); }
     function prefs() {
       if (!preferences[view] || typeof preferences[view] !== "object" || Array.isArray(preferences[view])) preferences[view] = {};
@@ -57,27 +141,42 @@
       return value;
     }
     function visibleColumns() {
-      const value = prefs(), allowed = new Set(available().map(col => col.key)), shown = new Set(value.shown || preset());
-      const order = [...new Set([...(value.order || []), ...available().map(col => col.key)])].filter(key => allowed.has(key));
-      return [true, false].flatMap(isFixed => order.filter(key => fixed.includes(key) === isFixed && (isFixed || shown.has(key)))).map(key => columns.find(col => col.key === key));
+      const shown = new Set(prefs().shown || preset());
+      return [true, false].flatMap(isFixed => columnOrder().filter(key => fixed.includes(key) === isFixed && (isFixed || shown.has(key)))).map(key => columns.find(col => col.key === key));
     }
-    root.innerHTML = `<header class="quotes-heading"><div><h2>股票列表 <kbd>F6</kbd></h2><p class="section-note"><span data-quote-selection></span> <span class="stock-list-membership" data-quote-membership></span></p></div><div class="quotes-actions"><label>自选组 <select data-quote-group aria-label="报价自选组"></select></label><button type="button" class="btn" data-quote-refresh>刷新报价</button><button type="button" class="btn" data-quote-manage>管理名单</button></div></header>
-      <div class="quotes-controls"><label>统计日期 <input type="date" data-quote-date aria-label="统计日期"></label><button type="button" class="btn" data-quote-day="-1" title="上一交易日 [">前一交易日</button><button type="button" class="btn" data-quote-day="1" title="下一交易日 ]">后一交易日</button><button type="button" class="btn" data-quote-latest title="Home">回到最新</button><span data-quote-date-label></span>
-      <label>统计复权 <select data-quote-adjust aria-label="统计复权"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select></label><label>视图 <select data-quote-view aria-label="报价视图">${Object.entries(views).map(([key, name]) => `<option value="${key}">${name}</option>`).join("")}</select></label></div>
-      <div class="quotes-tools"><details data-quote-indicators><summary>选择指标</summary><input type="search" data-quote-metric-search aria-label="搜索技术指标" placeholder="搜索技术指标"><button type="button" class="btn" data-quote-metric-all>全选指标</button><button type="button" class="btn" data-quote-metric-none>清空指标</button><div data-quote-metrics></div></details>
-      <details><summary>列显隐与顺序</summary><p class="section-note">拖拽表头调整；聚焦表头按 Alt+←/→ 移动。序号、代码、名称在固定区内调序，其余列在数据区调序。</p><button type="button" class="btn" data-quote-reset-columns>恢复本视图默认列</button><div data-quote-columns></div></details></div>
-      <div class="quotes-filter-bar"><button type="button" class="btn" data-quote-filter-add aria-haspopup="dialog">列值筛选</button><span data-quote-filter-status role="status"></span><button type="button" class="text-button" data-quote-filter-clear hidden>清除全部筛选</button><div class="quotes-filter-chips" data-quote-filter-chips></div></div>
-      <p class="section-note quotes-note">仅读取本地行情与因子。原始报价保留既有口径；统计跟随图表复权及日线参数。窗口包含目标日，以首日前收为基准，不补齐缺样本；平盘不计连涨跌天数且不打断方向。顶部平均值／中位值汇总搜索、筛选后的全部分页，仅纳入目标交易日有效值，零值参与；悬停查看样本数。最新可含盘中暂态。缺失值悬停查看原因。</p>
-      <div class="quotes-status"><p data-quote-status role="status" aria-live="polite"></p><button type="button" class="text-button" data-quote-order>恢复名单顺序</button></div>
-      <div class="quotes-scroll" tabindex="0" aria-label="股票报价表；上下键选股，Enter打开行情，Esc返回"><table class="quotes-table"><thead><tr data-quote-headers></tr><tr data-quote-summary="mean" aria-label="平均值"></tr><tr data-quote-summary="median" aria-label="中位值"></tr></thead><tbody></tbody></table></div>
-      <footer class="quotes-pagination"><button type="button" class="btn" data-quote-prev>上一页</button><span data-quote-page></span><button type="button" class="btn" data-quote-next>下一页</button><span class="section-note">每页100项 · [ / ] 日期 · Home 最新 · 双击 / Enter 行情 · Ins 加入名单 · Esc 返回</span></footer>
+    function syncHeaderLayout() {
+      const node = $("[data-quote-header-order]"), choices = headerChoices[view] || headerChoices.all, layout = headerLayout();
+      node.hidden = false;
+      for (const button of node.querySelectorAll("[data-quote-header-layout]")) {
+        const choice = choices.find(([key]) => key === button.dataset.quoteHeaderLayout);
+        if (choice) { button.textContent = choice[1]; button.title = choice[2]; }
+        button.setAttribute("aria-pressed", String(button.dataset.quoteHeaderLayout === layout));
+      }
+    }
+    root.innerHTML = `<header class="quotes-heading"><h2 class="quotes-identity" data-quote-selection>选择股票或指数</h2><div class="quotes-actions"><label>自选组 <select data-quote-group aria-label="报价自选组"></select></label><button type="button" class="btn" data-quote-refresh>刷新报价</button><button type="button" class="btn" data-quote-manage>管理名单</button></div></header>
+      <div class="quotes-controls"><div class="quotes-date-step"><button type="button" class="btn" data-quote-day="-1" title="上一交易日 [">‹</button><input type="date" data-quote-date aria-label="统计日期"><button type="button" class="btn" data-quote-day="1" title="下一交易日 ]">›</button><button type="button" class="btn" data-quote-latest title="Home">最新</button></div><span class="quotes-date-label" data-quote-date-label></span><span class="quotes-date-short" data-quote-date-short></span>
+      <label class="quotes-adjust">复权 <select data-quote-adjust aria-label="统计复权"><option value="qfq">前复权</option><option value="hfq">后复权</option><option value="none">不复权</option></select></label><div class="quotes-controls-spacer"></div>
+      <div class="quotes-view-segments" role="group" aria-label="报价视图">${viewChoices.map(([key, name, title]) => `<button type="button" data-quote-view-choice="${key}" title="${title}" aria-pressed="${key === view}">${name}</button>`).join("")}</div>
+      <div class="quotes-view-segments quotes-header-order" data-quote-header-order role="group" aria-label="表头顺序"><button type="button" data-quote-header-layout="group" aria-pressed="true">按分组</button><button type="button" data-quote-header-layout="field" aria-pressed="false">按字段</button><button type="button" data-quote-header-layout="custom" aria-pressed="false" title="保留拖拽或 Alt+左右调整后的表头顺序">自定义</button></div>
+      <select data-quote-view hidden aria-hidden="true" tabindex="-1">${Object.entries(views).map(([key, name]) => `<option value="${key}">${name}</option>`).join("")}</select>
+      <div class="quotes-tool-actions"><button type="button" class="btn" data-quote-filter-add aria-haspopup="dialog">筛选</button><button type="button" class="btn" data-quote-columns-toggle aria-expanded="false" aria-controls="quote-columns-panel">列显示</button><button type="button" class="btn" data-quote-metrics-toggle aria-expanded="false" aria-controls="quote-metrics-panel">选择指标</button><button type="button" class="btn" data-quote-note-toggle aria-expanded="false" aria-controls="quote-note">统计口径</button></div></div>
+      <div class="quotes-panel" id="quote-metrics-panel" data-quote-indicators hidden><input type="search" data-quote-metric-search aria-label="搜索技术指标" placeholder="搜索技术指标"><button type="button" class="btn" data-quote-metric-all>全选指标</button><button type="button" class="btn" data-quote-metric-none>清空指标</button><div data-quote-metrics></div></div>
+      <div class="quotes-panel" id="quote-columns-panel" hidden><p class="section-note">拖拽表头调整；聚焦表头按 Alt+←/→ 移动。序号、代码、名称在固定区内调序，其余列在数据区调序。每个报价视图可按分组、按字段或自定义排列，并分别记住。</p><button type="button" class="btn" data-quote-reset-columns>恢复本视图默认列</button><div data-quote-columns></div></div>
+      <p id="quote-note" class="section-note quotes-note" hidden>仅读取本地行情与因子。原始报价保留既有口径；统计跟随图表复权及日线参数。区间涨跌包含今日、昨日，以及3、7、13、23、37个交易日。多日窗口和今日包含目标日，昨日是目标日的上一交易日、不含目标日。收盘、开盘、最高、最低涨跌幅和振幅都以该段首日前收为基准；开盘用首根开盘，最高、最低用该段极值。缺一项只留空该项，不向更早日期补齐。平盘不计连涨跌天数且不打断方向。昨日连涨跌截止到目标日的上一交易日，不含目标日，规则与当前段相同。汇总条显示当日涨跌幅的上涨、下跌、平盘家数，以及当日涨跌幅与当日振幅的平均值／中位值。涨跌幅大于 0 为上涨，小于 0 为下跌，等于 0 为平盘。列汇总展开其余百分比列并与表头对齐；均覆盖搜索、筛选后的全部分页，仅纳入目标交易日有效值，零值参与；悬停查看样本数。最新可含盘中暂态。缺失值悬停查看原因。</p>
+      <div class="quotes-filter-bar" hidden><span data-quote-filter-status role="status"></span><button type="button" class="text-button" data-quote-filter-clear hidden>清除全部筛选</button><div class="quotes-filter-chips" data-quote-filter-chips></div></div>
+      <div class="quotes-summary-bar"><p data-quote-status role="status" aria-live="polite"></p><span class="stock-list-membership" data-quote-membership role="status" hidden></span><div class="quotes-headline"><span class="quotes-metric" title="上涨家数">涨 <b data-quote-count="up"></b></span><span class="quotes-metric" title="下跌家数">跌 <b data-quote-count="down"></b></span><span class="quotes-metric" title="平盘家数">平 <b data-quote-count="flat"></b></span><span class="quotes-metric" title="平均涨跌">均涨跌 <b data-quote-headline="changePct" data-quote-headline-stat="mean"></b></span><span class="quotes-metric" title="中位涨跌">中涨跌 <b data-quote-headline="changePct" data-quote-headline-stat="median"></b></span><span class="quotes-metric" title="平均振幅">均振幅 <b data-quote-headline="amplitude" data-quote-headline-stat="mean"></b></span><span class="quotes-metric" title="中位振幅">中振幅 <b data-quote-headline="amplitude" data-quote-headline-stat="median"></b></span></div><button type="button" class="text-button" data-quote-summary-toggle aria-pressed="false">列汇总</button><button type="button" class="text-button" data-quote-order>恢复名单顺序</button></div>
+      <div class="quotes-scroll" tabindex="0" aria-label="股票报价表；上下键选股，Enter打开行情，Esc返回"><table class="quotes-table"><thead><tr data-quote-headers></tr><tr data-quote-summary="mean" aria-label="平均值" hidden></tr><tr data-quote-summary="median" aria-label="中位值" hidden></tr></thead><tbody></tbody></table></div>
+      <footer class="quotes-pagination"><button type="button" class="btn" data-quote-prev>上一页</button><span data-quote-page></span><button type="button" class="btn" data-quote-next>下一页</button><span class="quotes-key-hint" title="[ ] 前／后交易日 · Home 最新 · Enter 打开行情 · Ins 加入名单 · Esc 返回"><kbd>[</kbd> <kbd>]</kbd> · <kbd>Home</kbd> · <kbd>Enter</kbd> · <kbd>Ins</kbd> · <kbd>Esc</kbd></span></footer>
       <dialog class="quotes-filter-dialog" data-quote-filter-dialog aria-labelledby="quote-filter-title"><form data-quote-filter-form novalidate><div class="section-heading"><h3 id="quote-filter-title">列值筛选</h3><button type="button" class="btn" data-quote-filter-close>关闭</button></div><p class="section-note">按完整名单筛选，多个列条件须同时满足；同列勾选的状态满足任意一项即可。隐藏列的条件仍生效。</p>
       <label class="quotes-filter-field">筛选列<select data-quote-filter-field aria-label="筛选列"></select></label>
       <div data-quote-filter-number><label class="quotes-filter-field">比较方式<select data-quote-filter-op aria-label="筛选比较方式">${Object.entries(comparisons).map(([key, label]) => `<option value="${key}">${label}</option>`).join("")}</select></label><div class="quotes-filter-bounds"><label class="quotes-filter-field"><span data-quote-filter-value-label>数值</span><input type="number" step="any" data-quote-filter-value aria-label="筛选数值"></label><label class="quotes-filter-field" data-quote-filter-upper-label hidden>上限<input type="number" step="any" data-quote-filter-upper aria-label="筛选上限"></label></div></div>
       <fieldset data-quote-filter-choices hidden><legend>选择状态</legend><div data-quote-filter-choice-list></div></fieldset><p class="section-note" data-quote-filter-unit></p><p class="quotes-filter-error" data-quote-filter-error role="alert"></p><div class="quotes-filter-actions"><button type="submit" class="btn">应用筛选</button><button type="button" class="btn" data-quote-filter-remove-current>清除此列筛选</button></div></form></dialog>`;
-    function ready(col) { return !instruments.length || (col.category === "basic" ? loaded >= instruments.length : col.category === "fixed" || (col.metric ? completedMetrics.has(col.metric) : completedFields.has(col.category))); }
-    function failed(col) { return col.metric ? failedMetrics.has(col.metric) : failedFields.has(col.category); }
-    function invalidateResults() { cohortCache = null; orderedCache = null; summaryCache.clear(); timeContext = null; }
+    function ready(col) { return !instruments.length || (col.category === "basic" ? shownLoaded() >= instruments.length : col.category === "fixed" || (col.metric ? shownCompletedMetrics().has(col.metric) : shownCompletedFields().has(col.category))); }
+    function failed(col) { return col.metric ? shownFailedMetrics().has(col.metric) : shownFailedFields().has(col.category); }
+    function invalidateResults() {
+      cohortCache = null; orderedCache = null; summaryCache.clear(); timeContext = null;
+      if (held) { held.summaryCache.clear(); held.timeContext = null; }
+    }
     function validRule(col, rule) {
       if (!rule || typeof rule !== "object") return false;
       if (col.filterType === "choice") return rule.op === "in" && Array.isArray(rule.values) && rule.values.length > 0 && rule.values.every(value => col.choices.includes(value));
@@ -90,7 +189,7 @@
       if (cohortCache) return cohortCache;
       const rules = activeFilters(), pending = rules.some(({ col }) => !ready(col) && !failed(col));
       const stocks = pending ? [] : !rules.length ? instruments : instruments.filter(stock => rules.every(({ col, rule }) => {
-        const row = quotes.get(stock.key), value = row?.[col.key];
+        const row = shownQuotes().get(stock.key), value = row?.[col.key];
         if (failed(col) || !row || !onTargetDate(row, col.basis)) return false;
         if (col.filterType === "choice") return rule.values.includes(value);
         if (typeof value !== "number" || !Number.isFinite(value)) return false;
@@ -107,13 +206,15 @@
     function onTargetDate(row, basis) {
       const asOf = basis === "quote" ? row.asOf : row.analysisAsOf;
       const day = basis === "quote" ? row.date : row.analysisDate;
-      return !!actualDate && (day || asOf?.slice(0, 10)) === actualDate && (!asOf || asOf.slice(0, 10) === actualDate);
+      const currentDate = shownActualDate();
+      return !!currentDate && (day || asOf?.slice(0, 10)) === currentDate && (!asOf || asOf.slice(0, 10) === currentDate);
     }
     function dataTimeContext() {
-      if (timeContext) return timeContext;
+      const cached = held ? held.timeContext : timeContext;
+      if (cached) return cached;
       let first = null, last = null, provisional = false;
       for (const stock of cohort().stocks) for (const basis of ["quote", "analysis"]) {
-        const row = quotes.get(stock.key);
+        const row = shownQuotes().get(stock.key);
         if (!row) continue;
         const asOf = basis === "quote" ? row.asOf : row.analysisAsOf;
         if (!asOf || !onTargetDate(row, basis)) continue;
@@ -121,45 +222,77 @@
         if (!last || asOf > last) last = asOf;
         provisional ||= basis === "quote" ? row.quoteProvisional : row.analysisProvisional;
       }
-      return timeContext = { first, last, provisional };
+      const value = { first, last, provisional };
+      if (held) held.timeContext = value; else timeContext = value;
+      return value;
     }
     function aggregate(col) {
       if (cohort().pending || !ready(col) && !failed(col)) return { pending: true };
-      const key = actualDate + ":" + col.key;
-      if (summaryCache.has(key)) return summaryCache.get(key);
+      const cache = shownSummaryCache(), key = shownActualDate() + ":" + col.key;
+      if (cache.has(key)) return cache.get(key);
       const samples = [];
+      let up = 0, down = 0, flat = 0;
       if (ready(col)) {
         for (const stock of cohort().stocks) {
-          const row = quotes.get(stock.key), value = row?.[col.key];
-          if (row && onTargetDate(row, col.basis) && typeof value === "number" && Number.isFinite(value)) samples.push(value);
+          const row = shownQuotes().get(stock.key), value = row?.[col.key];
+          if (row && onTargetDate(row, col.basis) && typeof value === "number" && Number.isFinite(value)) {
+            samples.push(value);
+            if (value > 0) up += 1; else if (value < 0) down += 1; else flat += 1;
+          }
         }
       }
       samples.sort((a, b) => a - b);
       const count = samples.length, middle = Math.floor(count / 2);
       // Scale each term before summing so finite inputs cannot overflow the mean.
-      const result = { count, mean: count ? samples.reduce((sum, value) => sum + value / count, 0) : null,
+      const result = { count, up, down, flat, mean: count ? samples.reduce((sum, value) => sum + value / count, 0) : null,
         median: count ? count % 2 ? samples[middle] : samples[middle - 1] / 2 + samples[middle] / 2 : null };
-      summaryCache.set(key, result);
+      cache.set(key, result);
       return result;
     }
+    function summaryTitle(col, stat, result, total, context) {
+      const label = stat === "mean" ? "平均值" : "中位值";
+      return `${col.label}·${label}；${result.pending ? "全名单数据加载中；有效样本数待确定" : "有效样本 " + result.count}／名单总数 ${total}；${context}${failed(col) && shownAnalysisError() ? "；分析失败：" + shownAnalysisError() : ""}`;
+    }
+    function summaryText(result, value) { return result.pending ? "计算中" : value == null ? "—" : value.toFixed(2) + "%"; }
     function renderSummary(cols, fixedStyle) {
       const group = cohort(), total = group.pending ? "待确定" : group.stocks.length;
-      const times = dataTimeContext(), context = `实际交易日 ${actualDate || "待确定"}；数据截至 ${times.first || "—"}${times.last && times.last !== times.first ? " 至 " + times.last : ""}；${times.provisional ? "暂态／未收盘" : "收盘数据"}；统一截至 ${cutoff || "待确定"}`;
+      const times = dataTimeContext(), context = `实际交易日 ${shownActualDate() || "待确定"}；数据截至 ${times.first || "—"}${times.last && times.last !== times.first ? " 至 " + times.last : ""}；${times.provisional ? "暂态／未收盘" : "收盘数据"}；统一截至 ${shownCutoff() || "待确定"}`;
       for (const [stat, label] of [["mean", "平均值"], ["median", "中位值"]]) {
-        $(`[data-quote-summary="${stat}"]`).innerHTML = cols.map(col => {
+        const row = $(`[data-quote-summary="${stat}"]`);
+        row.hidden = !showColumnSummary;
+        row.innerHTML = cols.map(col => {
           const style = fixedStyle.get(col.key)?.replace("z-index:2", "z-index:4") || "";
           if (!col.aggregate) return `<${col.key === "name" ? 'th scope="row"' : "td"} data-quote-summary-field="${escapeHTML(col.key)}" style="${style}">${col.key === "name" ? label : ""}</${col.key === "name" ? "th" : "td"}>`;
           const result = aggregate(col), value = result[stat];
-          const title = `${col.label}·${label}；${result.pending ? "全名单数据加载中；有效样本数待确定" : "有效样本 " + result.count}／名单总数 ${total}；${context}${failed(col) && analysisError ? "；分析失败：" + analysisError : ""}`;
           const sign = col.signed && value > 0 ? "up" : col.signed && value < 0 ? "down" : "";
-          return `<td data-quote-summary-field="${escapeHTML(col.key)}" data-valid-count="${result.count ?? ""}" data-total-count="${group.pending ? "" : total}" class="${sign}" title="${escapeHTML(title)}">${result.pending ? "计算中" : value == null ? "—" : value.toFixed(2) + "%"}</td>`;
+          return `<td data-quote-summary-field="${escapeHTML(col.key)}" data-valid-count="${result.count ?? ""}" data-total-count="${group.pending ? "" : total}" class="${sign}" title="${escapeHTML(summaryTitle(col, stat, result, total, context))}">${summaryText(result, value)}</td>`;
         }).join("");
       }
+      for (const key of ["changePct", "amplitude"]) {
+        const col = columns.find(item => item.key === key); if (!col) continue;
+        const result = aggregate(col);
+        for (const stat of ["mean", "median"]) {
+          const node = $(`[data-quote-headline="${key}"][data-quote-headline-stat="${stat}"]`), value = result[stat];
+          node.className = col.signed && value > 0 ? "up" : col.signed && value < 0 ? "down" : "";
+          node.title = summaryTitle(col, stat, result, total, context);
+          node.textContent = summaryText(result, value);
+        }
+        if (key === "changePct") {
+          const countTitle = `当日涨跌幅·家数；${result.pending ? "全名单数据加载中；有效样本数待确定" : `上涨 ${result.up}、下跌 ${result.down}、平盘 ${result.flat}；涨跌幅大于 0 为上涨，小于 0 为下跌，等于 0 为平盘；有效样本 ${result.count}／名单总数 ${total}`}；${context}${failed(col) && shownAnalysisError() ? "；分析失败：" + shownAnalysisError() : ""}`;
+          for (const kind of ["up", "down", "flat"]) {
+            const node = $(`[data-quote-count="${kind}"]`);
+            node.className = kind === "flat" ? "" : kind;
+            node.title = countTitle;
+            node.textContent = result.pending ? "计算中" : String(result[kind]);
+          }
+        }
+      }
+      $("[data-quote-summary-toggle]").setAttribute("aria-pressed", String(showColumnSummary));
     }
     function ordered() {
       const sort = prefs().sort, key = sort.key + ":" + sort.direction;
       if (orderedCache?.key === key) return orderedCache.rows;
-      const group = cohort(), rows = instruments.flatMap((stock, order) => group.keys.has(stock.key) ? [{ ...stock, ...quotes.get(stock.key), order }] : []);
+      const group = cohort(), rows = instruments.flatMap((stock, order) => group.keys.has(stock.key) ? [{ ...stock, ...shownQuotes().get(stock.key), order }] : []);
       orderedCache = { key, rows };
       if (sort.key === "order") return sort.direction === 1 ? rows : rows.reverse();
       const col = columns.find(col => col.key === sort.key);
@@ -174,7 +307,7 @@
       const search = $("[data-quote-metric-search]").value.trim().toLowerCase();
       $("[data-quote-metrics]").innerHTML = registry.filter(metric => (metric.id + metric.name + metric.group).toLowerCase().includes(search)).map(metric => `<label title="${escapeHTML(metric.rule)}"><input type="checkbox" data-quote-metric="${metric.id}" ${metricIds.includes(metric.id) ? "checked" : ""}>${escapeHTML(metric.name)} <small>${escapeHTML(metric.group)}</small></label>`).join("");
       const shown = new Set(visibleColumns().map(col => col.key));
-      $("[data-quote-columns]").innerHTML = available().map(col => `<label><input type="checkbox" data-quote-visible="${escapeHTML(col.key)}" ${shown.has(col.key) ? "checked" : ""} ${fixed.includes(col.key) ? "disabled" : ""}>${escapeHTML(col.label)}</label>`).join("");
+      $("[data-quote-columns]").innerHTML = available().map(col => `<label${col.hint ? ` title="${escapeHTML(col.hint)}"` : ""}><input type="checkbox" data-quote-visible="${escapeHTML(col.key)}" ${shown.has(col.key) ? "checked" : ""} ${fixed.includes(col.key) ? "disabled" : ""}>${escapeHTML(col.label)}</label>`).join("");
     }
     function filterDescription(col, rule) {
       const unit = col.percent ? "%" : col.days ? "天" : "";
@@ -182,7 +315,8 @@
         ? `：${rule.value}${unit}～${rule.upper}${unit}` : ` ${comparisonSigns[rule.op]} ${rule.value}${unit}`);
     }
     function renderFilterStatus(group) {
-      $("[data-quote-filter-status]").textContent = !group.rules.length ? "按涨跌幅、多空状态、天数等列筛选" : group.pending
+      $(".quotes-filter-bar").hidden = !group.rules.length;
+      $("[data-quote-filter-status]").textContent = !group.rules.length ? "" : group.pending
         ? `列筛选计算中 · ${group.rules.length} 个条件` : `符合条件 ${group.stocks.length} / ${instruments.length} 项 · ${group.rules.length} 个条件`;
       $("[data-quote-filter-clear]").hidden = !group.rules.length;
       $("[data-quote-filter-chips]").hidden = !group.rules.length;
@@ -213,7 +347,7 @@
         if (col.days) input.min = "0"; else input.removeAttribute("min");
       }
       $("[data-quote-filter-choice-list]").innerHTML = (col.choices || []).map(value => `<label><input type="checkbox" data-quote-filter-choice value="${escapeHTML(value)}" ${rule?.values?.includes(value) ? "checked" : ""}>${escapeHTML(value)}</label>`).join("");
-      $("[data-quote-filter-unit]").textContent = col.filterType === "choice" ? "缺失或不适用的状态不参与匹配。" : col.days ? "天数须为非负整数，零天可以参与筛选。" : col.percent ? "按未舍入的百分比筛选，填写 3 表示 3%；允许负数和零。" : "按未舍入的列数值筛选，缺失值不参与匹配。";
+      $("[data-quote-filter-unit]").textContent = col.filterType === "choice" ? "缺失或不适用的状态不参与匹配。" : col.days ? "天数须为非负整数，零天可以参与筛选。" : col.percent ? "按未舍入的百分比筛选，填写 3 表示 3%；允许负数和零。" : `按未舍入的列数值筛选${col.unit ? "，单位为" + col.unit : ""}，缺失值不参与匹配。`;
       $("[data-quote-filter-remove-current]").disabled = !rule;
       $("[data-quote-filter-error]").textContent = "";
       updateFilterComparison();
@@ -243,7 +377,34 @@
       }
       filters = { ...filters, [col.key]: rule }; closeFilter(); filterChanged();
     }
+    function shortScope(label) {
+      if (label.startsWith("全局搜索")) return "搜索" + label.slice(4);
+      const parts = label.split(" / ");
+      return parts.length > 1 ? parts.slice(1).join(" / ") : label;
+    }
+    function statusCaption() {
+      const full = getScope().label, total = instruments.length;
+      const detail = `${full} · 已加载 ${loaded} / ${total} 项 · 分析 ${analysed} / ${total}${analysisDone ? " 完成" : " 进行中"}${analysisError ? " · " + analysisError : ""}`;
+      if (held) {
+        const shownTotal = held.quotes.size || total;
+        const progress = held.loaded < shownTotal ? `${shortScope(full)} · ${held.loaded}/${shownTotal} 项` : !held.analysisDone ? `${shortScope(full)} · ${shownTotal} 项 · 分析 ${held.analysed}/${shownTotal}` : `${shortScope(full)} · ${shownTotal} 项 · 分析完成`;
+        return { text: progress + " · 正在切换日期" + (switchError ? " · " + switchError : ""), detail };
+      }
+      const progress = loaded < total ? `${shortScope(full)} · ${loaded}/${total} 项` : !analysisDone ? `${shortScope(full)} · ${total} 项 · 分析 ${analysed}/${total}` : `${shortScope(full)} · ${total} 项 · 分析完成`;
+      return { text: progress + (analysisError ? " · " + analysisError : ""), detail };
+    }
+    function dateCaption() {
+      if (held?.caption) return held.caption;
+      const times = dataTimeContext(), day = actualDate || (date === "latest" ? "" : date);
+      if (!day) return "计算中";
+      if (date !== "latest") return `${day} 收盘`;
+      if (!times.first) return day;
+      const start = String(times.first).slice(11, 16);
+      const end = times.last && times.last !== times.first ? String(times.last).slice(11, 16) : "";
+      return `${day} ${end ? start + "～" + end : start} ${times.provisional ? "暂态" : "收盘"}`;
+    }
     function render() {
+      syncHeaderLayout();
       const rows = ordered(), pages = Math.max(1, Math.ceil(rows.length / 100)), cols = visibleColumns(), sort = prefs().sort;
       const group = cohort();
       if (!group.pending && !group.keys.has(selectedKey) && (group.rules.length || selectedKey == null)) {
@@ -251,38 +412,51 @@
         if (nextKey !== selectedKey) { selectedKey = nextKey; onSelect(selectedKey); onSave(); }
       }
       page = Math.max(0, Math.min(page, pages - 1));
+      const narrow = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
+      const usedWidths = narrow ? { order: 64, code: 92, name: 80 } : widths;
       let left = 0;
       const fixedStyle = new Map(cols.filter(col => fixed.includes(col.key)).map(col => {
-        const style = `position:sticky;left:${left}px;width:${widths[col.key]}px;min-width:${widths[col.key]}px;max-width:${widths[col.key]}px;z-index:2;`;
-        left += widths[col.key]; return [col.key, style];
+        if (narrow && col.key === "order") return [col.key, "display:none;width:0;min-width:0;max-width:0;padding:0;border:0;"];
+        const style = `position:sticky;left:${left}px;width:${usedWidths[col.key]}px;min-width:${usedWidths[col.key]}px;max-width:${usedWidths[col.key]}px;z-index:2;`;
+        left += usedWidths[col.key]; return [col.key, style];
       }));
-      $("[data-quote-headers]").innerHTML = cols.map(col => `<th scope="col" draggable="true" data-quote-column="${escapeHTML(col.key)}" style="${fixedStyle.get(col.key)?.replace("z-index:2", "z-index:5") || ""}" aria-sort="${sort.key === col.key ? sort.direction === 1 ? "ascending" : "descending" : "none"}"><div class="quotes-column-heading"><button type="button" data-quote-sort="${escapeHTML(col.key)}" ${col.numeric && !ready(col) ? "disabled" : ""}>${escapeHTML(col.label)}</button>${col.filterType ? `<button type="button" class="quote-filter-trigger" data-quote-filter-open="${escapeHTML(col.key)}" aria-label="筛选${escapeHTML(col.label)}" aria-haspopup="dialog" aria-pressed="${validRule(col, filters[col.key])}" title="筛选${escapeHTML(col.label)}">筛</button>` : ""}</div></th>`).join("");
+      $("[data-quote-headers]").innerHTML = cols.map(col => { const name = col.hint || col.label; return `<th scope="col" draggable="true" data-quote-column="${escapeHTML(col.key)}" style="${fixedStyle.get(col.key)?.replace("z-index:2", "z-index:5") || ""}" aria-sort="${sort.key === col.key ? sort.direction === 1 ? "ascending" : "descending" : "none"}"><div class="quotes-column-heading"><button type="button" data-quote-sort="${escapeHTML(col.key)}" ${col.numeric && !ready(col) ? "disabled" : ""}${col.hint ? ` title="${escapeHTML(col.hint)}"` : ""}>${escapeHTML(col.label)}</button>${col.filterType ? `<button type="button" class="quote-filter-trigger" data-quote-filter-open="${escapeHTML(col.key)}" aria-label="筛选${escapeHTML(name)}" aria-haspopup="dialog" aria-pressed="${validRule(col, filters[col.key])}" title="筛选${escapeHTML(name)}">筛</button>` : ""}</div></th>`; }).join("");
       renderSummary(cols, fixedStyle);
       $("tbody").innerHTML = rows.slice(page * 100, page * 100 + 100).map(row => `<tr data-quote-key="${escapeHTML(row.key)}" aria-selected="${row.key === selectedKey}">${cols.map(col => {
         const key = col.key, value = key === "order" ? row.order + 1 : row[key];
-        const formatted = value == null ? "—" : key === "asOf" || key === "analysisAsOf" ? String(value).slice(0, 19).replace("T", " ") + (row.provisional === true || row.provisional === "暂态／未收盘" ? "（暂态）" : "") : col.numeric
-          ? Number(value).toLocaleString("zh-CN", { minimumFractionDigits: key === "volume" || key === "amount" || key.endsWith(":days") ? 0 : 2, maximumFractionDigits: key === "volume" || key.endsWith(":days") ? 0 : 2 }) + (col.percent ? "%" : "") : String(value);
+        const provisional = row.provisional === true || row.provisional === "暂态／未收盘";
+        let formatted = "—", reason = row.missing?.[key] || (col.category === "basic" ? row.error : row.analysisError) || (value == null ? col.category === "basic" ? "本地行情缺少有效数值。" : analysisDone ? "目标日行情、必要因子或暖机样本缺失。" : "正在分析本地日线…" : "");
+        if (value != null && key === "asOf") {
+          const full = String(value).slice(0, 19).replace("T", " ");
+          formatted = String(value).slice(11, 16) + (provisional ? " 暂态" : "");
+          reason = full + (provisional ? " 暂态" : " 收盘") + (reason ? " · " + reason : "");
+        } else if (value != null && key === "analysisAsOf") formatted = String(value).slice(0, 19).replace("T", " ") + (provisional ? "（暂态）" : "");
+        else if (value != null) formatted = col.numeric ? Number(value).toLocaleString("zh-CN", { minimumFractionDigits: key === "volume" || key === "amount" || key.endsWith(":days") ? 0 : 2, maximumFractionDigits: key === "volume" || key.endsWith(":days") ? 0 : 2 }) + (col.percent ? "%" : "") : String(value);
         const signValue = ["latest", "change", "changePct"].includes(key) ? row.change : col.signed ? value : null;
         const sign = signValue > 0 ? "up" : signValue < 0 ? "down" : "";
-        const reason = row.missing?.[key] || (col.category === "basic" ? row.error : row.analysisError) || (value == null ? col.category === "basic" ? "本地行情缺少有效数值。" : analysisDone ? "目标日行情、必要因子或暖机样本缺失。" : "正在分析本地日线…" : "");
-        return `<td data-field="${escapeHTML(key)}" style="${fixedStyle.get(key) || ""}" class="${sign}" title="${escapeHTML(reason)}">${escapeHTML(formatted)}</td>`;
+        const heat = key === "changePct" && sign ? " heat" : "";
+        const missing = value == null ? " is-missing" : "";
+        return `<td data-field="${escapeHTML(key)}" style="${fixedStyle.get(key) || ""}" class="${sign}${heat}${missing}" title="${escapeHTML(reason)}">${escapeHTML(formatted)}</td>`;
       }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="quotes-empty">${group.pending ? "列筛选计算中，等待完整名单数据…" : group.rules.length ? "没有股票符合当前列筛选条件，可修改条件或清除筛选。" : "当前名单没有匹配对象，可切换自选组、筛选或管理名单。"}</td></tr>`;
-      $("[data-quote-status]").textContent = `${getScope().label} · 已加载 ${loaded} / ${instruments.length} 项 · 分析 ${analysed} / ${instruments.length}${analysisDone ? " 完成" : " 进行中"}${analysisError ? " · " + analysisError : ""}`;
+      const status = statusCaption(), statusNode = $("[data-quote-status]");
+      statusNode.textContent = status.text; statusNode.title = status.detail;
       renderFilterStatus(group);
-      root.setAttribute("aria-busy", String(loaded < instruments.length || !analysisDone));
+      root.setAttribute("aria-busy", String(held ? loading : loaded < instruments.length || !analysisDone));
       $("[data-quote-page]").textContent = `${page + 1} / ${pages} · 每页100项`;
       $("[data-quote-prev]").disabled = page === 0; $("[data-quote-next]").disabled = page === pages - 1;
       $("[data-quote-date]").value = date === "latest" ? "" : date;
-      const times = dataTimeContext(), timeLabel = times.first ? times.first.slice(11, 19) + (times.last !== times.first ? "～" + times.last.slice(11, 19) : "") : "—";
-      $("[data-quote-date-label]").textContent = date === "latest" ? `最新 · 实际交易日 ${actualDate || "计算中"} · 数据截至 ${timeLabel}${times.provisional ? "（暂态／未收盘）" : times.last ? "（收盘）" : ""}` : `历史收盘 · 实际交易日 ${actualDate || date}`;
-      $("[data-quote-date-label]").title = `统一北京时间截至 ${cutoff || "待确定"}；各行数据可能缺失或停留在更早日期，汇总仅纳入目标交易日。`;
+      const caption = dateCaption();
+      $("[data-quote-date-label]").textContent = caption;
+      $("[data-quote-date-short]").textContent = caption;
+      $("[data-quote-date-label]").title = $("[data-quote-date-short]").title = `统一北京时间截至 ${cutoff || "待确定"}；各行数据可能缺失或停留在更早日期，汇总仅纳入目标交易日。`;
       $("[data-quote-view]").value = view; $("[data-quote-adjust]").value = getAnalysisContext().adjust;
+      for (const button of root.querySelectorAll("[data-quote-view-choice]")) button.setAttribute("aria-pressed", String(button.dataset.quoteViewChoice === view));
       const groups = getGroups(), picker = $("[data-quote-group]"), options = JSON.stringify(groups.names);
       if (picker.dataset.options !== options) { picker.replaceChildren(...groups.names.map((name, i) => new Option(`${i + 1} · ${name}`, String(i)))); picker.dataset.options = options; }
       picker.value = String(groups.active);
       const selected = instruments.find(stock => stock.key === selectedKey), membership = getMembership(selectedKey), badge = $("[data-quote-membership]");
-      $("[data-quote-selection]").textContent = selected ? selected.name + " · " + selected.code : "选择股票或指数";
-      badge.hidden = !selected; badge.dataset.inList = String(membership.included); badge.textContent = membership.included ? "在当前列表" : "不在当前列表";
+      $("[data-quote-selection]").innerHTML = selected ? `${escapeHTML(selected.name)}<span>${escapeHTML(selected.code)}</span>` : "选择股票或指数";
+      badge.hidden = !selected; badge.dataset.inList = String(membership.included); badge.textContent = membership.included ? "在列" : "未入列";
       badge.title = membership.label + " · 包含全部分页，不受全局搜索影响" + (membership.included ? "" : " · 按 Ins 添加到当前列表");
     }
     function select(key, { reveal = true } = {}) {
@@ -293,7 +467,63 @@
       if (reveal) $(`[data-quote-key="${key}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     function cancelJob(id) { if (id) request(`/api/quotes/analysis/jobs/${id}/cancel`, { method: "POST", body: {} }).catch(() => {}); }
-    function cancel() { ++generation; controller?.abort(); controller = null; if (timer) { clearTimeout(timer.id); timer.resolve(); timer = null; } cancelJob(jobId); jobId = null; loading = false; analysing = false; }
+    function stopPrewarm() {
+      const previous = prewarm; prewarm = null; prewarmKey = null;
+      if (!previous) return;
+      clearTimeout(previous.timer); previous.resolve?.(); previous.controller.abort(); cancelJob(previous.jobId); previous.jobId = null;
+    }
+    function cancel() { stopPrewarm(); ++generation; controller?.abort(); controller = null; if (timer) { clearTimeout(timer.id); timer.resolve(); timer = null; } cancelJob(jobId); jobId = null; loading = false; analysing = false; }
+    function analysisDemand() {
+      const sorting = columns.find(col => col.key === prefs().sort.key);
+      const needed = [...visibleColumns(), ...(sorting ? [sorting] : []), ...activeFilters().map(({ col }) => col)];
+      const selectedMetrics = [...new Set(needed.map(col => col.metric).filter(id => id && metricIds.includes(id)))];
+      const fields = ["windows", "streak"].filter(field => needed.some(col => col.category === field));
+      if (selectedMetrics.length) fields.push("indicators");
+      return { fields, metricIds: selectedMetrics };
+    }
+    function schedulePrewarm() {
+      if (!active || document.visibilityState !== "visible" || loading || analysing || !analysisDone || held || switchError || analysisError || !cutoff || !instruments.length) return;
+      const demand = analysisDemand();
+      if (!demand.fields.length) return;
+      const adjacent = [calendar.findLast(day => day < actualDate), calendar.find(day => day > actualDate)].filter(Boolean);
+      if (prewarmDirection > 0) adjacent.reverse();
+      if (!adjacent.length) return;
+      const context = getAnalysisContext(), version = generation;
+      const payload = { codes: instruments.map(stock => ({ key: stock.key })), asOf: cutoff, ...demand,
+        adjust: context.adjust, parameters: context.parameters, background: true };
+      const key = JSON.stringify([version, adjacent, payload]);
+      if (key === prewarmKey) return;
+      stopPrewarm(); prewarmKey = key;
+      const state = { controller: new AbortController(), jobId: null, timer: null, resolve: null };
+      prewarm = state;
+      const current = () => prewarm === state && active && version === generation && document.visibilityState === "visible" && !state.controller.signal.aborted;
+      state.timer = setTimeout(async () => {
+        state.timer = null;
+        try {
+          for (const day of adjacent) {
+            if (!current()) return;
+            // Keep creation observable so a late response can always be cancelled.
+            const job = await request("/api/quotes/analysis/jobs", { method: "POST", body: { ...payload, date: day } });
+            if (!current()) { cancelJob(job.id); return; }
+            if (!job.id) return;
+            if (job.background !== true) { cancelJob(job.id); return; }
+            state.jobId = job.id;
+            while (current()) {
+              const status = await request(`/api/quotes/analysis/jobs/${job.id}`, { signal: state.controller.signal });
+              if (!current()) return;
+              if (status.status === "complete") { state.jobId = null; break; }
+              if (["failed", "cancelled"].includes(status.status)) { state.jobId = null; return; }
+              await new Promise(resolve => { state.resolve = resolve; state.timer = setTimeout(() => { state.timer = null; state.resolve = null; resolve(); }, 400); });
+            }
+          }
+        } catch (_) {
+          // Speculative failures never change the foreground table or its errors.
+        } finally {
+          cancelJob(state.jobId); state.jobId = null;
+        }
+      }, 1200);
+    }
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") schedulePrewarm(); else stopPrewarm(); });
     function mergeQuote(key, row, error) {
       const value = { ...(quotes.get(key) || {}), missing: { ...quotes.get(key)?.missing } };
       // Each response owns its fields; quotes can arrive after analysis has completed.
@@ -308,15 +538,20 @@
       if (!("analysisProvisional" in value)) value.provisional = row?.provisional ? "暂态／未收盘" : row?.asOf ? "收盘" : null;
       quotes.set(key, value);
     }
-    function mergeAnalysis(row, fields, wantedMetrics) {
+    function mergeAnalysis(row, selectedColumns) {
       const value = { ...(quotes.get(row.key) || {}), missing: { ...quotes.get(row.key)?.missing } };
       value.analysisAsOf = row.asOf; value.provisional = row.provisional ? "暂态／未收盘" : row.asOf ? "收盘" : null;
       value.analysisDate = row.date; value.analysisProvisional = !!row.provisional;
-      for (const col of columns.filter(col => fields.includes(col.category) && (!col.metric || wantedMetrics.includes(col.metric)))) {
+      for (const col of selectedColumns) {
         const key = col.key;
         let result, reason;
         if (key.startsWith("w")) { const [n, field] = key.slice(1).split(":"); result = row.windows?.[n]?.[field]; reason = row.missing?.[`window:${n}:${field}`] || row.missing?.["window:" + n] || row.missing?.windows; }
-        else if (key.startsWith("streak:")) { const field = key.slice(7); result = row.streak?.[field]; if (field === "flatContinuation" && result != null) result = result ? "平盘延续" : "否"; reason = row.missing?.[key] || row.missing?.streak; }
+        else if (key.startsWith("streak:")) {
+          const field = key.slice(7), previous = field.startsWith("prev:"), part = previous ? field.slice(5) : field;
+          result = (previous ? row.streakPrev : row.streak)?.[part];
+          if (part === "flatContinuation" && result != null) result = result ? "平盘延续" : "否";
+          reason = row.missing?.[key] || row.missing?.[previous ? "streak:prev" : "streak"];
+        }
         else if (col.metric) {
           const metric = row.indicators?.[col.metric], field = key.slice(("i:" + col.metric + ":").length);
           if (field.startsWith("v:")) result = metric?.values?.[field.slice(2)];
@@ -333,12 +568,13 @@
     async function analyse(version, signal, asOf) {
       const current = () => active && version === generation && !signal.aborted;
       if (!current() || analysing) return;
-      const visible = visibleColumns(), sorting = columns.find(col => col.key === prefs().sort.key);
-      const needed = [...visible, ...(sorting ? [sorting] : []), ...activeFilters().map(({ col }) => col)];
-      const wantedMetrics = [...new Set(needed.map(col => col.metric).filter(id => id && metricIds.includes(id) && !completedMetrics.has(id) && !failedMetrics.has(id)))];
-      const fields = ["windows", "streak"].filter(field => needed.some(col => col.category === field) && !completedFields.has(field) && !failedFields.has(field));
+      const demand = analysisDemand();
+      const wantedMetrics = demand.metricIds.filter(id => !completedMetrics.has(id) && !failedMetrics.has(id));
+      const fields = demand.fields.filter(field => field !== "indicators" && !completedFields.has(field) && !failedFields.has(field));
       if (wantedMetrics.length) fields.push("indicators");
-      if (!fields.length || !instruments.length) { const changed = !analysisDone; analysisDone = true; if (changed) render(); return; }
+      if (!fields.length || !instruments.length) { const changed = !analysisDone; analysisDone = true; if (changed) render(); schedulePrewarm(); return; }
+      stopPrewarm();
+      const selectedColumns = columns.filter(col => fields.includes(col.category) && (!col.metric || wantedMetrics.includes(col.metric)));
       analysing = true; analysisDone = false; analysed = 0; render();
       try {
         const context = getAnalysisContext();
@@ -349,9 +585,9 @@
         jobId = job.id;
         let offset = 0, renderedAt = 0;
         while (current()) {
-          const status = await request(`/api/quotes/analysis/jobs/${job.id}/results?offset=${offset}&limit=300`, { signal });
+          const status = await request(`/api/quotes/analysis/jobs/${job.id}/results?offset=${offset}&limit=1000`, { signal });
           if (!current()) return;
-          for (const row of status.rows || []) mergeAnalysis(row, fields, wantedMetrics);
+          for (const row of status.rows || []) mergeAnalysis(row, selectedColumns);
           offset += (status.rows || []).length; analysed = offset; useActualDate(status.date); invalidateResults();
           if (["failed", "cancelled"].includes(status.status)) throw new Error(status.error || "分析已取消");
           if (status.status === "complete" && offset >= status.total) {
@@ -381,9 +617,18 @@
         invalidateResults(); render(); await analyse(version, signal, asOf);
       }
     }
-    async function load(refresh = false, revealSelected = false) {
+    function holdVisible(caption) {
+      const base = held || { quotes, loaded, analysed, analysisDone, analysisError, actualDate, cutoff, completedFields, completedMetrics, failedFields, failedMetrics, summaryCache, timeContext };
+      if (!base.quotes.size) { held = null; return; }
+      held = { quotes: new Map(base.quotes), loaded: base.loaded, analysed: base.analysed, analysisDone: base.analysisDone, analysisError: base.analysisError,
+        actualDate: base.actualDate, cutoff: base.cutoff, completedFields: new Set(base.completedFields), completedMetrics: new Set(base.completedMetrics),
+        failedFields: new Set(base.failedFields), failedMetrics: new Set(base.failedMetrics), summaryCache: base.summaryCache, timeContext: base.timeContext, caption };
+    }
+    async function load(refresh = false, revealSelected = false, retainedCaption = null) {
       cancel(); const version = generation; controller = new AbortController(); const { signal } = controller;
-      buildColumns(); renderTools(); quotes = new Map(); summaryCache = new Map(); timeContext = null; cutoff = null;
+      buildColumns(); renderTools(); switchError = "";
+      if (retainedCaption != null) holdVisible(retainedCaption); else held = null;
+      quotes = new Map(); summaryCache = new Map(); timeContext = null; cutoff = null;
       completedFields = new Set(); completedMetrics = new Set(); failedFields = new Set(); failedMetrics = new Set(); cohortCache = null; orderedCache = null; loading = true;
       loaded = 0; analysed = 0; analysisDone = false; analysisError = ""; actualDate = null; render();
       let asOf;
@@ -396,6 +641,7 @@
         timeContext = null;
       } catch (error) {
         if (signal.aborted || version !== generation) return;
+        if (held) { loading = false; switchError = "无法取得统一日历与截至时刻：" + error.message; render(); return; }
         analysisDone = true; loading = false; analysisError = "无法取得统一日历与截至时刻：" + error.message;
         failedFields = new Set(["windows", "streak"]); failedMetrics = new Set(registry.map(metric => metric.id));
         for (const stock of instruments) quotes.set(stock.key, { missing: {}, error: analysisError, analysisError });
@@ -425,10 +671,13 @@
       }
       await Promise.all([worker(), worker(), analyse(version, signal, asOf)]);
       if (!active || version !== generation) return;
-      loading = false;
+      loading = false; held = null; switchError = ""; cohortCache = null; orderedCache = null;
       // Columns may have changed after fast analysis finished while quotes were still pending.
       await analyse(version, signal, asOf);
-      if (active && version === generation && revealSelected) { page = Math.floor(Math.max(0, ordered().findIndex(stock => stock.key === selectedKey)) / 100); render(); }
+      if (!active || version !== generation) return;
+      if (revealSelected) { page = Math.floor(Math.max(0, ordered().findIndex(stock => stock.key === selectedKey)) / 100); }
+      render();
+      schedulePrewarm();
     }
     function syncScope() {
       if (!active) return;
@@ -440,6 +689,7 @@
       load(false, initial); onSelect(selectedKey); onSave();
     }
     function updateColumns() {
+      stopPrewarm();
       buildColumns(); renderTools(); render();
       resumeData();
     }
@@ -449,7 +699,14 @@
       if (!controller || controller.signal.aborted) controller = new AbortController();
       analyse(generation, controller.signal, cutoff);
     }
-    function setDate(value) { date = value || "latest"; page = 0; onSave(); if (active) load(); }
+    function setDate(value) {
+      const next = value || "latest";
+      if (next === date) return;
+      const caption = dateCaption();
+      prewarmDirection = next === "latest" || next > (actualDate || date) ? 1 : -1;
+      date = next; page = 0; onSave();
+      if (active) load(false, false, caption);
+    }
     function stepDate(delta) {
       if (!calendar.length) return;
       if (date === "latest") {
@@ -462,6 +719,11 @@
     }
     function moveColumn(key, target) {
       if (!target || key === target || fixed.includes(key) !== fixed.includes(target)) return;
+      if (headerLayout() !== "custom") {
+        const current = columnOrder();
+        prefs().headerLayout = "custom";
+        prefs().order = current;
+      }
       const order = [...new Set([...(prefs().order || []), ...available().map(col => col.key)])], from = order.indexOf(key), to = order.indexOf(target);
       if (from < 0 || to < 0) return;
       order.splice(from, 1); order.splice(to, 0, key); prefs().order = order; render(); onSave();
@@ -491,6 +753,30 @@
     $("[data-quote-latest]").addEventListener("click", () => setDate("latest"));
     $("[data-quote-adjust]").addEventListener("change", event => { onAdjustment(event.target.value); signature = null; syncScope(); });
     $("[data-quote-view]").addEventListener("change", event => { view = event.target.value; page = 0; onSave(); updateColumns(); });
+    for (const button of root.querySelectorAll("[data-quote-view-choice]")) button.addEventListener("click", () => {
+      const next = button.dataset.quoteViewChoice; if (next === view) return;
+      const select = $("[data-quote-view]"); select.value = next; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    $("[data-quote-header-order]").addEventListener("click", event => {
+      const layout = event.target.closest("[data-quote-header-layout]")?.dataset.quoteHeaderLayout;
+      if (!layout || layout === headerLayout()) return;
+      if (layout === "custom" && !prefs().order) prefs().order = columnOrder();
+      prefs().headerLayout = layout;
+      page = 0; onSave(); updateColumns();
+    });
+    const toggleQuotePanel = (buttonName, panel) => {
+      const button = $(buttonName), node = $(panel), show = node.hidden;
+      node.hidden = !show; button.setAttribute("aria-expanded", String(show));
+    };
+    $("[data-quote-columns-toggle]").addEventListener("click", () => toggleQuotePanel("[data-quote-columns-toggle]", "#quote-columns-panel"));
+    $("[data-quote-metrics-toggle]").addEventListener("click", () => toggleQuotePanel("[data-quote-metrics-toggle]", "#quote-metrics-panel"));
+    $("[data-quote-note-toggle]").addEventListener("click", () => toggleQuotePanel("[data-quote-note-toggle]", "#quote-note"));
+    $("[data-quote-summary-toggle]").addEventListener("click", () => { showColumnSummary = !showColumnSummary; render(); });
+    if (typeof window.matchMedia === "function") {
+      const media = window.matchMedia("(max-width: 760px)");
+      const onNarrow = () => { if (active) render(); };
+      if (media.addEventListener) media.addEventListener("change", onNarrow); else media.addListener?.(onNarrow);
+    }
     $("[data-quote-metric-search]").addEventListener("input", renderTools);
     $("[data-quote-filter-add]").addEventListener("click", () => openFilter());
     $("[data-quote-filter-close]").addEventListener("click", closeFilter);
@@ -509,7 +795,7 @@
     $("[data-quote-order]").addEventListener("click", () => { prefs().sort = { key: "order", direction: 1 }; page = 0; render(); onSave(); });
     $("[data-quote-prev]").addEventListener("click", () => { page--; render(); }); $("[data-quote-next]").addEventListener("click", () => { page++; render(); });
     return { syncScope, select, focus, stepDate, latest: () => setDate("latest"), getDate: () => date === "latest" ? null : actualDate || date,
-      refresh: () => load(true, true), getSelected: () => cohort().pending ? null : selectedKey, getQuote: key => quotes.get(key),
+      refresh: () => load(true, true), getSelected: () => cohort().pending ? null : selectedKey, getQuote: key => shownQuotes().get(key),
       capture: () => ({ selectedKey, sort: active ? prefs().sort : preferences[view]?.sort || saved?.sort || { key: "order", direction: 1 }, date, view, metricIds, views: preferences, filters }),
       activate(value) { active = value; if (value) { syncScope(); resumeData(); } else cancel(); },
       step(delta) { const rows = ordered(), index = rows.findIndex(row => row.key === selectedKey), row = rows[Math.max(0, Math.min(rows.length - 1, index + delta))]; if (row) select(row.key); }

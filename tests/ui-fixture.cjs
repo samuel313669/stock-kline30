@@ -4,6 +4,7 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const indicators = require('../chart-indicators.js');
 const indicatorParameters = require('../indicator-parameters.js');
+const { baselineResult } = require('./baseline-stats-fixture.cjs');
 // Preserve the old single-volume fixture; multi-pane tests provide explicit v4 settings.
 const legacyChartDefaults = () => {
   const { subPanes, activeSubPane, ...settings } = indicators.defaults();
@@ -116,6 +117,7 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     }
     else if (route === '/api/stock-events/jobs') value = { id: 'events-' + body.key, key: body.key, status: 'complete',
       events: [], processed: 0, total: 0, coverageComplete: true, lastUpdated: null };
+    else if (route === '/api/stock-comparison/baseline-stats') value = baselineResult(body);
     else if (route === '/api/stock-comparison/recent') value = comparisonRecentResult(body);
     else if (/\/strategy-context$/.test(route)) {
       const query = new URL(url, window.location.href).searchParams, anchor = query.get('anchorDate');

@@ -40,10 +40,12 @@ test('title metrics follow hovering, pinned and keyboard cursors, window changes
   const metrics = $('.candle-metrics'), latest = $('.latest').textContent;
   assert.equal(metrics.closest('header').className, 'stock-heading');
   assert.equal(metrics.dataset.candleAt, dates.at(-1) + ' 15:00');
+  assert.equal($('[data-candle-cursor-date] b').textContent, dates.at(-1) + ' 15:00');
   assert.deepEqual(values($), ['+11.00%', '+6.00%', '7.00%', '+14.00%', '+7.00%']);
   const reads = ui.requests.filter(req => /^\/api\/stocks\/\d{6}$/.test(req.route)).length;
   point(ui, 0);
   assert.equal(metrics.dataset.candleAt, dates[0] + ' 10:00');
+  assert.equal($('[data-candle-cursor-date] b').textContent, dates[0] + ' 10:00');
   assert.deepEqual(values($), ['+2.00%', '-1.00%', '7.00%', '+5.00%', '-2.00%']);
   assert.deepEqual(keys.map(key => $(`[data-candle-metric="${key}"]`).className), ['up', 'down', 'flat', 'up', 'down']);
   assert.match(metrics.title, new RegExp(dates[0] + ' 10:00'));
@@ -69,6 +71,7 @@ test('title metrics follow hovering, pinned and keyboard cursors, window changes
   await waitFor(() => metrics.dataset.candleAt === dates[0] + ' 14:30');
   $('.hide-all').click();
   await waitFor(() => metrics.dataset.candleAt === '');
+  assert.equal($('[data-candle-cursor-date] b').textContent, '—');
   assert.deepEqual(values($), keys.map(() => '—'));
   assert.match(metrics.title, /没有可见K线/);
   $('.show-all').click(); await waitFor(() => metrics.dataset.candleAt === dates[0] + ' 15:00');

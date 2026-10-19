@@ -59,7 +59,7 @@ test('fields revealed after analysis completes while quotes are pending are stil
   const pending = deferred();
   const ui = setup(t, { count: 1, saved: { view: 'windows' },
     intercept: req => req.route === '/api/quotes/query' ? pending.promise : undefined,
-    analysisValues: () => ({ windows: { 3: { changePct: 4 } }, streak: { direction: '连涨', days: 2 } }) });
+    analysisValues: () => ({ windows: { 3: { changePct: 4 } }, streak: { direction: '连涨', days: 2 }, streakPrev: { direction: '连跌', days: 3, flatContinuation: false } }) });
   ui.activate(); await waitFor(() => ui.summary('w3:changePct')?.textContent === '4.00%');
   ui.change('[data-quote-view]', 'streak');
   pending.resolve({ rows: [quote('000001', { latest: 10 })] });
@@ -67,6 +67,9 @@ test('fields revealed after analysis completes while quotes are pending are stil
   await ui.settled();
   assert.equal(ui.$('[data-field="streak:direction"]').textContent, '连涨');
   assert.equal(ui.$('[data-field="streak:days"]').textContent, '2');
+  assert.equal(ui.$('[data-field="streak:prev:direction"]').textContent, '连跌');
+  assert.equal(ui.$('[data-field="streak:prev:days"]').textContent, '3');
+  assert.equal(ui.$('[data-field="streak:prev:flatContinuation"]').textContent, '否');
   assert.equal(ui.requests.filter(req => req.route === '/api/quotes/query').length, 1);
 });
 
@@ -88,4 +91,21 @@ test('rapid date changes abort both parallel requests and ignore both late respo
   assert.equal(ui.summary('changePct').textContent, '2.00%');
   assert.equal(ui.summary('w3:changePct').textContent, '3.00%');
   assert.match(ui.$('[data-quote-date-label]').textContent, /2026-10-15/);
+});
+
+test('analysis reads 1000 rows per page and preserves complete-list summaries and ordering', async t => {
+  const ui = setup(t, { count: 2001, saved: { view: 'windows' },
+    analysisValues: key => ({ windows: { 3: { changePct: Number(key) } } }) });
+  ui.activate(); await ui.settled();
+  const pages = ui.requests.filter(req => req.route.includes('/results?'));
+  assert.deepEqual(pages.map(req => Number(new URL(req.route, 'http://localhost').searchParams.get('offset'))), [0, 1000, 2000]);
+  assert.ok(pages.every(req => new URL(req.route, 'http://localhost').searchParams.get('limit') === '1000'));
+  assert.equal(ui.summary('w3:changePct').textContent, '1001.00%');
+  assert.equal(ui.root.querySelectorAll('[data-quote-key]').length, 100);
+  assert.equal(ui.$('[data-quote-sort="w3:changePct"]').disabled, false);
+  ui.$('[data-quote-sort="w3:changePct"]').click();
+  assert.equal(ui.$('[data-quote-key]').dataset.quoteKey, '000001');
+  ui.$('[data-quote-sort="w3:changePct"]').click();
+  assert.equal(ui.$('[data-quote-key]').dataset.quoteKey, '002001');
+  assert.equal(ui.requests.filter(req => req.route === '/api/quotes/query').length, 7);
 });

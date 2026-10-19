@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { baselineResult } = require('./baseline-stats-fixture.cjs');
 const { fs, path, JSDOM, project, setup, waitFor, allTimeframesFixture, comparisonRecentResult, jsonResponse, dates, stocks, savedPreferences, referenceFixture, year } = require('./ui-fixture.cjs');
 
 function canvasStub(window) {
@@ -8,16 +9,35 @@ function canvasStub(window) {
 }
 
 function comparisonResult(body, failKey = null) {
-  return { series: body.codes.filter(key => key !== failKey).map((key, stockIndex) => ({ key,
-    segments: [body.timeline.map((_, i) => [i, i === 0 ? 0 : (i + stockIndex) / 10])],
-    count: body.timeline.length, missing: 0, lastAt: body.timeline.at(-1),
-    lastPct: (body.timeline.length - 1 + stockIndex) / 10, sampled: false, meta: {} })),
-    issues: body.codes.filter(key => key === failKey).map(key => ({ key, reason: '缺少统一起点收盘行情。' })) };
+  const anchor = body.baselineAt || body.timeline[0];
+  const anchorIndex = body.timeline.indexOf(anchor);
+  const origin = anchorIndex < 0 ? 0 : anchorIndex;
+  return { baselineAt: anchor, series: body.codes.filter(key => key !== failKey).map((key, stockIndex) => {
+    const values = body.timeline.map((_, i) => i === anchorIndex ? 0 : (i - origin + stockIndex) / 10);
+    return { key, segments: [body.timeline.map((_, i) => [i, values[i]])], count: body.timeline.length, missing: 0,
+      lastAt: body.timeline.at(-1), lastPct: values.at(-1), sampled: false, meta: {} };
+  }), issues: body.codes.filter(key => key === failKey).map(key => ({ key, reason: '缺少统一起点收盘行情。' })) };
 }
 
 function comparisonFixture(req) {
   return req.route === '/api/stock-comparison/query' ? jsonResponse(comparisonResult(req.body)) : allTimeframesFixture(req);
 }
+
+test('comparison click loads a reference chart when none is open and starts the comparison', async t => {
+  const ui = setup(t, comparisonFixture, null, { 'kline30.favorites.v1': '["000002","000001"]' }), { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  $('[data-view="quotes"]').click();
+  await waitFor(() => window.document.body.dataset.workspaceView === 'quotes');
+  $('.stock-view').remove();
+  assert.equal($('.stock-view'), null);
+  const before = ui.requests.length;
+  $('[data-view="comparison"]').click();
+  await waitFor(() => $('#stock-comparison').dataset.processed === '2' && $('#app').getAttribute('aria-busy') === 'false');
+  assert.equal(window.document.body.dataset.workspaceView, 'comparison');
+  assert.ok($('.stock-view'));
+  assert.ok(ui.requests.slice(before).some(req => req.route === '/api/stock-comparison/query' && req.body.codes.length === 2 && req.body.timeline.length >= 1));
+  assert.deepEqual(ui.errors, []);
+});
 
 test('comparison preserves its anchor while highlighting and opens the selected stock in analysis', async t => {
   const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
@@ -130,6 +150,7 @@ function isolated(t, count, intercept, options = {}) {
   t.after(() => dom.window.close()); const { window } = dom; canvasStub(window);
   window.ResizeObserver = class { observe() {} disconnect() {} };
   window.Element.prototype.getBoundingClientRect = () => ({ width: 1100, height: 420, left: 0, top: 0 });
+  window.eval(fs.readFileSync(path.join(project, 'comparison-baseline-stats.js'), 'utf8'));
   window.eval(fs.readFileSync(path.join(project, 'stock-comparison.js'), 'utf8'));
   let rows = Array.from({ length: count }, (_, i) => ({ key: String(i).padStart(6, '0'), code: String(i).padStart(6, '0') + '.SH', name: '股票' + i }));
   const root = window.document.getElementById('comparison'), requests = [];
@@ -471,7 +492,10 @@ test('reference markers retain independent styles and show cursor details withou
   assert.equal(industryRoot.textContent, '行');
   assert.equal(industryRoot.getAttribute('fill'), $('.comparison-markers [data-comparison-marker-kind="industry"]').getAttribute('stroke'));
   assert.equal(Number(industryRoot.getAttribute('y')), Number(root.getAttribute('y')) - 14);
-  assert.equal($('#tool-tab-references').disabled, false);
+  assert.equal($('#tool-tab-references').hidden, false);
+  assert.equal($('#tool-tab-backgrounds').hidden, true);
+  assert.equal($('#tool-tab-colors').hidden, true);
+  assert.equal($('#tool-tab-sub-indicators').hidden, true);
   $('[data-comparison-markers]').click();
   assert.equal($('#chart-reference-markers').hidden, false); assert.equal($('#tool-tab-information').disabled, false);
   const requests = () => ui.requests.filter(req => req.route === '/api/stock-comparison/query').length;
@@ -1092,4 +1116,124 @@ test('period information keeps genuinely missing reference dates and incomplete 
   ui.root.querySelector('.comparison-focus').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
   await waitFor(() => info('at').includes('2026-01-15'));
   for (const field of ['ohlc', 'change', 'volume', 'amount']) assert.equal(info(field), '该时点无行情');
+});
+
+test('fixed baseline date rebases inside or outside the window and does not fall back when unresolved', async t => {
+  const days = ['2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08', '2026-01-09'];
+  const full = days.flatMap(day => [day + ' 10:00', day + ' 15:00']);
+  let range = { startIndex: 0, count: 2, total: days.length };
+  const ui = isolated(t, 1, options => comparisonResult(options.body), {
+    initialBaselineDate: '2026-01-08', getChartWindow: () => range,
+    onChartWindowChange: start => { range = { ...range, startIndex: start }; ui.context.timeline = full.filter(at => days.slice(start, start + range.count).includes(at.slice(0, 10))); }
+  });
+  ui.context.period = 'day'; ui.context.dates = days; ui.context.fullTimeline = days.map(day => day + ' 15:00');
+  ui.context.timeline = days.slice(0, 2).map(day => day + ' 15:00');
+  ui.module.activate(true);
+  await waitFor(() => ui.root.dataset.drawn === '1');
+  assert.equal(ui.requests.at(-1).body.baselineAt, '2026-01-08 15:00');
+  assert.equal(ui.root.querySelector('[data-comparison-baseline-line]'), null);
+  assert.match(ui.root.querySelector('[data-comparison-baseline]').textContent, /当前窗口外/);
+  ui.root.querySelector('[data-comparison-baseline-locate]').click();
+  await waitFor(() => ui.requests.at(-1).body.timeline.includes('2026-01-08 15:00') && ui.root.dataset.drawn === '1');
+  assert.equal(ui.requests.at(-1).body.baselineAt, '2026-01-08 15:00');
+  const line = ui.root.querySelector('[data-comparison-baseline-line]');
+  assert.equal(line.dataset.baselineAt, '2026-01-08 15:00');
+  assert.equal(line.getAttribute('stroke-dasharray'), null);
+  const anchorIndex = ui.context.timeline.indexOf('2026-01-08 15:00');
+  const start = (0 - anchorIndex) / 10, end = (ui.context.timeline.length - 1 - anchorIndex) / 10;
+  assert.ok(Math.abs(ui.module.getRanking('000000').value - ((end / 100 + 1) / (start / 100 + 1) - 1) * 100) < 1e-9);
+  assert.notEqual(ui.module.getRanking('000000').value, end);
+  ui.context.period = '30'; ui.context.fullTimeline = full; ui.context.timeline = full.slice(0, 4); ui.module.contextChanged();
+  await waitFor(() => ui.requests.at(-1).body.baselineAt === '2026-01-08 15:00' && ui.requests.at(-1).body.period === '30');
+  ui.context.period = 'week'; ui.context.periodStarts = { '2026-01-09': '2026-01-05' };
+  ui.context.fullTimeline = ['2026-01-09 15:00']; ui.context.timeline = ['2026-01-09 15:00']; ui.module.contextChanged();
+  await waitFor(() => ui.requests.at(-1).body.baselineAt === '2026-01-09 15:00');
+  const before = ui.requests.length;
+  ui.root.querySelector('[data-comparison-baseline-date]').value = '2020-01-02';
+  ui.root.querySelector('[data-comparison-baseline-date]').dispatchEvent(new ui.window.Event('change', { bubbles: true }));
+  await waitFor(() => ui.root.querySelector('[data-comparison-baseline]').textContent.includes('未按窗口起点代替'));
+  assert.equal(ui.requests.length, before);
+  assert.equal(ui.root.dataset.baseline, '');
+  ui.root.querySelector('[data-comparison-baseline-clear]').click();
+  await waitFor(() => ui.root.dataset.drawn === '1' && !Object.hasOwn(ui.requests.at(-1).body, 'baselineAt'));
+});
+
+test('dragging the zero-axis line chooses that candle date and keeps a solid line', async t => {
+  const days = ['2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08', '2026-01-09'];
+  const ui = isolated(t, 1, options => comparisonResult(options.body), { initialBaselineDate: '2026-01-08' });
+  ui.context.period = 'day'; ui.context.dates = days; ui.context.fullTimeline = days.map(day => day + ' 15:00');
+  ui.context.timeline = days.map(day => day + ' 15:00');
+  ui.module.activate(true);
+  await waitFor(() => ui.root.querySelector('[data-comparison-baseline-line]')?.dataset.baselineAt === '2026-01-08 15:00');
+  const line = ui.root.querySelector('[data-comparison-baseline-line]');
+  const originX = Number(line.getAttribute('x1')), canvas = ui.root.querySelector('.comparison-focus');
+  const targetX = originX > 550 ? 90 : 1000;
+  pointer(ui.window, canvas, 'pointerdown', originX, 80);
+  pointer(ui.window, canvas, 'pointermove', targetX, 80);
+  pointer(ui.window, canvas, 'pointerup', targetX, 80);
+  await waitFor(() => ui.root.querySelector('[data-comparison-baseline-date]').value !== '2026-01-08');
+  const chosen = ui.root.querySelector('[data-comparison-baseline-date]').value;
+  assert.ok(days.includes(chosen));
+  await waitFor(() => ui.root.querySelector('[data-comparison-baseline-line]')?.dataset.baselineAt === chosen + ' 15:00');
+  assert.equal(ui.root.querySelector('[data-comparison-baseline-line]').getAttribute('stroke-dasharray'), null);
+});
+
+test('selected stock uses the shared interval API for all thirteen zero-axis positions', async t => {
+  const ui = isolated(t, 1, options => options.body.timeline ? comparisonResult(options.body) : baselineResult(options.body), {
+    initialBaselineDate: dates[1], informationRoot: true
+  });
+  ui.module.activate(true);
+  const span = ui.root.querySelector('[data-comparison-baseline-span]');
+  await waitFor(() => span.querySelector('[data-baseline-offset="0"]')?.textContent.includes('0.00%'));
+  assert.equal(span.hidden, false);
+  assert.match(span.textContent, /股票0/);
+  assert.match(span.textContent, new RegExp('0轴前后区间涨跌幅 · 实际统计日期 ' + dates[1]));
+  assert.equal(span.querySelectorAll('[data-baseline-offset]').length, 13);
+  assert.equal(span.querySelector('[data-baseline-offset="-20"]').textContent, '前20日 +20.00%');
+  assert.equal(span.querySelector('[data-baseline-offset="20"]').textContent, '后20日 +25.00%');
+  await waitFor(() => span.getAttribute('aria-busy') === 'false');
+  assert.equal(span.querySelector('[data-baseline-offset="-30"]').textContent, '前30日 +20.00%');
+  assert.equal(span.querySelector('[data-baseline-offset="40"]').textContent, '后40日 +25.00%');
+  assert.match(span.querySelector('[data-baseline-offset="-20"]').title, /→.*区间收益 \+20.00%/);
+  ui.root.querySelector('[data-comparison-baseline-clear]').click();
+  await waitFor(() => span.hidden);
+});
+
+test('chosen zero-axis date is restored from preferences and research schemes', async t => {
+  const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  $('[data-view="comparison"]').click();
+  await waitFor(() => $('#stock-comparison').dataset.participating === '2');
+  $('[data-comparison-period="day"]').click();
+  await waitFor(() => ui.requests.some(req => req.route === '/api/stock-comparison/query' && req.body.period === 'day' && req.body.maxPoints === 800)
+    && $('#stock-comparison').getAttribute('aria-busy') === 'false');
+  const timeline = ui.requests.filter(req => req.route === '/api/stock-comparison/query' && req.body.period === 'day' && req.body.maxPoints === 800).at(-1).body.timeline;
+  const date = timeline[Math.floor((timeline.length - 1) / 2)].slice(0, 10);
+  const input = $('[data-comparison-baseline-date]');
+  input.value = date; input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => ui.requests.some(req => req.body.baselineAt === date + ' 15:00') && $('[data-comparison-baseline-line]')?.dataset.baselineAt === date + ' 15:00');
+  assert.equal($('[data-comparison-baseline-line]').getAttribute('stroke-dasharray'), null);
+  $('[data-view="chart"]').click();
+  await waitFor(() => $('[data-comparison-baseline]')?.dataset.comparisonBaseline.startsWith(date));
+  assert.equal($('[data-comparison-baseline]').getAttribute('stroke-dasharray'), null);
+  assert.equal($('[data-comparison-baseline]').getAttribute('y1'), '24');
+  assert.equal(Number($('[data-comparison-baseline]').getAttribute('y2')), 24 + Number($('.chart-svg').dataset.priceHeight));
+  const span = $('[data-chart-baseline-span]');
+  assert.equal(span.hidden, false);
+  assert.match(span.textContent, /股票甲/);
+  await waitFor(() => span.querySelector('[data-baseline-offset="0"]')?.textContent.includes('0.00%'));
+  $('[data-view="comparison"]').click();
+  await waitFor(() => $('#stock-comparison').getAttribute('aria-busy') === 'false' && $('[data-comparison-baseline-date]').value === date);
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.page-preferences.v1')).comparisonBaselineDate === date);
+  const restored = setup(t, comparisonFixture, null, savedPreferences(ui)); canvasStub(restored.window);
+  await waitFor(() => restored.$('[data-comparison-baseline-date]').value === date && restored.$('#stock-comparison').dataset.baseline === date + ' 15:00');
+  restored.$('.scheme-name').value = '固定0轴'; restored.$('.scheme-save').click();
+  await waitFor(() => restored.$('.scheme-list option[value]'));
+  assert.equal(JSON.parse(restored.window.localStorage.getItem('kline30.research-schemes.v1'))[0].settings.comparisonBaselineDate, date);
+  restored.$('[data-comparison-baseline-clear]').click();
+  await waitFor(() => restored.$('#stock-comparison').dataset.baseline === '' && restored.$('#stock-comparison').getAttribute('aria-busy') === 'false');
+  restored.$('.scheme-restore').click();
+  await waitFor(() => restored.$('.scheme-status').textContent.includes('已恢复') && restored.$('[data-comparison-baseline-date]').value === date
+    && restored.$('#stock-comparison').dataset.baseline === date + ' 15:00');
+  assert.deepEqual(restored.errors, []);
 });

@@ -103,6 +103,55 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual(self.query()[0]["latest"], 13)
         self.assertEqual(self.query()[0]["asOf"], "2026-01-05T09:40:00+08:00")
 
+    def test_latest_date_matches_full_quotes_with_duplicates_invalid_prices_and_cutoffs(self):
+        import random
+        rng = random.Random(4319)
+        days = ["2025-12-30", "2025-12-31", "2026-01-05", "2026-01-06"]
+        clocks = [dt.datetime.fromisoformat(value + "+08:00") for value in
+                  ("2025-12-29T16:00", "2026-01-05T09:34", "2026-01-05T09:35", "2026-01-05T10:00",
+                   "2026-01-05T14:59", "2026-01-05T15:00", "2026-01-06T10:00", "2026-03-01T16:00")]
+        for sample in range(24):
+            daily_rows = [daily(rng.choice(days + ["2026-02-30"]), close=rng.choice([100, 1000, 1200])) for _ in range(12)]
+            minute_rows = []
+            for _ in range(30):
+                row = list(struct.unpack("<HHfffffII", minute(rng.choice(days), rng.choice([575, 580, 600, 900, 901]))))
+                if rng.random() < .4:
+                    row[rng.choice([2, 3, 4, 5])] = rng.choice([0, -1, float("inf"), float("nan")])
+                minute_rows.append(struct.pack("<HHfffffII", *row))
+            self.write("lday", "000001", b"".join(daily_rows))
+            self.write("fzline", "000001", b"".join(minute_rows))
+            for clock in clocks:
+                full = Quotes(self.provider, factor_path=self.path)
+                try:
+                    expected = full._raw(self.stocks[0], clock, True)["date"]
+                except DataError:
+                    expected = None
+                actual = self.quotes.latest_date(self.stocks[0], clock)
+                self.assertEqual(actual[3], expected, (sample, clock))
+                self.assertLessEqual(actual[1], clock)
+                self.assertGreater(actual[2], clock)
+        self.provider.stock.assert_not_called()
+        self.provider.factors.assert_not_called()
+
+    def test_latest_date_shares_quote_snapshot_and_does_not_cache_read_failure(self):
+        self.write("fzline", "000001", minute("2026-01-05", 575))
+        row = self.query()[0]
+        with patch.object(self.quotes, "_read", side_effect=AssertionError("quote snapshot was reread")):
+            self.assertEqual(self.quotes.latest_date(self.stocks[0], self.clock)[3], row["date"])
+        self.quotes._raw_cache.clear()
+        reader = self.quotes._read
+
+        def failing(path, dtype):
+            if path.suffix == ".lc5":
+                raise OSError("temporary read failure")
+            return reader(path, dtype)
+
+        with patch.object(self.quotes, "_read", side_effect=failing):
+            snapshot = self.quotes.latest_date(self.stocks[0], self.clock)
+        self.assertEqual(snapshot[3], "2025-12-31")
+        self.assertEqual(snapshot[1], snapshot[2])
+        self.assertEqual(self.quotes.latest_date(self.stocks[0], self.clock)[3], "2026-01-05")
+
     def test_file_updates_refresh_and_partial_failure(self):
         self.clock = self.clock.replace(hour=16)
         self.assertEqual(self.query()[0]["latest"], 12)
@@ -129,6 +178,26 @@ class QuoteTests(unittest.TestCase):
         path.parent.mkdir()
         path.write_text(json.dumps({"source": "Tushare", "date": "2026-01-05", "fetchedAt": "2026-01-07T00:00:00+08:00", "factors": {"000001.SZ": 10}}), encoding="utf-8")
         self.assertEqual(self.query()[0]["previousClose"], 1)
+
+    def test_dense_and_sparse_factor_queries_exclude_unrequested_dates_and_keep_priority(self):
+        start = dt.date(2025, 1, 1)
+        days = [(start + dt.timedelta(days=i)).isoformat() for i in range(80)]
+        sparse = [(start + dt.timedelta(days=i * 100)).isoformat() for i in range(40)]
+        needs = {"000001.SZ": set(days[::2]), "000002.SZ": set(sparse)}
+        self.factors(**{day: 3 for day in days})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("CREATE TABLE factors(code,date,value,fetched,PRIMARY KEY(code,date))")
+            db.executemany("INSERT INTO factors VALUES (?,?,?,?)", [
+                ("000001.SZ", day, 2, "2026-01-05T18:00:00+08:00") for day in days])
+            db.executemany("INSERT INTO factors VALUES (?,?,?,?)", [
+                ("000002.SZ", day, -1 if i == 1 else 4, "2026-01-05T18:00:00+08:00") for i, day in enumerate(sparse)])
+            db.execute("INSERT INTO factors VALUES (?,?,?,?)", ("000002.SZ", days[1], 99, "2026-01-06T18:00:00+08:00"))
+        result = self.quotes._factors(needs)
+        expected = {("000001.SZ", day): 2 for day in days[::2]}
+        expected.update({("000002.SZ", day): 4 for i, day in enumerate(sparse) if i != 1})
+        self.assertEqual(result, expected)
+        self.factors(fetched="2026-01-06T18:00:00+08:00", **{day: 3 for day in days})
+        self.assertEqual(self.quotes._factors(needs)[("000001.SZ", days[0])], 3)
 
     def test_raw_index_needs_no_factors(self):
         self.clock = self.clock.replace(hour=16)
@@ -164,6 +233,92 @@ class QuoteTests(unittest.TestCase):
         self.write("fzline", "000001", minute("2025-12-31", 900, 10) + minute("2026-01-05", 575, 11))
         self.factors(**{"2025-12-31": 1, "2026-01-05": 1})
         self.assertEqual(self.query()[0]["previousClose"], 10)
+
+    def test_minute_close_between_daily_dates_supplies_previous_close(self):
+        self.clock = self.clock.replace(hour=16)
+        self.write("lday", "000001", daily("2025-12-29", 800) + daily("2025-12-30", 900) + daily("2026-01-05", 1200))
+        self.write("fzline", "000001", minute("2026-01-05", 900, 99) + minute("2025-12-31", 900, 10)
+                   + minute("2025-12-30", 900, 88))
+        self.factors(**{"2025-12-31": 1, "2026-01-05": 1})
+        row = self.query()[0]
+        self.assertEqual((row["source"], row["latest"], row["previousDate"], row["previousClose"]),
+                         ("daily", 12, "2025-12-31", 10))
+
+    def test_duplicate_daily_dates_keep_older_minute_previous_close(self):
+        self.clock = self.clock.replace(hour=16)
+        self.write("lday", "000001", daily("2026-01-05", 1100) * 2 + daily("2026-01-05", 1200))
+        self.write("fzline", "000001", minute("2025-12-31", 900, 10) + minute("2026-01-05", 900, 99))
+        self.factors(**{"2025-12-31": 1, "2026-01-05": 1})
+        row = self.query()[0]
+        self.assertEqual((row["latest"], row["previousClose"]), (12, 10))
+
+    def test_newer_intraday_quote_uses_latest_daily_close_as_previous(self):
+        self.clock = self.clock.replace(day=6)
+        self.write("fzline", "000001", minute("2025-12-31", 900, 99) + minute("2026-01-05", 900, 88)
+                   + minute("2026-01-06", 575, 13))
+        self.factors(**{"2026-01-05": 1, "2026-01-06": 1})
+        row = self.query()[0]
+        self.assertEqual((row["source"], row["latest"], row["previousDate"], row["previousClose"]),
+                         ("minute", 13, "2026-01-05", 12))
+
+    def test_daily_preference_preserves_corrupt_minute_file_warning(self):
+        self.clock = self.clock.replace(hour=16)
+        self.write("fzline", "000001", minute("2026-01-05", 900) + b"partial")
+        row = self.query()[0]
+        self.assertEqual((row["source"], row["latest"]), ("daily", 12))
+        self.assertIn("不完整", row["warnings"][0])
+
+    def test_unsorted_duplicate_minute_slots_use_last_record_and_wide_volume(self):
+        self.write("fzline", "000001", minute("2026-01-05", 580, 12, 4294967295)
+                   + minute("2026-01-05", 575, 11, 4294967295) + minute("2026-01-05", 580, 13, 4294967295))
+        row = self.query()[0]
+        self.assertEqual((row["latest"], row["open"], row["high"], row["low"], row["volume"], row["amount"]),
+                         (13, 11, 14, 10, 8589934590, 2000))
+        self.write("fzline", "000001", minute("2026-01-05", 575, 11) + minute("2026-01-05", 580, 12)
+                   + minute("2026-01-05", 580, float("nan")) + minute("2026-01-05", 585, 13))
+        row = self.query()[0]
+        self.assertEqual(row["latest"], 13)
+        self.assertIsNone(row["volume"])
+        self.assertIn("缺段", row["missing"]["volume"])
+
+    def test_invalid_amount_preserves_prices_and_invalid_dates_are_skipped(self):
+        self.write("fzline", "000001", minute("2026-01-05", 575, 11, amount=float("inf")))
+        row = self.query()[0]
+        self.assertEqual((row["latest"], row["volume"]), (11, 100))
+        self.assertIsNone(row["amount"])
+        self.clock = self.clock.replace(hour=16)
+        invalid = struct.pack("<IIIIIfII", 20251301, 1000, 1100, 900, 1000, 1000, 100, 0)
+        self.write("lday", "000001", daily("2025-12-31") + invalid + daily("2026-01-05", amount=-1))
+        row = self.query()[0]
+        self.assertEqual((row["date"], row["source"], row["latest"]), ("2026-01-05", "daily", 10))
+        self.assertIsNone(row["amount"])
+
+    def test_minute_summary_reuses_covered_file_and_invalidates_on_change(self):
+        path = self.write("fzline", "000001", minute("2026-01-05", 900, 99))
+        self.query()  # The daily close and the last minute slot are still in the future.
+        self.clock = self.clock.replace(hour=16)
+        original_read = self.quotes._read
+        with patch.object(self.quotes, "_read", wraps=original_read) as read:
+            self.assertEqual(self.query()[0]["source"], "daily")
+            self.assertEqual([call.args[0].suffix for call in read.call_args_list], [".day"])
+            read.reset_mock()
+            self.query(refresh=True)
+            self.assertEqual([call.args[0].suffix for call in read.call_args_list], [".day", ".lc5"])
+        path.write_bytes(path.read_bytes() + b"partial")
+        row = self.query()[0]
+        self.assertIn("不完整", row["warnings"][0])
+
+    def test_minute_summary_keeps_uncovered_previous_day_and_backward_cutoffs(self):
+        self.clock = self.clock.replace(hour=16)
+        self.write("lday", "000001", daily("2025-12-29") + daily("2026-01-05", 1200))
+        self.write("fzline", "000001", minute("2025-12-31", 900, 10) + minute("2026-01-05", 575, 11))
+        self.factors(**{"2025-12-31": 1, "2026-01-05": 1})
+        self.assertEqual(self.query()[0]["previousDate"], "2025-12-31")
+        self.clock = self.clock.replace(day=6)
+        self.assertEqual(self.query()[0]["previousDate"], "2025-12-31")
+        self.clock = self.clock.replace(day=5, hour=10)
+        row = self.query()[0]
+        self.assertEqual((row["source"], row["latest"], row["previousDate"]), ("minute", 11, "2025-12-31"))
 
     def test_validation_and_invalid_factors(self):
         for payload in ({"codes": None}, {"codes": [{}] * 6001}, {"codes": [], "refresh": 1}):

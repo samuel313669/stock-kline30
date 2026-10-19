@@ -145,8 +145,11 @@ test('manual navigation, hidden tabs, page exit and view changes pause playback'
   assert.equal(clock.timers.size, 0);
   $('[data-playback-toggle]').click(); $('[data-view="trading"]').click();
   assert.equal(clock.timers.size, 0);
-  $('[data-playback-toggle]').click(); clock.tick();
-  assert.equal($('[data-cursor-date]').dataset.cursorTime, '11:00');
+  assert.equal($('[data-cursor-date]').getAttribute('display'), 'none');
+  $('[data-playback-toggle]').click();
+  assert.equal($('[data-cursor-date]').dataset.cursorTime, '10:00');
+  clock.tick();
+  assert.equal($('[data-cursor-date]').dataset.cursorTime, '10:30');
   $('[data-view="statistics"]').click();
   assert.equal(clock.timers.size, 0);
   assert.deepEqual(ui.errors, []);
