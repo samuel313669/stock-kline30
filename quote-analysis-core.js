@@ -49,18 +49,20 @@
     return result;
   }
   const closeValid = bar => !!bar && Number.isFinite(bar.c) && bar.c > 0;
-  function range(bars, start, end) {
+  function range(bars, start, end, includeBody = false) {
     const baseline = bars[start - 1]?.c, slice = bars.slice(start, end + 1);
-    if (!(baseline > 0) || !Number.isFinite(baseline) || !slice.length) return null;
-    const changePct = slice.every(closeValid) ? (bars[end].c / baseline - 1) * 100 : null;
-    const pricePct = price => Number.isFinite(price) && price > 0 ? (price / baseline - 1) * 100 : null;
+    if (start < 0 || !slice.length) return null;
+    const baselineValid = Number.isFinite(baseline) && baseline > 0;
+    const bodyChangePct = includeBody ? chart.bodyChanges(slice, slice.length).at(-1) ?? null : null;
+    const changePct = baselineValid && slice.every(closeValid) ? (bars[end].c / baseline - 1) * 100 : null;
+    const pricePct = price => baselineValid && Number.isFinite(price) && price > 0 ? (price / baseline - 1) * 100 : null;
     const openPct = pricePct(slice[0].o);
     const highPct = slice.every(bar => Number.isFinite(bar.h) && bar.h > 0) ? pricePct(Math.max(...slice.map(bar => bar.h))) : null;
     const lowPct = slice.every(bar => Number.isFinite(bar.l) && bar.l > 0) ? pricePct(Math.min(...slice.map(bar => bar.l))) : null;
-    const amplitude = slice.every(bar => Number.isFinite(bar.h) && Number.isFinite(bar.l) && bar.l > 0 && bar.h >= bar.l)
+    const amplitude = baselineValid && slice.every(bar => Number.isFinite(bar.h) && Number.isFinite(bar.l) && bar.l > 0 && bar.h >= bar.l)
       ? (Math.max(...slice.map(bar => bar.h)) - Math.min(...slice.map(bar => bar.l))) / baseline * 100 : null;
-    if ([changePct, openPct, highPct, lowPct, amplitude].every(value => value === null)) return null;
-    return { start: bars[start].date, end: bars[end].date, changePct, openPct, highPct, lowPct, amplitude };
+    if ([changePct, bodyChangePct, openPct, highPct, lowPct, amplitude].every(value => value === null)) return null;
+    return { start: bars[start].date, end: bars[end].date, changePct, ...(includeBody ? { bodyChangePct } : {}), openPct, highPct, lowPct, amplitude };
   }
   function streak(bars, end = bars.length - 1) {
     if (end < 0) return null;
@@ -79,21 +81,22 @@
   function calculate({ bars = [], parameters = {}, metricIds = ["macd"], fields = ["windows", "streak", "indicators"], chipRows = [] }) {
     const description = catalog(parameters), end = bars.length - 1, missing = {}, result = { missing };
     const noteWindow = (key, value, label) => {
-      if (!value) missing["window:" + key] = label + "前收的行情／必要因子缺失；不向更早日期补齐。";
+      if (!value) missing["window:" + key] = label + "行情不足或必要开收盘价／因子缺失；不向更早日期补齐。";
       else {
-        for (const field of ["changePct", "amplitude"]) if (value[field] === null) missing[`window:${key}:${field}`] = "窗口所需的收盘／高低价缺失。";
-        if (value.openPct === null) missing[`window:${key}:openPct`] = "窗口首根开盘价缺失。";
-        if (value.highPct === null) missing[`window:${key}:highPct`] = "窗口最高价缺失。";
-        if (value.lowPct === null) missing[`window:${key}:lowPct`] = "窗口最低价缺失。";
+        for (const field of ["changePct", "amplitude"]) if (value[field] === null) missing[`window:${key}:${field}`] = "窗口所需的前收、收盘／高低价或必要因子缺失。";
+        if (value.bodyChangePct === null) missing[`window:${key}:bodyChangePct`] = "窗口首根开盘价、末根收盘价或必要因子缺失／无效。";
+        if (value.openPct === null) missing[`window:${key}:openPct`] = "窗口首根开盘价、前收或必要因子缺失。";
+        if (value.highPct === null) missing[`window:${key}:highPct`] = "窗口最高价、前收或必要因子缺失。";
+        if (value.lowPct === null) missing[`window:${key}:lowPct`] = "窗口最低价、前收或必要因子缺失。";
       }
     };
     if (fields.includes("windows")) {
       result.windows = {};
       for (const n of windows) {
-        result.windows[n] = end >= n ? range(bars, end - n + 1, end) : null;
+        result.windows[n] = end >= n - 1 ? range(bars, end - n + 1, end, true) : null;
         noteWindow(n, result.windows[n], "窗口或首日");
       }
-      result.windows.prev = end >= 2 ? range(bars, end - 1, end - 1) : null;
+      result.windows.prev = end >= 1 ? range(bars, end - 1, end - 1, true) : null;
       noteWindow("prev", result.windows.prev, "前一交易日或其");
     }
     if (fields.includes("streak")) {
@@ -142,7 +145,7 @@
     }
     return result;
   }
-  const api = { catalog, calculate, windows, range, streak };
+  const api = { catalog, calculate, windows, range, streak, compareBodyChange: chart.compareBodyChange, bodyChangeComparison: chart.bodyChangeComparison };
   globalThis.KlineQuoteAnalysis = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

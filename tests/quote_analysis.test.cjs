@@ -112,8 +112,9 @@ test('today and the previous session use the same one-day baseline without borro
   assert.equal(result.windows.prev.start, bars[end - 1].date);
   const two = analysis.calculate({ bars: bars.slice(0, 2), fields: ['windows'] });
   assert.ok(Number.isFinite(two.windows[1].changePct));
-  assert.equal(two.windows.prev, null);
-  assert.match(two.missing['window:prev'], /前一交易日/);
+  assert.equal(two.windows.prev.changePct, null);
+  assert.equal(two.windows.prev.bodyChangePct, 0);
+  assert.match(two.missing['window:prev:changePct'], /前收/);
 });
 
 test('a missing intraday high leaves close-based return and direction available with an amplitude reason', () => {

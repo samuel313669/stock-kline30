@@ -34,7 +34,7 @@ const group = (ui, id) => { ui.$('[data-category="industry"]').click(); change(u
 test('title follows the original list and Insert adds only to that list, persists and can be cleared', async t => {
   const ui = create(t); await ready(ui); group(ui, 'b');
   assert.equal(membership(ui), '不在当前列表');
-  change(ui, '#stock-search', 'gpj', 'input'); assert.deepEqual(keys(ui), ['000001']);
+  change(ui, '#stock-search', 'gpj', 'input'); assert.deepEqual(keys(ui), []);
   assert.equal(membership(ui), '不在当前列表');
   change(ui, '#stock-search', '', 'input'); assert.equal(press(ui), true);
   assert.deepEqual(keys(ui), ['000002', '000001']); assert.equal(membership(ui), '在当前列表');
@@ -68,7 +68,7 @@ test('Insert adds to the active favorite group once and respects editors, modifi
 test('comparison Insert uses the highlighted stock while the chart anchor and market list remain independent', async t => {
   const ui = create(t); await ready(ui); group(ui, 'a');
   ui.$('[data-view="comparison"]').click();
-  change(ui, '#stock-search', 'pfyh', 'input'); ui.$('.stock-nav[data-key="600000"]').click();
+  ui.$('#toggle-global-search').click(); change(ui, '#global-stock-search-input', 'pfyh', 'input'); ui.$('.global-stock-result[data-key="600000"]').click();
   await waitFor(() => ui.$('[data-comparison-name]').textContent === '浦发银行');
   assert.equal(ui.$('#stock-comparison [data-list-membership]').textContent, '不在当前列表');
   const anchor = ui.$('.stock-view'); assert.equal(press(ui, {}, ui.$('.comparison-focus')), true);

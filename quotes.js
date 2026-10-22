@@ -40,14 +40,15 @@
       filterType: numeric ? "number" : null, days: key.endsWith(":days") });
     function buildColumns() {
       registry = window.KlineQuoteAnalysis.catalog(getAnalysisContext().parameters).metrics;
-      const hints = { amplitude: "当日振幅", volume: "成交量（股）", amount: "成交额（元）", asOf: "截至时间" };
+      const hints = { bodyChangePct: "当日实体涨幅：（收盘价÷开盘价−1）×100%，不依赖昨收。" + window.KlineQuoteAnalysis.bodyChangeComparison.rule, amplitude: "当日振幅", volume: "成交量（股）", amount: "成交额（元）", asOf: "截至时间" };
       const units = { volume: "股", amount: "元" };
-      columns = [["order", "序号"], ["code", "代码"], ["name", "名称"], ["latest", "最新价"], ["changePct", "涨跌幅"], ["amplitude", "振幅"], ["change", "涨跌额"],
+      columns = [["order", "序号"], ["code", "代码"], ["name", "名称"], ["latest", "最新价"], ["changePct", "涨跌幅"], ["bodyChangePct", "实体涨幅"], ["amplitude", "振幅"], ["change", "涨跌额"],
         ["previousClose", "昨收"], ["open", "今开"], ["high", "最高"], ["low", "最低"], ["volume", "成交量"], ["amount", "成交额"], ["asOf", "截至"]]
-        .map(([key, label], i) => ({ ...define(key, label, i < 3 ? "fixed" : "basic", i >= 3 && key !== "asOf", ["changePct", "amplitude"].includes(key)),
+        .map(([key, label], i) => ({ ...define(key, label, i < 3 ? "fixed" : "basic", i >= 3 && key !== "asOf", ["changePct", "bodyChangePct", "amplitude"].includes(key)),
           ...(hints[key] ? { hint: hints[key] } : {}), ...(units[key] ? { unit: units[key] } : {}) }));
-      const windowLabels = [["changePct", "涨跌幅", "涨跌幅"], ["highPct", "最高", "最高涨跌幅"], ["lowPct", "最低", "最低涨跌幅"], ["openPct", "开盘", "开盘涨跌幅"], ["amplitude", "振幅", "振幅"]];
-      for (const [n, name] of [[1, "今日"], ["prev", "昨日"], [3, "3日"], [7, "7日"], [13, "13日"], [23, "23日"], [37, "37日"]]) for (const [field, short, full] of windowLabels) columns.push({ ...define(`w${n}:${field}`, name + short, "windows", true, true), ...(short === full ? {} : { hint: name + full }) });
+      const windowLabels = [["changePct", "涨跌幅", "涨跌幅"], ["bodyChangePct", "实体涨幅", "实体涨幅"], ["highPct", "最高", "最高涨跌幅"], ["lowPct", "最低", "最低涨跌幅"], ["openPct", "开盘", "开盘涨跌幅"], ["amplitude", "振幅", "振幅"]];
+      for (const [n, name] of [[1, "今日"], ["prev", "昨日"], [3, "3日"], [7, "7日"], [13, "13日"], [23, "23日"], [37, "37日"]]) for (const [field, short, full] of windowLabels) columns.push({ ...define(`w${n}:${field}`, name + short, "windows", true, true),
+        ...(field === "bodyChangePct" ? { hint: name + full + "。" + window.KlineQuoteAnalysis.bodyChangeComparison.rule } : short === full ? {} : { hint: name + full }) });
       const streakFields = [["direction", "方向"], ["days", "天数", true], ["start", "开始"], ["end", "结束"],
         ["changePct", "累计涨跌幅", true, true], ["amplitude", "振幅", true, true], ["flatContinuation", "平盘延续"]];
       for (const [prefix, title] of [["", "连涨跌·"], ["prev:", "昨日·"]]) for (const [key, label, numeric, percent] of streakFields) columns.push({
@@ -68,10 +69,10 @@
       }
     }
     const windowPeriods = ["1", "prev", "3", "7", "13", "23", "37"];
-    const windowFieldsByDate = ["changePct", "highPct", "lowPct", "openPct", "amplitude"];
-    const windowFieldsByOhlc = ["openPct", "highPct", "lowPct", "changePct", "amplitude"];
-    const basicFields = ["latest", "changePct", "amplitude", "change", "previousClose", "open", "high", "low", "volume", "amount", "asOf"];
-    const basicFieldsByPrice = ["open", "high", "low", "latest", "changePct", "amplitude", "change", "previousClose", "volume", "amount", "asOf"];
+    const windowFieldsByDate = ["changePct", "bodyChangePct", "highPct", "lowPct", "openPct", "amplitude"];
+    const windowFieldsByOhlc = ["openPct", "highPct", "lowPct", "changePct", "bodyChangePct", "amplitude"];
+    const basicFields = ["latest", "changePct", "bodyChangePct", "amplitude", "change", "previousClose", "open", "high", "low", "volume", "amount", "asOf"];
+    const basicFieldsByPrice = ["open", "high", "low", "latest", "changePct", "bodyChangePct", "amplitude", "change", "previousClose", "volume", "amount", "asOf"];
     const streakFields = ["direction", "days", "start", "end", "changePct", "amplitude", "flatContinuation"];
     const streakPrefixes = ["", "prev:"];
     const indicatorStateFields = ["state", "days", "start", "end", "changePct", "amplitude"];
@@ -253,7 +254,8 @@
       const label = stat === "mean" ? "平均值" : "中位值";
       return `${col.label}·${label}；${result.pending ? "全名单数据加载中；有效样本数待确定" : "有效样本 " + result.count}／名单总数 ${total}；${context}${failed(col) && shownAnalysisError() ? "；分析失败：" + shownAnalysisError() : ""}`;
     }
-    function summaryText(result, value) { return result.pending ? "计算中" : value == null ? "—" : value.toFixed(2) + "%"; }
+    const isBodyChange = col => col?.key === "bodyChangePct" || col?.key.endsWith(":bodyChangePct");
+    function summaryText(result, value, col) { return result.pending ? "计算中" : value == null ? "—" : (isBodyChange(col) && value > 0 ? "+" : "") + value.toFixed(2) + "%"; }
     function renderSummary(cols, fixedStyle) {
       const group = cohort(), total = group.pending ? "待确定" : group.stocks.length;
       const times = dataTimeContext(), context = `实际交易日 ${shownActualDate() || "待确定"}；数据截至 ${times.first || "—"}${times.last && times.last !== times.first ? " 至 " + times.last : ""}；${times.provisional ? "暂态／未收盘" : "收盘数据"}；统一截至 ${shownCutoff() || "待确定"}`;
@@ -265,7 +267,7 @@
           if (!col.aggregate) return `<${col.key === "name" ? 'th scope="row"' : "td"} data-quote-summary-field="${escapeHTML(col.key)}" style="${style}">${col.key === "name" ? label : ""}</${col.key === "name" ? "th" : "td"}>`;
           const result = aggregate(col), value = result[stat];
           const sign = col.signed && value > 0 ? "up" : col.signed && value < 0 ? "down" : "";
-          return `<td data-quote-summary-field="${escapeHTML(col.key)}" data-valid-count="${result.count ?? ""}" data-total-count="${group.pending ? "" : total}" class="${sign}" title="${escapeHTML(summaryTitle(col, stat, result, total, context))}">${summaryText(result, value)}</td>`;
+          return `<td data-quote-summary-field="${escapeHTML(col.key)}" data-valid-count="${result.count ?? ""}" data-total-count="${group.pending ? "" : total}" class="${sign}" title="${escapeHTML(summaryTitle(col, stat, result, total, context))}">${summaryText(result, value, col)}</td>`;
         }).join("");
       }
       for (const key of ["changePct", "amplitude"]) {
@@ -432,11 +434,21 @@
           reason = full + (provisional ? " 暂态" : " 收盘") + (reason ? " · " + reason : "");
         } else if (value != null && key === "analysisAsOf") formatted = String(value).slice(0, 19).replace("T", " ") + (provisional ? "（暂态）" : "");
         else if (value != null) formatted = col.numeric ? Number(value).toLocaleString("zh-CN", { minimumFractionDigits: key === "volume" || key === "amount" || key.endsWith(":days") ? 0 : 2, maximumFractionDigits: key === "volume" || key.endsWith(":days") ? 0 : 2 }) + (col.percent ? "%" : "") : String(value);
+        if (Number.isFinite(value) && isBodyChange(col)) formatted = (value > 0 ? "+" : "") + value.toFixed(2) + "%";
         const signValue = ["latest", "change", "changePct"].includes(key) ? row.change : col.signed ? value : null;
         const sign = signValue > 0 ? "up" : signValue < 0 ? "down" : "";
         const heat = key === "changePct" && sign ? " heat" : "";
+        let comparison = "";
+        if (isBodyChange(col)) {
+          const referenceKey = key === "bodyChangePct" ? "changePct" : key.replace(":bodyChangePct", ":changePct");
+          const reference = row[referenceKey], result = window.KlineQuoteAnalysis.compareBodyChange(value, reference);
+          comparison = ` body-comparison-${result}`;
+          const referenceText = Number.isFinite(reference) ? (reference > 0 ? "+" : "") + reference.toFixed(2) + "%"
+            : "—（" + (row.missing?.[referenceKey] || "前收、行情或必要因子缺失／无效") + "）";
+          reason = [reason, `参考涨跌幅 ${referenceText}；${window.KlineQuoteAnalysis.bodyChangeComparison.labels[result]}`, window.KlineQuoteAnalysis.bodyChangeComparison.rule].filter(Boolean).join("；");
+        }
         const missing = value == null ? " is-missing" : "";
-        return `<td data-field="${escapeHTML(key)}" style="${fixedStyle.get(key) || ""}" class="${sign}${heat}${missing}" title="${escapeHTML(reason)}">${escapeHTML(formatted)}</td>`;
+        return `<td data-field="${escapeHTML(key)}" style="${fixedStyle.get(key) || ""}" class="${sign}${heat}${comparison}${missing}" title="${escapeHTML(reason)}">${escapeHTML(formatted)}</td>`;
       }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="quotes-empty">${group.pending ? "列筛选计算中，等待完整名单数据…" : group.rules.length ? "没有股票符合当前列筛选条件，可修改条件或清除筛选。" : "当前名单没有匹配对象，可切换自选组、筛选或管理名单。"}</td></tr>`;
       const status = statusCaption(), statusNode = $("[data-quote-status]");
       statusNode.textContent = status.text; statusNode.title = status.detail;

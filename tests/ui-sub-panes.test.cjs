@@ -280,7 +280,8 @@ test('dragging the main pane sets its height, leaves sub panes in place, and res
   const start = Number(svg().dataset.priceHeight);
   const sub = svg().dataset.subHeight;
   const box = Number(svg().getAttribute('viewBox').split(' ')[3]);
-  const titleY = Number(ui.$('[data-sub-indicator]').getAttribute('y'));
+  const subTop = () => Number(ui.$('.chart-svg > g[data-sub-pane]').dataset.subTop);
+  const initialSubTop = subTop();
   const zoom = ui.$('.zoom-size').textContent;
   const handle = ui.$('.main-pane-resize');
   assert.equal(svg().dataset.mainPaneHeight, 'auto');
@@ -297,13 +298,13 @@ test('dragging the main pane sets its height, leaves sub panes in place, and res
   assert.equal(svg().dataset.subHeight, sub);
   assert.equal(svg().dataset.mainPaneHeight, String(start + 120));
   assert.equal(Number(svg().getAttribute('viewBox').split(' ')[3]), box + 120);
-  assert.equal(Number(ui.$('[data-sub-indicator]').getAttribute('y')), titleY + 120);
+  assert.equal(subTop(), initialSubTop + 120);
   assert.equal(ui.$('.zoom-size').textContent, zoom);
   await waitFor(() => JSON.parse(ui.window.localStorage.getItem('kline30.page-preferences.v1')).mainPaneHeight === start + 120);
   handle.dispatchEvent(new ui.window.MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0 }));
   await waitFor(() => svg().dataset.mainPaneHeight === 'auto' && Number(svg().dataset.priceHeight) === start);
   assert.equal(Number(svg().getAttribute('viewBox').split(' ')[3]), box);
-  assert.equal(Number(ui.$('[data-sub-indicator]').getAttribute('y')), titleY);
+  assert.equal(subTop(), initialSubTop);
   await waitFor(() => JSON.parse(ui.window.localStorage.getItem('kline30.page-preferences.v1')).mainPaneHeight === null);
   const up = new ui.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
   handle.dispatchEvent(up);

@@ -55,30 +55,26 @@ test('F6 respects editors, modifiers, composition, dialogs and disabled shortcut
   ui.$('[data-view="quotes"]').click(); await settled(ui);
 });
 
-test('group switch, global search, Ins, Enter and double click retain the list and use quote selection', async t => {
+test('global confirmation opens chart while preserving quote list, selection, date, sort and filters', async t => {
   const ui = setup(t, intercept, null, favorites); await ready(ui);
   key(ui, 'F6'); await settled(ui);
-  change(ui, '[data-quote-group]', 8); await settled(ui);
-  assert.deepEqual(rows(ui), []);
-  fill(ui, '股票甲'); await settled(ui);
-  assert.deepEqual(rows(ui), ['000001']);
-  assert.equal(ui.$('[data-quote-membership]').textContent, '未入列');
-  key(ui, 'Insert'); await settled(ui);
-  assert.equal(ui.$('[data-quote-membership]').textContent, '在列');
-  assert.deepEqual(JSON.parse(ui.window.localStorage.getItem('kline30.favorite-groups.v2')).groups[8].codes, ['000001']);
-  fill(ui, '股票乙'); await settled(ui);
-  const count = fullRequests(ui).length;
-  ui.$('[data-quote-key="000002"]').click();
-  assert.equal(fullRequests(ui).length, count);
-  key(ui, 'Enter'); await waitFor(() => ui.$('.stock-view')?.stockData.key === '000002' && ui.$('#app').getAttribute('aria-busy') === 'false');
+  fill(ui, '股票甲'); await settled(ui); ui.$('[data-quote-sort="latest"]').click();
+  const state = JSON.parse(savedPreferences(ui)['kline30.page-preferences.v1']).quotes;
+  const before = quoteRequests(ui).length;
+  ui.$('#toggle-global-search').click();
+  const search = ui.$('#global-stock-search-input'); search.value = '股票乙'; search.dispatchEvent(new ui.window.Event('input'));
+  key(ui, 'ArrowDown', {}, search);
+  assert.deepEqual(rows(ui), ['000001']); assert.equal(quoteRequests(ui).length, before);
+  key(ui, 'Enter', {}, search);
+  await waitFor(() => ui.$('.stock-view')?.stockData.key === '000002' && ui.$('#app').getAttribute('aria-busy') === 'false');
   assert.equal(ui.window.document.body.dataset.workspaceView, 'chart');
-  assert.equal(ui.$('#stock-search').value, '');
-  assert.equal(ui.$('#favorite-group').value, '8');
-  assert.deepEqual([...ui.window.document.querySelectorAll('.stock-nav')].map(n => n.dataset.key), ['000001']);
-  key(ui, 'F6'); await settled(ui);
+  assert.equal(ui.$('#stock-search').value, '股票甲');
+  assert.deepEqual(JSON.parse(savedPreferences(ui)['kline30.page-preferences.v1']).quotes, state);
+  ui.$('[data-view="quotes"]').click(); await settled(ui);
+  assert.deepEqual(rows(ui), ['000002', '000001']);
   ui.$('[data-quote-key="000001"]').dispatchEvent(new ui.window.MouseEvent('dblclick', { bubbles: true }));
   await waitFor(() => ui.$('.stock-view')?.stockData.key === '000001' && ui.window.document.body.dataset.workspaceView === 'chart');
-  assert.deepEqual(ui.errors, []);
+  assert.equal(ui.$('#stock-search').value, ''); assert.deepEqual(ui.errors, []);
 });
 
 test('refresh restores quote view, sorting and independent selection without a full stock request', async t => {

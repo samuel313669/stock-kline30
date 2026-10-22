@@ -14,7 +14,7 @@ import numpy as np
 
 from market_data import DataError, ROOT, TZ, now, valid_factor
 
-FIELDS = ("latest", "changePct", "amplitude", "change", "previousClose", "open", "high", "low", "volume", "amount", "asOf")
+FIELDS = ("latest", "changePct", "bodyChangePct", "amplitude", "change", "previousClose", "open", "high", "low", "volume", "amount", "asOf")
 DAILY = np.dtype([("date", "<u4"), ("open", "<u4"), ("high", "<u4"), ("low", "<u4"),
                   ("close", "<u4"), ("amount", "<f4"), ("volume", "<u4"), ("reserved", "<u4")])
 MINUTE = np.dtype([("date", "<u2"), ("minute", "<u2"), ("open", "<f4"), ("high", "<f4"),
@@ -479,7 +479,7 @@ class Quotes:
                     raise DataError("目标交易日缺少行情，不使用之前交易日的报价或指标。")
                 row.update({k: v for k, v in raw.items() if k != "previous"}, code=stock["code"], name=stock["name"])
                 row["units"] = {"price": "点" if key.startswith("index-") else "元",
-                                "volume": "通达信原始单位" if key.startswith("index-") else "股", "amount": "元", "changePct": "%", "amplitude": "%"}
+                                "volume": "通达信原始单位" if key.startswith("index-") else "股", "amount": "元", "changePct": "%", "bodyChangePct": "%", "amplitude": "%"}
                 row["missing"] = dict(raw["missing"])
                 row["provisional"] = raw["date"] == clock.date().isoformat() and clock.hour < 15
                 previous = raw["previous"]
@@ -507,6 +507,10 @@ class Quotes:
                         row["missing"]["previousClose"] = "因子修正后的昨收超出有效数值范围。"
                 else:
                     row["missing"]["previousClose"] = "本地缓存缺少昨收日或报价日复权因子；报价不会联网补因子。"
+            if row["open"] is not None and row["open"] > 0 and row["latest"] is not None:
+                row["bodyChangePct"] = (row["latest"] / row["open"] - 1) * 100
+            else:
+                row["missing"]["bodyChangePct"] = row["missing"].get("open", "当日开盘价或收盘价缺失／无效。")
             if row["previousClose"] is not None:
                 row["change"] = row["latest"] - row["previousClose"]
                 row["changePct"] = row["change"] / row["previousClose"] * 100
@@ -522,5 +526,5 @@ class Quotes:
                 if row[field] is None:
                     row["missing"].setdefault(field, row["missing"].get("previousClose", "本地行情缺少有效数值。") if field in ("change", "changePct") else "本地行情缺少有效数值。")
         return {"rows": rows, "queriedAt": clock.isoformat(timespec="seconds"), "date": target,
-                "units": {"price": "股票：元；原始指数：点", "volume": "股票：股；指数：通达信原始单位", "amount": "元", "changePct": "%", "amplitude": "%"},
+                "units": {"price": "股票：元；原始指数：点", "volume": "股票：股；指数：通达信原始单位", "amount": "元", "changePct": "%", "bodyChangePct": "%", "amplitude": "%"},
                 "previousCloseBasis": "上一有效交易日原始收盘价 × 上日因子 ÷ 报价日因子；原始指数使用原始昨收。"}

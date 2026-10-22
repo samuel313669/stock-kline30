@@ -100,6 +100,7 @@ test('shared bases remain independent through mode changes, preferences, schemes
   const press = (key, shiftKey = false) => ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), shiftKey, bubbles: true, cancelable: true }));
   change(ui, '.candle-color-select', 'previousClose');
   for (const mode of indicators.colorModes.slice(1).concat('previousClose')) { press('c'); assert.equal(ui.$('.candle-color-select').value, mode); }
+  press('C', true); assert.equal(ui.$('.candle-color-select').value, 'bodyChangeVsChange');
   press('C', true); assert.equal(ui.$('.candle-color-select').value, 'priceVolumeHigh');
   assert.equal(ui.requests.length, before); assert.equal(runs, 0);
   ui.$('.indicator-reset').click();

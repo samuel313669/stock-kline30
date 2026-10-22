@@ -257,7 +257,7 @@ test('floating comparison return header follows the existing ranking metric', as
   assert.deepEqual(ui.errors, []);
 });
 
-test('floating filters, favorite groups and keyboard stock confirmation keep the existing search behavior', async t => {
+test('floating filters, favorite groups and keyboard stock confirmation preserve list search', async t => {
   const ui = create(t, floatingStorage, req => req.route === '/api/groups' ? jsonResponse({ groups: {
     industry: [{ id: 'industry:one', name: '测试行业', codes: ['000002'] }], concept: [], board: [], style: []
   }, watchlist: [], meta: {} }) : undefined);
@@ -269,14 +269,51 @@ test('floating filters, favorite groups and keyboard stock confirmation keep the
   change(ui, '#favorite-group', '1'); assert.equal(ui.$('.stock-nav'), null);
   change(ui, '#favorite-group', '0'); assert.equal(ui.$('.stock-nav').dataset.key, '000002');
   const search = ui.$('#stock-search'); search.value = 'gp'; search.dispatchEvent(new ui.window.Event('input')); search.focus();
-  await waitFor(() => ui.window.document.querySelectorAll('.stock-nav').length === 2);
+  await waitFor(() => ui.window.document.querySelectorAll('.stock-nav').length === 1);
   search.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
   await waitFor(() => ui.$('.stock-nav[data-key="000002"]').getAttribute('aria-current') === 'true' && ui.$('#app').getAttribute('aria-busy') === 'false');
   assert.equal(search.value, 'gp'); assert.equal(ui.window.document.activeElement, search); assert.equal(ui.$('#stock-navigation').hidden, false);
   search.dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  assert.equal(search.value, ''); assert.equal(ui.$('#stock-navigation').hidden, true);
+  assert.equal(search.value, 'gp'); assert.equal(ui.$('#stock-navigation').hidden, true);
   ui.$('#toggle-left-sidebar').click();
   assert.equal(ui.$('#stock-favorites-tab').getAttribute('aria-selected'), 'true');
   assert.equal(ui.$('.stock-nav').dataset.key, '000002'); assert.equal(ui.$('#nav-page').textContent, '1 / 1');
   assert.deepEqual(ui.errors, []);
+});
+
+
+test('global and list windows have independent positions, locks, stacking and Escape menus', async t => {
+  const ui = create(t); await ready(ui);
+  ui.$('#global-stock-search').getBoundingClientRect = () => ({ width: 400, height: 680 });
+  change(ui, '#stock-window-mode', 'floating'); drag(ui, 60, 20); ui.$('#stock-window-lock').click();
+  const listPoint = point(ui), listState = saved(ui);
+  ui.$('#toggle-global-search').click(); const global = ui.$('#global-stock-search');
+  assert.equal(global.style.left, '520px'); assert.equal(global.style.top, '44px');
+  change(ui, '#global-search-window-position', 'right'); ui.$('#global-search-window-lock').click();
+  assert.equal(global.style.left, '1028px'); assert.deepEqual(point(ui), listPoint); assert.deepEqual(saved(ui), listState);
+  const own = JSON.parse(ui.window.localStorage.getItem('kline30.global-search-window.v1'));
+  assert.equal(own.locked, true); assert.equal(own.anchor, 'right');
+  pointer(ui, ui.$('#stock-navigation'), 'pointerdown', 20, 20);
+  assert.ok(Number(ui.$('#stock-navigation').style.zIndex) > Number(global.style.zIndex));
+  pointer(ui, global, 'pointerdown', 20, 20);
+  assert.ok(Number(global.style.zIndex) > Number(ui.$('#stock-navigation').style.zIndex));
+  ui.$('#global-search-window-more').click(); ui.$('#global-search-window-position').focus();
+  ui.$('#global-search-window-position').dispatchEvent(new ui.window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  assert.equal(ui.window.document.activeElement, ui.$('#global-search-window-position'));
+  escape(ui, ui.$('#global-search-window-position'));
+  assert.equal(global.hidden, false); assert.equal(ui.$('#global-search-window-menu').hidden, true);
+  assert.equal(ui.window.document.activeElement, ui.$('#global-search-window-more'));
+  escape(ui, ui.$('#global-search-window-more')); assert.equal(global.hidden, true);
+  assert.equal(ui.$('#stock-navigation').hidden, false); assert.deepEqual(saved(ui), listState);
+  const restored = create(t, savedPreferences(ui)); await ready(restored);
+  assert.equal(restored.$('#global-stock-search').hidden, true); restored.$('#global-stock-search').getBoundingClientRect = () => ({ width: 400, height: 680 });
+  restored.$('#toggle-global-search').click();
+  assert.equal(restored.$('#global-stock-search').style.left, '1028px'); assert.equal(restored.$('#global-search-window-lock').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(point(restored), listPoint);
+  for (const width of [390, 320]) {
+    restored.window.innerWidth = width; restored.window.innerHeight = 568; restored.window.dispatchEvent(new restored.window.Event('resize'));
+    assert.equal(restored.$('#global-stock-search').style.left, '12px'); assert.equal(restored.$('#global-stock-search').style.top, '12px');
+  }
+  const ids = [...ui.window.document.querySelectorAll('[id]')].map(node => node.id);
+  assert.equal(ids.length, new Set(ids).size); assert.deepEqual(ui.errors, []); assert.deepEqual(restored.errors, []);
 });

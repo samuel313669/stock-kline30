@@ -23,9 +23,10 @@ test('legacy favorites migrate to group one and group nine is independent, persi
   assert.deepEqual(codes(ui), ['000002', '000001']);
   choose(ui, 8);
   assert.deepEqual(codes(ui), []);
-  $('#stock-search').value = '股票甲'; $('#stock-search').dispatchEvent(new ui.window.Event('input', { bubbles: true }));
-  $('[data-favorite-key="000001"]').click();
-  $('#stock-search').value = ''; $('#stock-search').dispatchEvent(new ui.window.Event('input', { bubbles: true }));
+  $('#toggle-global-search').click();
+  $('#global-stock-search-input').value = '股票甲'; $('#global-stock-search-input').dispatchEvent(new ui.window.Event('input'));
+  $('#global-stock-results [data-favorite-key="000001"]').click();
+  $('#global-search-close').click();
   assert.deepEqual(codes(ui), ['000001']);
   assert.match($('#favorite-current').textContent, /自选9/);
   const saved = JSON.parse(ui.window.localStorage.getItem(key));

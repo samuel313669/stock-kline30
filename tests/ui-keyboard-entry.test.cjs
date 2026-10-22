@@ -29,15 +29,15 @@ test('letters open global stock search in every view, retaining the first charac
     const before = ui.window.localStorage.getItem('kline30.chart-indicators.v3');
     const target = ui.$(`[data-view="${view}"]`); target.focus();
     assert.equal(press(ui, 'M', { shiftKey: true }), true);
-    assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
-    assert.equal(ui.$('#stock-search').value, 'M');
-    assert.equal(ui.$('#stock-navigation').hidden, false);
+    assert.equal(ui.window.document.activeElement, ui.$('#global-stock-search-input'));
+    assert.equal(ui.$('#global-stock-search-input').value, 'M');
+    assert.equal(ui.$('#global-stock-search').hidden, false);
     // jsdom does not insert native keystrokes; confirm that the app leaves them alone.
-    assert.equal(press(ui, 'a'), false); input(ui, 'Ma1', '#stock-search');
-    assert.equal(press(ui, '2'), false); input(ui, 'Ma12', '#stock-search');
-    assert.equal(ui.$('#stock-search').value, 'Ma12');
+    assert.equal(press(ui, 'a'), false); input(ui, 'Ma1', '#global-stock-search-input');
+    assert.equal(press(ui, '2'), false); input(ui, 'Ma12', '#global-stock-search-input');
+    assert.equal(ui.$('#global-stock-search-input').value, 'Ma12');
     assert.equal(ui.window.localStorage.getItem('kline30.chart-indicators.v3'), before);
-    assert.equal(press(ui, 'Escape'), true); assert.equal(ui.$('#stock-search').value, '');
+    assert.equal(press(ui, 'Escape'), true); assert.equal(ui.$('#global-stock-search-input').value, '');
   }
   assert.deepEqual(ui.errors, []);
 });
@@ -47,19 +47,19 @@ test('native IME receives Process without a synthetic letter, and editors, dialo
   const before = ui.window.localStorage.getItem('kline30.chart-indicators.v3');
   ui.$('.chart-scroll').focus();
   assert.equal(press(ui, 'Process', { code: 'KeyM', keyCode: 229, isComposing: true }), false);
-  assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
-  assert.equal(ui.$('#stock-search').value, '');
-  ui.$('#stock-search').dispatchEvent(new ui.window.CompositionEvent('compositionstart', { bubbles: true }));
-  input(ui, '股票', '#stock-search');
-  ui.$('#stock-search').dispatchEvent(new ui.window.CompositionEvent('compositionend', { data: '股票', bubbles: true }));
-  assert.equal(ui.$('#stock-search').value, '股票');
+  assert.equal(ui.window.document.activeElement, ui.$('#global-stock-search-input'));
+  assert.equal(ui.$('#global-stock-search-input').value, '');
+  ui.$('#global-stock-search-input').dispatchEvent(new ui.window.CompositionEvent('compositionstart', { bubbles: true }));
+  input(ui, '股票', '#global-stock-search-input');
+  ui.$('#global-stock-search-input').dispatchEvent(new ui.window.CompositionEvent('compositionend', { data: '股票', bubbles: true }));
+  assert.equal(ui.$('#global-stock-search-input').value, '股票');
   assert.equal(ui.window.localStorage.getItem('kline30.chart-indicators.v3'), before);
   ui.$('.chart-scroll').focus();
   assert.equal(press(ui, 'Process', { keyCode: 229 }), false);
-  assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
-  assert.equal(ui.$('#stock-search').value, '');
+  assert.equal(ui.window.document.activeElement, ui.$('#global-stock-search-input'));
+  assert.equal(ui.$('#global-stock-search-input').value, '');
   const rich = ui.window.document.createElement('div'); rich.setAttribute('contenteditable', 'true'); ui.window.document.body.append(rich);
-  for (const target of [ui.$('#stock-search'), ui.$('#favorite-group'), rich]) {
+  for (const target of [ui.$('#global-stock-search-input'), ui.$('#favorite-group'), rich]) {
     for (const key of ['m', '.']) assert.equal(press(ui, key, {}, target), false);
   }
   ui.$('#show-shortcuts').click();
@@ -121,7 +121,7 @@ test('statistics Alt actions keep range editing, swapping, comparison, refresh a
   let generations = 0; ui.$('#stats-generate').addEventListener('click', () => generations++);
   alt('y'); assert.equal(generations, 1); assert.match(ui.$('#stats-segment-status').textContent, /参考指数/);
   assert.equal(press(ui, 'g', {}, ui.$('[data-view="statistics"]')), true);
-  assert.equal(ui.$('#stock-search').value, 'g'); assert.equal(generations, 1);
+  assert.equal(ui.$('#global-stock-search-input').value, 'g'); assert.equal(generations, 1);
   ui.$('[data-statistics-tab="indicators"]').click();
   for (const key of ['a', 'b', 'c', 'x', 'y']) assert.equal(alt(key), false);
   assert.deepEqual(ui.errors, []);
@@ -199,38 +199,46 @@ test('arrows and clicks execute commands, loading guards refresh, and repeated E
   assert.deepEqual(ui.errors, []);
 });
 
-test('fullscreen buffers continuous typing and native composition, and exits once before command execution', async t => {
+test('fullscreen keeps the global window and native IME inside the fullscreen container, while commands still exit once', async t => {
   const ui = setup(t, fixture, null); await ready(ui);
   const document = ui.window.document; let current = ui.$('.chart-panel'), finishExit, exits = 0;
   Object.defineProperty(document, 'fullscreenElement', { get: () => current });
   document.exitFullscreen = () => { exits++; return new Promise(resolve => { finishExit = () => {
     current = null; document.dispatchEvent(new ui.window.Event('fullscreenchange')); resolve();
   }; }); };
+  const global = ui.$('#global-stock-search'), query = ui.$('#global-stock-search-input');
   ui.$('.chart-scroll').focus(); press(ui, 'g');
-  assert.equal(document.activeElement, ui.$('#stock-search')); assert.ok(ui.$('.stock-search-transfer'));
-  input(ui, 'gp12', '#stock-search'); finishExit();
-  await waitFor(() => !ui.$('.stock-search-transfer'));
-  assert.equal(ui.$('#stock-search').value, 'gp12'); assert.equal(document.activeElement, ui.$('#stock-search'));
-  current = ui.$('.chart-panel'); ui.$('.chart-scroll').focus();
-  assert.equal(press(ui, 'Process', { code: 'KeyG', keyCode: 229 }), false);
-  ui.$('#stock-search').dispatchEvent(new ui.window.CompositionEvent('compositionstart', { bubbles: true }));
-  finishExit(); await new Promise(resolve => setTimeout(resolve, 0));
-  assert.ok(ui.$('.stock-search-transfer')); input(ui, '股票', '#stock-search');
-  ui.$('#stock-search').dispatchEvent(new ui.window.CompositionEvent('compositionend', { bubbles: true }));
-  await waitFor(() => !ui.$('.stock-search-transfer')); assert.equal(ui.$('#stock-search').value, '股票');
-  current = ui.$('.chart-panel'); open(ui);
-  assert.equal(ui.$('#function-commands').parentElement, current); input(ui, '7');
+  assert.equal(document.activeElement, query); assert.equal(global.parentElement, current); assert.equal(exits, 0);
+  input(ui, 'gp12', '#global-stock-search-input');
+  query.dispatchEvent(new ui.window.CompositionEvent('compositionstart', { bubbles: true }));
+  current = null; document.dispatchEvent(new ui.window.Event('fullscreenchange'));
+  assert.equal(global.parentElement, ui.$('.chart-panel'));
+  input(ui, '股票', '#global-stock-search-input');
+  query.dispatchEvent(new ui.window.CompositionEvent('compositionend', { bubbles: true }));
+  assert.equal(global.parentElement, document.body); assert.equal(query.value, '股票'); assert.equal(document.activeElement, query);
+  press(ui, 'Escape'); assert.equal(global.hidden, true); assert.equal(query.value, '');
+  current = ui.$('.chart-panel'); open(ui); input(ui, '7');
+  assert.equal(ui.$('#function-commands').parentElement, current);
   press(ui, 'Enter'); press(ui, 'Enter', { repeat: true });
-  assert.equal(exits, 3); assert.equal(ui.$('[data-category="marketIndices"]').getAttribute('aria-pressed'), 'false');
-  finishExit(); await waitFor(() => !ui.$('#function-commands').open);
+  assert.equal(exits, 1); finishExit(); await waitFor(() => !ui.$('#function-commands').open);
   assert.equal(ui.$('[data-category="marketIndices"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(ui.$('#stock-search').value, '');
   document.dispatchEvent(new ui.window.KeyboardEvent('keyup', { key: 'Enter' }));
-  // Cancel/reopen while exiting: the old command must never execute in the new dialog.
   current = ui.$('.chart-panel'); open(ui); input(ui, '9'); press(ui, 'Enter');
-  assert.equal(exits, 4);
-  press(ui, 'Escape'); open(ui); finishExit(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(exits, 2); press(ui, 'Escape'); open(ui); finishExit(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(ui.$('#function-commands').open, true);
   assert.equal(ui.$('[data-category="marketIndices"]').getAttribute('aria-pressed'), 'true');
   press(ui, 'Escape'); assert.deepEqual(ui.errors, []);
+});
+
+
+test('slash closes global search from non-editing window controls and remains native inside the query', async t => {
+  const ui = setup(t, fixture, null); await ready(ui);
+  ui.$('.chart-scroll').focus(); press(ui, '/');
+  assert.equal(press(ui, '/', {}, ui.$('#global-stock-search-input')), false);
+  ui.$('#global-search-window-more').focus(); press(ui, 'n');
+  assert.equal(ui.$('#global-stock-search-input').value, 'n');
+  assert.equal(ui.window.document.activeElement, ui.$('#global-stock-search-input'));
+  ui.$('#global-search-window-more').focus();
+  assert.equal(press(ui, '/'), true); assert.equal(ui.$('#global-stock-search').hidden, true);
+  assert.equal(ui.window.document.activeElement, ui.$('.chart-scroll')); assert.deepEqual(ui.errors, []);
 });

@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import math
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import tempfile
@@ -12,7 +13,7 @@ from unittest.mock import Mock
 
 from market_data import DataError, MarketData, TZ
 from server import make_handler
-from stock_comparison import StockComparison, sample_segments
+from stock_comparison import StockComparison, build_curve, sample_segments
 from test_board_indices import daily
 from test_market_data import minute
 
@@ -63,6 +64,9 @@ class StockComparisonTests(unittest.TestCase):
             self.assertEqual(result["series"][0]["lastPct"], 0 if mode == "none" else 100)
             for key, row in zip(keys, result["series"][1:]):
                 self.assertAlmostEqual(row["lastPct"], 20)
+                self.assertAlmostEqual(row["drawMetrics"]["maxAbsPct"], 20)
+                self.assertAlmostEqual(row["drawMetrics"]["rangePct"], 20)
+                self.assertAlmostEqual(row["drawMetrics"]["returnStdPct"], (10 - (12000 / 11000 - 1) * 100) / 2)
                 self.assertEqual(row["meta"]["adjustmentKey"], "none")
                 self.assertEqual(row["meta"]["instrumentType"], "concept-index" if "880501" in key else "industry-index")
             self.assertEqual(self.provider.factors.call_count, mode != "none")
@@ -403,12 +407,71 @@ class StockComparisonTests(unittest.TestCase):
         original = self.path(0).read_bytes()
         raw = self.query()["series"][0]
         self.assertEqual(raw["segments"], [[[0, 0.0], [1, -50.0], [2, 0.0]]])
+        self.assertEqual(raw["drawMetrics"], {"maxAbsPct": 50.0, "rangePct": 50.0, "returnStdPct": 75.0})
         for mode in ("qfq", "hfq"):
             row = self.query(adjust=mode)["series"][0]
             self.assertEqual(row["segments"], [[[0, 0.0], [1, 0.0], [2, 100.0]]])
             self.assertEqual(row["lastAt"], self.timeline[-1])
+            self.assertEqual(row["drawMetrics"], {"maxAbsPct": 100.0, "rangePct": 100.0, "returnStdPct": 50.0})
         self.assertEqual(self.path(0).read_bytes(), original)
         self.assertEqual(self.provider.factors.call_args.args[2], {point[:10] for point in self.timeline})
+
+    def test_draw_metrics_use_only_visible_closes_with_an_external_baseline(self):
+        self.write_days(0, [("2026-01-02", 200), ("2026-01-05", 1000), ("2026-01-06", 500),
+                            ("2026-01-07", 1000), ("2026-01-08", 1600)])
+        # Entirely positive / negative windows must not implicitly include the 0% anchor.
+        for baseline, maximum, span in (("2026-01-02 15:00", 400.0, 250.0),
+                                         ("2026-01-08 15:00", 68.75, 31.25)):
+            with self.subTest(baseline=baseline):
+                metrics = self.query(baselineAt=baseline)["series"][0]["drawMetrics"]
+                self.assertEqual(metrics, {"maxAbsPct": maximum, "rangePct": span, "returnStdPct": 75.0})
+
+    def test_draw_metrics_never_bridge_missing_observations(self):
+        days = [f"2026-01-{day:02}" for day in range(5, 10)]
+        self.write_days(0, [(days[i], price) for i, price in enumerate([1000, 1100, 0, 10000, 12000]) if price])
+        row = self.query(timeline=[day + " 15:00" for day in days])["series"][0]
+        self.assertEqual(len(row["segments"]), 2)
+        self.assertEqual(row["drawMetrics"]["maxAbsPct"], 1100.0)
+        self.assertEqual(row["drawMetrics"]["rangePct"], 1100.0)
+        # Only 10% and 20%; neither the 1100 -> 10000 jump nor the missing close counts.
+        self.assertAlmostEqual(row["drawMetrics"]["returnStdPct"], 5.0)
+
+    def test_draw_metrics_short_and_flat_curves_distinguish_missing_from_zero(self):
+        timeline = [f"2026-01-{day:02} 15:00" for day in range(5, 10)]
+        for prices in ([10], [10, 11], [10, None, 12, None, 14], [10, 11, None, 14]):
+            with self.subTest(prices=prices):
+                stamps = timeline[:len(prices)]
+                closes = {stamp: close for stamp, close in zip(stamps, prices) if close is not None}
+                row = build_curve(stamps, closes, stamps[0], 0, "收盘行情")
+                self.assertIsNone(row["drawMetrics"]["returnStdPct"])
+        row = build_curve(timeline, dict.fromkeys(timeline, 10), timeline[0], 0, "收盘行情")
+        self.assertEqual(row["drawMetrics"], {"maxAbsPct": 0.0, "rangePct": 0.0, "returnStdPct": 0.0})
+
+    def test_draw_metrics_are_computed_before_sampling(self):
+        timeline = [str(i) for i in range(1200)]
+        closes = {stamp: 100 + (i % 7) ** 2 for i, stamp in enumerate(timeline)}
+        del closes[timeline[600]]
+        full = build_curve(timeline, closes, timeline[0], 0, "收盘行情")
+        sampled = build_curve(timeline, closes, timeline[0], 8, "收盘行情")
+        self.assertFalse(full["sampled"])
+        self.assertTrue(sampled["sampled"])
+        self.assertEqual(full["drawMetrics"], sampled["drawMetrics"])
+        returns = [(closes[after] / closes[before] - 1) * 100 for before, after in zip(timeline, timeline[1:])
+                   if before in closes and after in closes]
+        mean = sum(returns) / len(returns)
+        expected = math.sqrt(sum((value - mean) ** 2 for value in returns) / len(returns))
+        self.assertAlmostEqual(sampled["drawMetrics"]["returnStdPct"], expected)
+        self.assertAlmostEqual(sampled["drawMetrics"]["maxAbsPct"], 36.0)
+        self.assertAlmostEqual(sampled["drawMetrics"]["rangePct"], 36.0)
+
+    def test_draw_std_uses_visible_week_and_month_closes_without_intermediate_daily_returns(self):
+        self.write_days(0, [("2025-12-31", 1000), ("2026-01-09", 1200), ("2026-01-12", 5000),
+                            ("2026-01-30", 1500), ("2026-02-02", 200), ("2026-02-27", 1200)])
+        for period, days, expected in (("week", ["2025-12-31", "2026-01-09", "2026-01-30"], 2.5),
+                                       ("month", ["2025-12-31", "2026-01-30", "2026-02-27"], 35.0)):
+            with self.subTest(period=period):
+                row = self.query(period=period, timeline=[day + " 15:00" for day in days])["series"][0]
+                self.assertAlmostEqual(row["drawMetrics"]["returnStdPct"], expected)
 
     def test_baseline_at_can_sit_inside_or_outside_the_visible_window(self):
         self.assertEqual(self.query()["baselineAt"], self.timeline[0])
@@ -541,7 +604,9 @@ class StockComparisonTests(unittest.TestCase):
         def post(value, route="query"):
             return urlopen(Request(base + "/api/stock-comparison/" + route, data=json.dumps(value).encode(), headers={"Content-Type": "application/json"}))
         with post(payload) as response:
-            self.assertEqual(json.load(response)["series"][0]["key"], "600900")
+            row = json.load(response)["series"][0]
+            self.assertEqual(row["key"], "600900")
+            self.assertEqual(row["drawMetrics"], {"maxAbsPct": 50.0, "rangePct": 50.0, "returnStdPct": 75.0})
         with post({**payload, "codes": ["600900", *index_keys]}) as response:
             self.assertEqual(len(json.load(response)["series"]), 3)
         with urlopen(base + "/api/board-indices/" + index_keys[1] + "?period=day&adjust=none") as response:

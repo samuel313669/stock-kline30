@@ -152,6 +152,7 @@ function isolated(t, count, intercept, options = {}) {
   window.Element.prototype.getBoundingClientRect = () => ({ width: 1100, height: 420, left: 0, top: 0 });
   window.eval(fs.readFileSync(path.join(project, 'comparison-baseline-stats.js'), 'utf8'));
   window.eval(fs.readFileSync(path.join(project, 'stock-comparison.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(project, 'comparison-stats.js'), 'utf8'));
   let rows = Array.from({ length: count }, (_, i) => ({ key: String(i).padStart(6, '0'), code: String(i).padStart(6, '0') + '.SH', name: '股票' + i }));
   const root = window.document.getElementById('comparison'), requests = [];
   const sortRoot = options.enableSort ? window.document.body.appendChild(window.document.createElement('aside')) : undefined;
@@ -159,6 +160,7 @@ function isolated(t, count, intercept, options = {}) {
   const context = { stockKey: rows[0]?.key, stockName: '参考股票', period: 'day', periodLabel: '日线', adjust: 'none', timeline: dates.slice(0, 3).map(date => date + ' 15:00') };
   const informationRoot = options.informationRoot === true ? window.document.body.appendChild(window.document.createElement('aside')) : options.informationRoot;
   const module = window.createStockComparison({ root, sortRoot, initialKey: rows[0]?.key, getContext: () => context,
+    initialComparisonStats: { ...window.ComparisonStats.defaults(), enabled: false },
     getScope: () => ({ stocks: rows, label: '测试列表' }), onAdjustWindow: () => {}, request: async (route, options) => {
       if (route === '/api/stock-comparison/recent' && !options.body.days) throw new Error('recent request has no days');
       if (route === '/api/stock-comparison/recent' && !sortRoot) return comparisonRecentResult(options.body);

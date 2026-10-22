@@ -157,7 +157,7 @@ test('trend keys move only focus, Enter and Space toggle, and normal colors pres
   await combination(ui, []); assert.equal($('.candle-color-select').value, 'openingTrend');
   $('[data-color-mode="previousClose"]').focus(); key('ArrowRight');
   assert.equal($('.candle-color-select').value, 'previousLow');
-  key('End'); assert.equal($('.candle-color-select').value, 'priceVolumeHigh');
+  key('End'); assert.equal($('.candle-color-select').value, indicators.colorModes.at(-1));
   key('Home'); assert.equal($('.candle-color-select').value, 'previousClose');
   $('button[data-opening-trend="highDown"]').click();
   await combination(ui, ['highDown']); assert.deepEqual(visibleLegend(ui), ['高开低走']);

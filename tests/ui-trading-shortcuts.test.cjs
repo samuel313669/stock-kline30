@@ -69,7 +69,7 @@ test('strategy shortcuts respect typing, IME, modifiers, dialogs, loading and ke
   assert.equal(selected(), before);
   assert.equal(press('Process', undefined, { code: 'KeyJ', keyCode: 229, isComposing: true }), false);
   assert.equal(selected(), before);
-  assert.equal(window.document.activeElement, $('#stock-search'));
+  assert.equal(window.document.activeElement, $('#global-stock-search-input'));
   $('[data-view="chart"]').click();
   const inactive = selected(); assert.equal(press('k'), false); assert.equal(selected(), inactive);
   assert.deepEqual(ui.errors, []);

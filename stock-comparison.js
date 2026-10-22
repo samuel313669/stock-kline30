@@ -152,7 +152,7 @@ window.createComparisonIntervalColors = ({ root, request, onChange }) => {
   // Initialize controls before the chart has its first context, without painting.
   render(false, false);
   return {
-    sync, value, description, get basis() { return preference.basis; },
+    sync, value, description, get basis() { return preference.basis; }, get directional() { return preference.basis === "interval" && preference.metric === "returnPct"; },
     get status() { return `${label()} · 有效 ${source.stocks.filter(stock => value(stock.key) !== null).length}/${source.stocks.length}项 · `
       + (loading ? `正在加载 ${processed}/${source.stocks.length}项 · ` : "") + (error ? error + " · " : "") + "缺失为灰色"; },
     format: percent,
@@ -166,7 +166,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   getControls = () => ({}), onPeriodChange, onPresetChange, onRefreshReference, informationRoot, getStockInformation,
   onInformationChange, onEventMarker, baselineStatsStore,
   onOpenMarkers, onOpenInformation, onOpenNavigation, onMarkerToggle, onRankingChange, sortRoot, initialKey = null,
-  initialBaselineDate = "", onBaselineChange, initialPlotHeight = null, onPlotHeightChange, initialSelectionCleared = false }) => {
+  initialBaselineDate = "", onBaselineChange, initialPlotHeight = null, onPlotHeightChange, initialSelectionCleared = false,
+  initialComparisonStats, onComparisonStatsChange }) => {
   const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const signed = value => (value > 0 ? "+" : "") + (Math.abs(value) < .005 ? 0 : value).toFixed(2) + "%";
   const marketCaps = new Map(), curveColors = new Map();
@@ -180,6 +181,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   const returnRanges = { days6to10: "6—10日", days11to20: "11—20日", recent3: "最近3日", recent6: "最近6日", recent10: "最近10日", recent20: "最近20日" };
   const forwardRanges = { future1: "未来1日", future3: "未来3日", future5: "未来5日", future10: "未来10日", future20: "未来20日" };
   const dailyRanges = { ...returnRanges, ...forwardRanges };
+  const drawMetricLabels = { maxAbsPct: "离0轴最大幅度", rangePct: "曲线高低差", returnStdPct: "收益率标准差" };
   const rangeReading = (row, name) => Object.hasOwn(returnRanges, name) ? row?.ranges?.[name] : row?.forwardRanges?.[name];
   root.innerHTML = `<header class="stock-heading comparison-heading"><div class="stock-identity"><div class="stock-name"><h2 data-comparison-name>股票对比</h2><button type="button" class="btn comparison-clear-selection" data-comparison-clear-selection aria-label="取消当前选中股票或指数" title="取消当前选中，返回列表汇总" disabled>× 取消选中</button><span class="stock-code" data-comparison-code></span><span class="stock-list-membership" data-list-membership role="status" hidden></span></div><div class="latest"><strong data-comparison-price>—</strong><span>元</span></div><span class="badge">股票对比</span><span class="comparison-heading-return">窗口涨幅 <b data-comparison-return>—</b></span></div><div class="baseline-span" data-comparison-baseline-span hidden aria-label="0轴前后涨跌"></div><div class="view-switch-mount"></div><div class="stock-heading-actions"><div class="layout-controls-mount"></div><div class="header-utilities-mount"></div></div></header>
     <div class="range-toolbar comparison-range-toolbar" role="group" aria-label="股票对比周期和时间范围"><div class="comparison-period-options" role="group" aria-label="股票对比周期" data-comparison-periods></div><div class="comparison-range-presets" role="group" aria-label="股票对比时间范围" data-comparison-presets></div><label class="comparison-baseline-control">0轴日期 <input type="date" data-comparison-baseline-date aria-label="0轴日期"></label><button type="button" class="btn" data-comparison-baseline-clear>跟随窗口起点</button><button type="button" class="btn" data-comparison-baseline-locate>定位0轴</button><strong class="window-range" data-comparison-dates></strong></div>
@@ -187,6 +189,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     <div class="section-heading comparison-chart-heading"><h3>累计涨跌幅对比</h3><p class="section-note" data-comparison-status role="status" aria-live="polite"></p><div class="comparison-chart-actions"><button type="button" class="btn" data-comparison-list aria-controls="stock-navigation">股票列表</button><button type="button" class="btn" data-comparison-add aria-haspopup="dialog" aria-controls="comparison-add-dialog">添加对比</button><button type="button" class="btn" data-comparison-marker-toggle="indices" aria-pressed="false">指数竖线</button><button type="button" class="btn" data-comparison-marker-toggle="industries" aria-pressed="false">行业竖线</button><button type="button" class="btn" data-comparison-marker-toggle="statistics" aria-pressed="false">统计标记</button><button type="button" class="btn" data-comparison-legend-toggle aria-expanded="true">图例</button><button type="button" class="btn" data-comparison-coverage>覆盖明细</button><button type="button" class="btn" data-comparison-information>图表信息</button><button type="button" class="btn" data-comparison-clear-selection aria-label="取消当前选中股票或指数" disabled>取消选中</button></div></div>
     <div class="comparison-color-controls" data-comparison-color-controls>
       <div class="comparison-color-options" role="group" aria-label="配色依据"><span>配色依据</span><button type="button" class="btn" data-comparison-color-basis="marketCap">总市值</button><button type="button" class="btn" data-comparison-color-basis="interval">0轴区间</button></div>
+      <label title="按当前可见窗口的指标从小到大绘制，缺失指标先画，选中曲线置顶；不改变列表排名">绘制顺序 <select data-comparison-draw-order aria-label="绘制顺序">${Object.entries(drawMetricLabels).map(([key, label]) => `<option value="${key}">${label}</option>`).join("")}</select><span class="section-note">小 → 大</span></label>
       <div class="comparison-color-interval" data-comparison-color-interval hidden>
         <div class="comparison-color-options" role="group" aria-label="配色区间方向"><button type="button" class="btn" data-comparison-color-side="before">前</button><button type="button" class="btn" data-comparison-color-side="after">后</button></div>
         <div class="comparison-color-options" role="group" aria-label="配色指标"><button type="button" class="btn" data-comparison-color-metric="returnPct">涨跌幅</button><button type="button" class="btn" data-comparison-color-metric="amplitude">振幅</button></div>
@@ -196,7 +199,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       <span class="section-note comparison-color-context" data-comparison-color-context hidden></span><span id="comparison-color-error" class="comparison-color-error" data-comparison-color-error role="alert"></span>
     </div>
     <div class="comparison-legend" data-comparison-legend></div>
-    <div class="comparison-cap-scale section-note" data-comparison-cap-scale><span data-comparison-color-min>小市值</span><i aria-hidden="true"></i><span data-comparison-color-max>大市值</span><span data-comparison-cap-status>总市值配色 · 缺失为灰色 · 指数独立配色</span></div>
+    <div class="comparison-cap-scale section-note" data-comparison-cap-scale><span data-comparison-color-min>小市值</span><i aria-hidden="true"></i><span data-comparison-color-max>大市值</span><span data-comparison-color-zero hidden>下跌 — 0 — 上涨</span><span data-comparison-cap-status>总市值配色 · 缺失为灰色 · 指数独立配色</span></div>
     <p class="stats-padding section-note comparison-filter-location" data-comparison-filter-location hidden><span data-comparison-filter-visibility></span><button class="btn" type="button" data-comparison-filter-locate disabled>定位过滤区间</button></p>
     <div class="comparison-plot"><canvas class="comparison-base" aria-hidden="true"></canvas><svg class="comparison-markers" aria-hidden="true"></svg><canvas class="comparison-focus" tabindex="0" role="img" aria-label="股票累计涨跌幅对比，可按住Ctrl加滚轮或双指缩放、Shift加滚轮横移、左右拖动、双击放大或还原整个图表，左右键查看时间点，Shift加左右键平移，上下键或加减键缩放" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -"></canvas><svg class="comparison-filter-markers" aria-hidden="true"></svg></div>
     <div class="comparison-height-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="对比图高度" title="上下拖拽调整高度，双击或按 Esc 恢复自动"><span>拖拽调整高度</span></div>
@@ -224,6 +227,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       .map(([key, label]) => `<dt>${label}</dt><dd data-comparison-info-${key}>—</dd>`).join("")
     + '</dl><p class="section-note" data-comparison-info-markers></p><p class="section-note">悬停查看，点击图形或使用左右键固定所选股票的时间点；Esc取消固定。数据缺失处不补值。</p>';
   const info = name => information.querySelector(`[data-comparison-info-${name}]`);
+  const statsReadout = document.createElement("section"); information.prepend(statsReadout);
   const baselineStatsRoot = document.createElement("section"); baselineStatsRoot.className = "comparison-baseline-stats"; baselineStatsRoot.hidden = true;
   information.querySelector("dl").before(baselineStatsRoot);
   const baselineStatistics = window.createComparisonBaselineStats({ root: baselineStatsRoot, request, escapeHTML: esc, store: baselineStatsStore, topRoot: el("baseline-span") });
@@ -247,6 +251,49 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   let detailIndex = null, detailController = null, detailTimer = null, detailGeneration = 0, detailPending = false;
   let scopeUnitValue = "只", scopeKindLabel = "股票对比", filtering = false;
   const scopeUnit = () => scopeUnitValue;
+  const statsToggle = document.createElement("button"); statsToggle.type = "button"; statsToggle.className = "btn";
+  statsToggle.textContent = "统计副图"; statsToggle.dataset.comparisonStatsToggle = "";
+  root.querySelector(".comparison-chart-actions").append(statsToggle);
+  const statsRoot = document.createElement("section"); root.querySelector(".comparison-height-resize").after(statsRoot);
+  function forwardStatsEvent(event) {
+    const target = focusCanvas.getBoundingClientRect(), bounds = event.currentTarget.getBoundingClientRect();
+    const options = { clientX: target.left + (event.clientX - bounds.left) / bounds.width * target.width,
+      clientY: target.top + target.height / 2, deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode,
+      key: event.key, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey,
+      button: event.button, cancelable: true };
+    const EventType = event.type === "keydown" ? KeyboardEvent : event.type === "wheel" ? WheelEvent : MouseEvent;
+    if (!focusCanvas.dispatchEvent(new EventType(event.type, options))) event.preventDefault();
+    event.stopPropagation();
+  }
+  let statisticsInformationQueued = false;
+  function openStatisticsInformation() {
+    if (statisticsInformationQueued) return;
+    statisticsInformationQueued = true;
+    queueMicrotask(() => {
+      statisticsInformationQueued = false;
+      if (!active) return;
+      syncInformation();
+      information.scrollTop = 0;
+      if (ownerDocument.fullscreenElement === root.querySelector(".comparison-panel")) {
+        if (ownerDocument.defaultView.getComputedStyle(information).position === "static") information.scrollIntoView({ block: "nearest" });
+      } else {
+        onOpenInformation?.({ focus: false });
+        const sidebar = informationRoot?.closest(".workspace-tools");
+        if (sidebar) sidebar.scrollTop = 0;
+      }
+    });
+  }
+  const comparisonStatistics = window.ComparisonStats.create({ root: statsRoot, toggle: statsToggle, request,
+    initial: initialComparisonStats, onChange: onComparisonStatsChange,
+    readoutRoot: statsReadout, onOpenInformation: openStatisticsInformation,
+    onCursor(index, pinned) { if (!active || stale || filtering) return; cursorIndex = index; cursorPinned = pinned; paintFocus(); },
+    onKey: forwardStatsEvent, onWheel: forwardStatsEvent, onPointer: forwardStatsEvent,
+    onPan(fraction) { const range = getChartWindow(); if (range) changeWindow(range.startIndex - Math.round(fraction * range.count), range.count); }
+  });
+  function syncComparisonStatistics(refresh = false) {
+    comparisonStatistics.sync({ active, stale: stale || filtering || Boolean(baselineDate && !anchorAt),
+      context, stocks: scope, baselineAt: anchorAt || context?.timeline?.[0] }, refresh);
+  }
   const intervalColors = window.createComparisonIntervalColors({ root: el("color-controls"), request, onChange(repaint) {
     rebuildColors();
     if (repaint) { renderRows(); highlightedText(); scheduleBase(); paintFocus(); }
@@ -283,12 +330,35 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   }
   function rebuildColors() {
     curveColors.clear();
+    el("cap-scale").dataset.directional = String(intervalColors.directional);
+    el("color-zero").hidden = !intervalColors.directional;
     if (intervalColors.basis === "interval") {
       const rows = scope.filter(stock => intervalColors.value(stock.key) !== null);
       const values = [...new Set(rows.map(stock => intervalColors.value(stock.key)))].sort((a, b) => a - b);
       const palette = new Map(values.map((value, i) => [value, `hsl(${((values.length === 1 ? .5 : i / (values.length - 1)) * 140).toFixed(2)} 85% 60%)`]));
+      if (intervalColors.directional) {
+        palette.clear(); palette.set(0, "#FFFFFF");
+        // Rank distinct magnitudes so ties share colors and close values stay distinct.
+        for (const [sign, anchors] of [[1, ["#FACC15", "#FB923C", "#FF4D4F"]], [-1, ["#60A5FA", "#22D3EE", "#22C55E"]]]) {
+          const side = values.filter(value => value * sign > 0).sort((a, b) => Math.abs(a) - Math.abs(b));
+          side.forEach((value, i) => {
+            const position = side.length === 1 ? 2 : i / (side.length - 1) * 2;
+            const segment = Math.min(1, Math.floor(position)), weight = position - segment;
+            const channels = [1, 3, 5].map(offset => {
+              const a = parseInt(anchors[segment].slice(offset, offset + 2), 16);
+              const b = parseInt(anchors[segment + 1].slice(offset, offset + 2), 16);
+              return Math.round(a + (b - a) * weight).toString(16).padStart(2, "0");
+            });
+            palette.set(value, "#" + channels.join(""));
+          });
+        }
+      }
       for (const stock of rows) curveColors.set(stock.key, palette.get(intervalColors.value(stock.key)));
       el("color-min").textContent = intervalColors.format(values[0]); el("color-max").textContent = intervalColors.format(values.at(-1));
+      if (intervalColors.directional) {
+        el("color-min").textContent = values[0] < 0 ? intervalColors.format(values[0]) : "无下跌数据";
+        el("color-max").textContent = values.at(-1) > 0 ? intervalColors.format(values.at(-1)) : "无上涨数据";
+      }
       el("cap-status").textContent = intervalColors.status;
       return;
     }
@@ -303,6 +373,20 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       + (pending ? "正在加载 · " : "") + "缺失为灰色 · 指数独立配色";
   }
   const colorDescription = stock => intervalColors.basis === "interval" ? intervalColors.description(stock.key) : capDescription(stock);
+  const drawOrderPreferenceKey = "kline30.stock-comparison-draw-order.v1";
+  let drawMetric = "maxAbsPct";
+  try {
+    const saved = JSON.parse(localStorage.getItem(drawOrderPreferenceKey));
+    if (Object.hasOwn(drawMetricLabels, saved)) drawMetric = saved;
+  } catch { /* Keep the default drawing order when storage is unavailable. */ }
+  el("draw-order").value = drawMetric;
+  el("draw-order").addEventListener("change", () => {
+    const next = el("draw-order").value;
+    if (!Object.hasOwn(drawMetricLabels, next) || next === drawMetric) return;
+    drawMetric = next;
+    try { localStorage.setItem(drawOrderPreferenceKey, JSON.stringify(drawMetric)); } catch { /* Drawing remains usable without persistence. */ }
+    invalidateBase(); scheduleBase();
+  });
   let sort = { mode: "window", order: "desc", days: 20 };
   try {
     const saved = JSON.parse(localStorage.getItem("kline30.stock-comparison-sort.v1"));
@@ -579,6 +663,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     return anchorAt ? { ...body, baselineAt: anchorAt } : body;
   }
   function cancel() {
+    comparisonStatistics.sync({ active, stale: true, context: null, stocks: [] });
     finishHeightResize();
     clearDetails();
     queuedSignature = null;
@@ -589,13 +674,12 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     informationController?.abort(); informationController = null;
     informationPending = null; informationData = null; informationKey = null; informationError = "";
     controller = focusController = null; focusPending = null; pending = false;
-    clearTimeout(timer); clearTimeout(paintTimer); timer = paintTimer = null;
-    ++paintVersion;
-    if (baseFrame !== null) cancelAnimationFrame(baseFrame);
+    clearTimeout(timer); timer = null;
+    invalidateBase();
     if (focusFrame !== null) cancelAnimationFrame(focusFrame);
     if (markerFrame !== null) cancelAnimationFrame(markerFrame);
     markerFrame = null;
-    baseFrame = focusFrame = null; baseDrawing = baseDirty = false;
+    focusFrame = null;
     root.setAttribute("aria-busy", "false");
   }
   function pack(row) {
@@ -853,6 +937,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       highlightedText(); syncWindowControls(); return;
     }
     anchorAt = resolved.at; root.dataset.baseline = anchorAt || "";
+    syncComparisonStatistics(refresh);
     el("baseline").textContent = baselineText();
     if (!selectionCleared && !scope.some(stock => stock.key === highlighted)) highlighted = scope.some(stock => stock.key === context.stockKey) ? context.stockKey : scope[0]?.key || null;
     onHighlight?.(highlighted);
@@ -903,8 +988,9 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     drawing?.setTransform(ratio, 0, 0, ratio, 0, 0);
     return drawing;
   }
-  function drawCurve(drawing, curve, geo, alpha, lineWidth) {
+  function drawCurve(drawing, curve, geo, alpha, lineWidth, lineDash) {
     drawing.strokeStyle = color(curve.key); drawing.fillStyle = color(curve.key); drawing.globalAlpha = alpha; drawing.lineWidth = lineWidth;
+    drawing.setLineDash(lineDash);
     for (const segment of curve.segments) {
       drawing.beginPath();
       for (let i = 0; i < segment.length; i += 2) {
@@ -914,22 +1000,36 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       drawing.stroke();
       if (segment.length === 2) { drawing.beginPath(); drawing.arc(geo.x(segment[0]), geo.y(segment[1]), 2, 0, Math.PI * 2); drawing.fill(); }
     }
-    drawing.globalAlpha = 1;
+    drawing.setLineDash([]); drawing.globalAlpha = 1;
   }
   function scheduleBase() {
-    if (!active || !context) return;
+    if (!active || !context || stale) return;
     baseDirty = true;
     if (baseDrawing || paintTimer !== null) return;
     paintTimer = setTimeout(() => { paintTimer = null; paintBase(); }, 250);
   }
+  function invalidateBase() {
+    ++paintVersion;
+    clearTimeout(paintTimer); paintTimer = null;
+    if (baseFrame !== null) cancelAnimationFrame(baseFrame);
+    baseFrame = null; baseDrawing = baseDirty = false;
+  }
+  function drawingRows() {
+    // Scope order breaks ties, independent of asynchronous response arrival or list ranking.
+    const rows = scope.map(stock => curves.get(stock.key)).filter(Boolean);
+    const metric = curve => Number.isFinite(curve.drawMetrics?.[drawMetric]) ? curve.drawMetrics[drawMetric] : null;
+    return rows.sort((a, b) => {
+      const left = metric(a), right = metric(b);
+      return left === null ? right === null ? 0 : -1 : right === null ? 1 : left - right;
+    });
+  }
   function paintBase() {
-    if (!active || !context) return;
+    if (!active || !context || stale) return;
     baseDirty = false; baseDrawing = true;
     const token = ++paintVersion, bounds = baseCanvas.parentElement.getBoundingClientRect();
     const width = Math.max(280, bounds.width), height = Math.max(300, bounds.height || 420);
     const pad = Math.max(1, (extent[1] - extent[0]) * .08), min = extent[0] - pad, max = extent[1] + pad;
-    const geo = { width, height, left: 66, right: width - 16, top: 22, bottom: height - 42,
-      x: index => 66 + (width - 82) * (context.timeline.length === 1 ? .5 : index / (context.timeline.length - 1)),
+    const geo = { ...window.ComparisonStats.timeGeometry(width, context.timeline.length), height, top: 22, bottom: height - 42,
       y: value => height - 42 - (value - min) / (max - min) * (height - 64) };
     let drawing, buffer;
     try {
@@ -948,12 +1048,12 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     const tickLabel = stamp => width < 500 ? stamp.slice(0, 10) : stamp;
     drawing.textAlign = "left"; drawing.fillText(tickLabel(context.timeline[0]), geo.left, height - 14);
     if (context.timeline.length > 1) { drawing.textAlign = "right"; drawing.fillText(tickLabel(context.timeline.at(-1)), geo.right, height - 14); }
-    const rows = [...curves.values()]; let index = 0;
+    const rows = drawingRows(); let index = 0;
     function step() {
-      baseFrame = null;
       if (!active || token !== paintVersion) return;
+      baseFrame = null;
       const deadline = performance.now() + 8;
-      do { if (index < rows.length) drawCurve(drawing, rows[index++], geo, .35, 1); } while (index < rows.length && performance.now() < deadline);
+      do { if (index < rows.length) drawCurve(drawing, rows[index++], geo, .35, 1, [6, 4]); } while (index < rows.length && performance.now() < deadline);
       if (index < rows.length) { baseFrame = requestAnimationFrame(step); return; }
       const output = configure(baseCanvas, width, height);
       output?.drawImage(buffer, 0, 0, width, height);
@@ -1086,6 +1186,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     }
   }
   function paintFocus() {
+    comparisonStatistics.cursor(cursorIndex, cursorPinned);
     syncDetails();
     if (!active || !geometry || focusFrame !== null) return;
     focusFrame = requestAnimationFrame(() => {
@@ -1105,7 +1206,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
         drawing.drawImage(baseCanvas, geo.left * ratio, geo.top * ratio, (geo.right - geo.left) * ratio, (geo.bottom - geo.top) * ratio,
           geo.left + shift, geo.top, (geo.right - geo.left) * scale, geo.bottom - geo.top);
         drawing.translate(dx, 0); drawing.scale(scale, 1);
-        if (curve) drawCurve(drawing, curve, geo, 1, 2.5);
+        if (curve) drawCurve(drawing, curve, geo, 1, 2.5, []);
         drawing.restore();
         transformMarkerLayers(`translate(${dx} 0) scale(${scale} 1)`);
         const anchorNote = anchorAt ? "0轴日期保持不变" : "统一0%起点";
@@ -1114,7 +1215,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
         syncInformation();
         return;
       }
-      if (curve) drawCurve(drawing, curve, geo, 1, 2.5);
+      if (curve) drawCurve(drawing, curve, geo, 1, 2.5, []);
       el("cursor").textContent = "";
       el("marker-reading").textContent = "";
       if (cursorIndex === null || !context) { syncInformation(); return; }
@@ -1570,11 +1671,13 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       if (nextKey === signature && (scopeLabel !== nextScope.label || scope.some((stock, i) => stock !== nextScope.stocks[i]))) {
         scope = [...nextScope.stocks]; scopeLabel = nextScope.label; syncScopeMetadata(); rebuildColors(); updateStatus(); renderRows(); highlightedText(); scheduleBase();
       } else syncInformation();
+      syncComparisonStatistics();
       return;
     }
     cancel(); signature = "";
     queuedSignature = nextKey;
     stale = true; cursorIndex = null; cursorPinned = false; syncInformation();
+    syncComparisonStatistics();
     clearRecent();
     scheduleRanking();
     root.setAttribute("aria-busy", "true"); el("status").textContent = "股票范围或行情窗口已变化，正在更新对比…";
@@ -1598,12 +1701,24 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     if (filtering === value) return;
     filtering = value; root.querySelector(".comparison-plot").inert = value;
     if (value) {
-      cancel(); clearRecent(); signature = ""; stale = true;
-      curves.clear(); issues.clear(); clearPlot(); el("rows").replaceChildren(); el("legend").replaceChildren();
+      // Keep completed curves available until the new filter scope is known.
+      // A date/threshold edit can retain exactly the same objects and timeline.
+      const complete = processed === scope.length && !pending;
+      cancel(); clearRecent(); if (!complete) signature = ""; stale = true;
+      clearPlot(); el("rows").replaceChildren(); el("legend").replaceChildren();
       root.dataset.drawn = 0; root.setAttribute("aria-busy", "true");
       el("status").textContent = "正在按固定日期筛选对比对象，请等待筛选完成…";
       syncInformation();
-    } else { signature = ""; contextChanged(); }
+      syncComparisonStatistics();
+    } else {
+      const nextScope = getScope();
+      if (signature && contextKey(getContext(), nextScope.stocks) === signature) {
+        stale = false; scope = [...nextScope.stocks]; scopeLabel = nextScope.label;
+        syncScopeMetadata(); rebuildColors(); updateStatus(); renderRows(); highlightedText(); scheduleBase(); paintFocus();
+      }
+      contextChanged();
+      syncComparisonStatistics();
+    }
   }
   return {
     activate(value) { if (active === value) return; active = value; if (active) { signature = ""; recentSignature = ""; load(); } else { baselineStatistics.stop(); cursorIndex = null; cursorPinned = false; intervalColors.stop(); filtering = false; root.querySelector(".comparison-plot").inert = false; ++refreshGeneration; cancel(); recentController?.abort(); ++recentGeneration; clearTimeout(rankingTimer); rankingTimer = null; } },
@@ -1615,6 +1730,9 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     refresh, setFiltering,
     getBaselineDate: () => baselineDate,
     getPlotHeight: () => plotHeight,
+    getComparisonStats: () => comparisonStatistics.capture(),
+    setComparisonStats: (value, options) => comparisonStatistics.restore(value, options),
+    openStatisticsInformation,
     setBaselineDate(value) {
       const next = value || "";
       if (next && !calendarDate(next)) throw new Error("0轴日期无效。");
@@ -1624,6 +1742,6 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       if (active) contextChanged();
     },
     waitForContext() { if (!active) return; cancel(); baselineStatistics.stop(); clearRecent(); signature = ""; stale = true; syncWindowControls(); syncInformation(); el("status").textContent = "正在更新参考行情窗口…"; root.setAttribute("aria-busy", "true"); },
-    dispose() { active = false; ++refreshGeneration; cancel(); baselineStatistics.dispose(); intervalColors.dispose(); heightWindow.removeEventListener("pointermove", moveHeightResize); heightWindow.removeEventListener("pointerup", finishHeightResize); heightWindow.removeEventListener("pointercancel", finishHeightResize); recentController?.abort(); ++recentGeneration; clearTimeout(rankingTimer); resize.disconnect(); information.remove(); ownerDocument.removeEventListener("fullscreenchange", fullscreenChanged); }
+    dispose() { active = false; ++refreshGeneration; cancel(); comparisonStatistics.dispose(); baselineStatistics.dispose(); intervalColors.dispose(); heightWindow.removeEventListener("pointermove", moveHeightResize); heightWindow.removeEventListener("pointerup", finishHeightResize); heightWindow.removeEventListener("pointercancel", finishHeightResize); recentController?.abort(); ++recentGeneration; clearTimeout(rankingTimer); resize.disconnect(); information.remove(); ownerDocument.removeEventListener("fullscreenchange", fullscreenChanged); }
   };
 };

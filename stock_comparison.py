@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import statistics
 import struct
 from board_indices import BoardIndices, CHART_INDEX_CATEGORIES, index_instrument_type, parse_daily
 from market_data import ADJUSTMENTS, CHART_PERIODS, DataError, TZ, now, read_minute_bars, valid_factor
@@ -47,15 +48,23 @@ def build_curve(timeline, closes, baseline_at, target, missing_label):
         raise DataError(f"缺少{kind} {baseline_at} 的{missing_label}。")
     baseline = closes[baseline_at]
     segments, segment, last = [], [], -1
+    returns, previous_close = [], None
     for index, stamp in enumerate(timeline):
         if stamp not in closes:
             if segment:
                 segments.append(segment)
                 segment = []
+            previous_close = None
             continue
         value = 0.0 if stamp == baseline_at else (closes[stamp] / baseline - 1) * 100
         if not math.isfinite(value):
             raise DataError("累计涨跌幅计算结果无效。")
+        if previous_close is not None:
+            change = (closes[stamp] / previous_close - 1) * 100
+            if not math.isfinite(change):
+                raise DataError("收盘收益率计算结果无效。")
+            returns.append(change)
+        previous_close = closes[stamp]
         if index != last + 1 and segment:
             segments.append(segment)
             segment = []
@@ -65,11 +74,15 @@ def build_curve(timeline, closes, baseline_at, target, missing_label):
         segments.append(segment)
     if not segments:
         raise DataError("参考时间轴内没有可用收盘。")
+    minimum = min(point[1] for segment in segments for point in segment)
+    maximum = max(point[1] for segment in segments for point in segment)
+    draw_metrics = {"maxAbsPct": max(abs(minimum), abs(maximum)), "rangePct": maximum - minimum,
+                    "returnStdPct": statistics.pstdev(returns) if len(returns) >= 2 else None}
     sampled = sample_segments(segments, target)
     observed = sum(map(len, segments))
     return {"segments": sampled, "count": observed, "missing": len(timeline) - observed,
             "lastAt": timeline[last], "lastPct": segments[-1][-1][1],
-            "sampled": sum(map(len, sampled)) < observed}
+            "sampled": sum(map(len, sampled)) < observed, "drawMetrics": draw_metrics}
 
 
 class StockComparison:

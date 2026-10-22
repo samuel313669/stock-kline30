@@ -21,27 +21,28 @@ const change = (ui, selector, value, event = 'input') => {
   ui.$(selector).value = value; ui.$(selector).dispatchEvent(new ui.window.Event(event, { bubbles: true }));
 };
 const keys = ui => [...ui.window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key);
-const press = (ui, key) => ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+const globalKeys = ui => [...ui.window.document.querySelectorAll('.global-stock-result')].map(node => node.dataset.key);
+const press = (ui, key) => ui.$('#global-stock-search-input').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
 test('polyphonic global search keeps unique results, keyboard selection, Enter and Escape filter restoration', async t => {
-  const ui = setup(t, fixture, null); await ready(ui);
+  const ui = setup(t, fixture, null); await ready(ui); ui.$('#toggle-global-search').click();
   ui.$('[data-category="industry"]').click();
   change(ui, '#stock-group', group.id, 'change'); ui.$('[data-market="sz"]').click();
   for (const query of ['cxkj', 'zxkj', 'changxinkeji', 'zhangxinkeji', 'ＣＸＫＪ', 'chang xin’ke-ji']) {
-    change(ui, '#stock-search', query); assert.deepEqual(keys(ui), ['000001']);
+    change(ui, '#global-stock-search-input', query); assert.deepEqual(keys(ui), ['000001']);
   }
-  change(ui, '#stock-search', 'zqyx'); await waitFor(() => keys(ui).includes('index-sh-881001'));
-  assert.deepEqual(keys(ui), ['index-sh-881001']);
-  change(ui, '#stock-search', 'caqc'); press(ui, 'ArrowDown');
+  change(ui, '#global-stock-search-input', 'zqyx'); await waitFor(() => globalKeys(ui).includes('index-sh-881001'));
+  assert.deepEqual(globalKeys(ui), ['index-sh-881001']);
+  change(ui, '#global-stock-search-input', 'caqc'); press(ui, 'Enter');
   await waitFor(() => ui.$('.stock-view').stockData.key === '000002');
-  assert.equal(ui.$('#stock-search').value, 'caqc');
-  press(ui, 'Enter'); assert.equal(ui.$('#stock-search').value, ''); assert.deepEqual(keys(ui), ['000001']);
+  assert.equal(ui.$('#global-stock-search-input').value, '');
+  assert.equal(ui.$('#global-stock-search-input').value, ''); assert.deepEqual(keys(ui), ['000001']);
   assert.equal(ui.$('.stock-view').stockData.key, '000002');
   assert.equal(ui.$('#stock-group').value, group.id); assert.equal(ui.$('[data-market="sz"]').getAttribute('aria-pressed'), 'true');
-  change(ui, '#stock-search', 'c'); change(ui, '#stock-search', 'cx'); change(ui, '#stock-search', 'cxkj');
-  press(ui, 'ArrowDown');
+  ui.$('#toggle-global-search').click(); change(ui, '#global-stock-search-input', 'c'); change(ui, '#global-stock-search-input', 'cx'); change(ui, '#global-stock-search-input', 'cxkj');
+  press(ui, 'Enter');
   await waitFor(() => ui.$('.stock-view').stockData.key === '000001');
-  press(ui, 'Escape'); assert.equal(ui.$('#stock-search').value, ''); assert.deepEqual(keys(ui), ['000001']);
+  ui.$('#toggle-global-search').click(); press(ui, 'Escape'); assert.equal(ui.$('#global-stock-search-input').value, ''); assert.deepEqual(keys(ui), ['000001']);
   change(ui, '#group-search', 'cxkj'); assert.equal(ui.$('#stock-group').options.length, 2);
   assert.doesNotMatch(ui.$('#stock-group').options[0].textContent, /没有匹配/);
   change(ui, '#group-search', 'no-match'); assert.match(ui.$('#stock-group').options[0].textContent, /没有匹配/);

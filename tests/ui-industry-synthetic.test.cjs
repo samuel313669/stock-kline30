@@ -53,7 +53,7 @@ test('synthetic lists search/page across markets, retain the applied date and op
   assert.equal(ui.$('.market-tabs').hidden, true);
   ui.$('#nav-next').click(); assert.equal(ui.$('#nav-page').textContent, '2 / 2');
   ui.$('#stock-search').value = 'hangye64'; ui.$('#stock-search').dispatchEvent(new ui.window.Event('input'));
-  assert.equal(ui.window.document.querySelectorAll('.stock-nav').length, 2, 'global search includes equal and median methods');
+  assert.equal(ui.window.document.querySelectorAll('.stock-nav').length, 1, 'list search retains the selected equal-weight method');
   ui.$('.stock-nav[data-key="index-industry-equal-X1064"]').click();
   await waitFor(() => ready(ui) && ui.$('.stock-view').stockData.key === 'index-industry-equal-X1064');
   assert.equal(ui.$('[data-period="30"]').disabled, true);
@@ -134,4 +134,39 @@ test('mixed comparison prepares both industry methods together, ranks, and reloa
   ui.$('#industry-baseline-date').value = dates[2]; ui.$('#apply-industry-baseline').click();
   await waitFor(() => ui.requests.some(req => req.route === '/api/stock-comparison/query' && req.body.baselineDate === dates[2]));
   assert.deepEqual(ui.errors, []);
+});
+
+
+test('global catalog search defers the default synthetic baseline until explicit confirmation', async t => {
+  const ui = setup(t, fixture, null); await waitFor(() => ready(ui));
+  ui.$('#stock-search').value = 'gpj'; ui.$('#stock-search').dispatchEvent(new ui.window.Event('input'));
+  ui.$('#toggle-global-search').click();
+  const input = ui.$('#global-stock-search-input'); input.value = 'hangye0'; input.dispatchEvent(new ui.window.Event('input'));
+  await waitFor(() => ui.$('.global-stock-result[data-key="index-industry-equal-X1000"]'));
+  assert.equal(ui.$('#industry-baseline-date').value, '');
+  assert.equal(ui.requests.filter(req => req.route.startsWith('/api/board-indices/index-industry-')).length, 0);
+  ui.$('.global-stock-result[data-key="index-industry-equal-X1000"]').click();
+  await waitFor(() => ready(ui) && ui.$('.stock-view').stockData.key === 'index-industry-equal-X1000');
+  assert.equal(ui.$('.stock-view').stockData.meta.baselineDate, dates[0]);
+  assert.equal(ui.$('#industry-baseline-date').value, dates[0]); assert.equal(ui.$('#stock-search').value, 'gpj');
+  assert.equal(ui.$('#global-stock-search').hidden, true); assert.deepEqual(ui.errors, []);
+});
+
+
+test('mobile global comparison confirmation keeps the original sidebar when a synthetic result switches to daily bars', async t => {
+  const ui = setup(t, fixture, null);
+  ui.window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: () => () => {} });
+  await waitFor(() => ready(ui)); ui.$('[data-view="comparison"]').click();
+  await waitFor(() => ui.$('#stock-comparison').getAttribute('aria-busy') === 'false');
+  ui.window.innerWidth = 390; ui.window.dispatchEvent(new ui.window.Event('resize'));
+  ui.$('#toggle-left-sidebar').click(); ui.$('#stock-search').focus();
+  ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  ui.$('#toggle-left-sidebar').click();
+  ui.$('#toggle-global-search').click();
+  const input = ui.$('#global-stock-search-input'); input.value = 'hangye0'; input.dispatchEvent(new ui.window.Event('input'));
+  await waitFor(() => ui.$('.global-stock-result[data-key="index-industry-equal-X1000"]'));
+  ui.$('.global-stock-result[data-key="index-industry-equal-X1000"]').click();
+  await waitFor(() => ready(ui) && ui.$('.stock-view').stockData.meta.period === 'day');
+  assert.equal(ui.$('#stock-navigation').hidden, false); assert.equal(ui.$('#global-stock-search').hidden, true);
+  assert.equal(ui.window.document.body.dataset.workspaceView, 'comparison'); assert.deepEqual(ui.errors, []);
 });

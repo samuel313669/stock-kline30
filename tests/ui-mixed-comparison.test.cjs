@@ -57,8 +57,8 @@ test('current-list markers use only stocks retained by the mixed index compariso
   await ready(ui); await processed(ui, 2);
   assert.deepEqual([...ui.window.document.querySelectorAll('[data-comparison-row]')].map(row => row.dataset.comparisonRow).sort(), ['000001','index-sh-880501']);
   change(ui, '[data-stat-marker-scope]', 'list'); ui.$('[data-chart-statistics]').click();
-  await waitFor(() => ui.requests.some(req => req.route === '/api/indicator-stats/jobs'));
-  assert.deepEqual(ui.requests.find(req => req.route === '/api/indicator-stats/jobs').body.codes, ['000001']);
+  await waitFor(() => ui.requests.some(req => req.route === '/api/indicator-stats/jobs' && req.body.consumer === 'chart-markers'));
+  assert.deepEqual(ui.requests.find(req => req.route === '/api/indicator-stats/jobs' && req.body.consumer === 'chart-markers').body.codes, ['000001']);
   assert.deepEqual(ui.errors, []);
 });
 async function open(ui) { await ready(ui); ui.$('[data-view="comparison"]').click(); await processed(ui, 2); }

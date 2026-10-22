@@ -17,6 +17,7 @@
         (async () => {
           try {
             const response = await fetchImpl(base + job.path, { method: job.method, signal: job.controller.signal,
+              ...(job.keepalive ? { keepalive: true } : {}),
               cache: "no-store", ...(job.body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(job.body) }) });
             if (!response.ok) {
               let data; try { data = await response.json(); } catch { data = {}; }
@@ -38,10 +39,10 @@
     function request(path, options = {}) {
       if (options.signal?.aborted) return Promise.reject(cancelled());
       const method = options.method || "GET", kind = options.responseKind || "json";
-      const identity = JSON.stringify([method, path, stable(options.body), kind]);
+      const identity = JSON.stringify([method, path, stable(options.body), kind, Boolean(options.keepalive)]);
       let job = pending.get(identity);
       if (!job) {
-        job = { path, method, kind, identity, body: options.body, controller: new AbortController(), subscribers: new Set() };
+        job = { path, method, kind, identity, body: options.body, keepalive: Boolean(options.keepalive), controller: new AbortController(), subscribers: new Set() };
         pending.set(identity, job); queue.push(job);
       }
       const promise = new Promise((resolve, reject) => {

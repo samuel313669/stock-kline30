@@ -8,10 +8,10 @@ const boards = [board('000001', '上证指数', '主要指数', { aliases: ['沪
   ...['equal', 'median'].map(method => ({ id: `index-industry-${method}-X1`, name: '煤炭 · ' + method,
     category: '行业', synthetic: true, calculationMethod: method, industryLevel: '行业', memberTotal: 2,
     code: null, exchange: null, searchKeys: ['meitan', 'mt'] }))];
-const keys = ui => [...ui.window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key);
+const keys = ui => [...ui.window.document.querySelectorAll('.global-stock-result')].map(node => node.dataset.key);
 const boardKey = row => row.synthetic ? row.id : 'index-' + row.id.replace(':', '-');
 const ready = ui => waitFor(() => ui.$('.chart-svg') && ui.$('#app').getAttribute('aria-busy') === 'false');
-const search = (ui, value) => { ui.$('#stock-search').value = value; ui.$('#stock-search').dispatchEvent(new ui.window.Event('input')); };
+const search = (ui, value) => { if (ui.$('#global-stock-search').hidden) ui.$('#toggle-global-search').click(); ui.$('#global-stock-search-input').value = value; ui.$('#global-stock-search-input').dispatchEvent(new ui.window.Event('input')); };
 const fixture = req => {
   if (req.route === '/api/board-indices') return jsonResponse({ indices: [...boards, boards[1]], meta: {} });
   if (req.route === '/api/stock-comparison/query') return jsonResponse({ series: req.body.codes.map(key => ({ key,
@@ -36,12 +36,12 @@ test('every category uses the same stable global universe with types, aliases, p
     for (const [query, expected] of [['000001', ['000001', 'index-sh-000001']], ['沪指', ['index-sh-000001']],
       ['ＳＺＺＳ', ['index-sh-000001']], ['rgzn', ['index-sh-880501']], ['mt', ['index-sh-881001', 'index-industry-equal-X1', 'index-industry-median-X1']]]) {
       search(ui, query); assert.deepEqual(keys(ui), expected, category + '/' + query);
-      assert.equal(ui.$('label[for="stock-search"]').textContent, '搜索股票／指数');
+      assert.equal(ui.$('label[for="global-stock-search-input"]').textContent, '全局搜索股票／指数');
     }
   }
-  assert.match(ui.$('#stock-list').textContent, /行业指数 · 原始/);
-  assert.match(ui.$('#stock-list').textContent, /合成行业指数 · 等权/);
-  assert.match(ui.$('#stock-list').textContent, /合成行业指数 · 中位数/);
+  assert.match(ui.$('#global-stock-results').textContent, /行业指数 · 原始/);
+  assert.match(ui.$('#global-stock-results').textContent, /合成行业指数 · 等权/);
+  assert.match(ui.$('#global-stock-results').textContent, /合成行业指数 · 中位数/);
   assert.equal(ui.requests.filter(req => req.route === '/api/board-indices').length, 1);
   assert.equal(ui.requests.slice(reads).filter(req => /^\/api\/(stocks|board-indices|industry-indices)\/.+/.test(req.route)).length, 0);
   search(ui, ''); assert.equal(ui.$('#nav-page').textContent, '1 / 1');
@@ -53,18 +53,18 @@ test('pending catalog keeps stocks, coalesces requests, uses the latest query an
   let resolveCatalog;
   const ui = create(t, req => req.route === '/api/board-indices' ? new Promise(resolve => { resolveCatalog = resolve; }) : undefined);
   await ready(ui); search(ui, 'gpj'); await waitFor(() => resolveCatalog);
-  assert.deepEqual(keys(ui), ['000001']); assert.match(ui.$('#stock-search-status').textContent, /正在补充指数/);
+  assert.deepEqual(keys(ui), ['000001']); assert.match(ui.$('#global-stock-status').textContent, /正在补充指数/);
   search(ui, 'rgzn'); search(ui, 'mt');
   assert.equal(ui.requests.filter(req => req.route === '/api/board-indices').length, 1);
   resolveCatalog(jsonResponse({ indices: boards, meta: {} })); await waitFor(() => keys(ui).length === 3);
   assert.deepEqual(keys(ui), ['index-sh-881001', 'index-industry-equal-X1', 'index-industry-median-X1']);
-  assert.equal(ui.$('#stock-search').value, 'mt'); assert.deepEqual(ui.errors, []);
+  assert.equal(ui.$('#global-stock-search-input').value, 'mt'); assert.deepEqual(ui.errors, []);
   let finish;
   const cleared = create(t, req => req.route === '/api/board-indices' ? new Promise(resolve => { finish = resolve; }) : undefined);
   await ready(cleared); search(cleared, 'mt'); await waitFor(() => finish);
   search(cleared, ''); cleared.$('[data-category="favorites"]').click();
   finish(jsonResponse({ indices: boards, meta: {} })); await waitFor(() => cleared.$('#industry-index-status').textContent.includes('原始点位'));
-  assert.deepEqual(keys(cleared), []); assert.equal(cleared.$('#stock-search-status').hidden, true);
+  assert.deepEqual(keys(cleared), []); assert.equal(cleared.$('#global-stock-search-input').value, '');
   assert.equal(cleared.$('[data-category="favorites"]').getAttribute('aria-pressed'), 'true'); assert.deepEqual(cleared.errors, []);
 });
 
@@ -72,24 +72,25 @@ test('catalog failure reports incomplete results, retains stock matches and retr
   let fail = true;
   const ui = create(t, req => req.route === '/api/board-indices' && fail ? Promise.reject(new Error('目录故障')) : undefined);
   const catalogReads = () => ui.requests.filter(req => req.route === '/api/board-indices').length;
-  await ready(ui); search(ui, 'gpj'); await waitFor(() => !ui.$('#retry-search-indices').hidden);
-  assert.deepEqual(keys(ui), ['000001']); assert.match(ui.$('#stock-search-status').textContent, /目录未完整.*目录故障/);
-  search(ui, 'rgzn'); assert.match(ui.$('#search-empty').textContent, /指数目录未完整/);
+  await ready(ui); search(ui, 'gpj'); await waitFor(() => !ui.$('#global-search-retry').hidden);
+  assert.deepEqual(keys(ui), ['000001']); assert.match(ui.$('#global-stock-status').textContent, /目录未完整.*目录故障/);
+  search(ui, 'rgzn'); assert.match(ui.$('#global-stock-status').textContent, /目录未完整/);
   const before = catalogReads();
-  fail = false; ui.$('#retry-search-indices').click(); await waitFor(() => keys(ui).includes('index-sh-880501'));
-  assert.equal(ui.$('#retry-search-indices').hidden, true); assert.equal(catalogReads(), before + 1);
-  search(ui, '不存在'); assert.equal(ui.$('#search-empty').textContent, '全局没有匹配的股票或指数'); assert.deepEqual(ui.errors, []);
+  fail = false; ui.$('#global-search-retry').click(); await waitFor(() => keys(ui).includes('index-sh-880501'));
+  assert.equal(ui.$('#global-search-retry').hidden, true); assert.equal(catalogReads(), before + 1);
+  search(ui, '不存在'); assert.equal(ui.$('#global-stock-status').textContent, '全局没有匹配的股票或指数'); assert.deepEqual(ui.errors, []);
 });
 
-test('index-category current-list statistics use only search stocks and comparison search preserves curves and date exclusions', async t => {
+test('global search leaves current-list statistics and comparison curves unchanged', async t => {
   const storage = { 'kline30.page-preferences.v1': JSON.stringify({ version: 1, year, stock: '000001', period: 'day', adjustment: 'none' }),
     'kline30.chart-statistics-markers.v1': JSON.stringify({ enabled: true, scope: 'list', lookback: 20, metric: 'sma' }) };
   const ui = create(t, req => req.route === '/api/indicator-stats/jobs' ? jsonResponse({ id: 'scope', status: 'failed', error: '仅验证范围' }) : undefined, storage);
   await ready(ui); search(ui, '000001'); await waitFor(() => keys(ui).length === 2);
-  ui.$('[data-category="marketIndices"]').click();
-  await waitFor(() => ui.requests.some(req => req.route === '/api/indicator-stats/jobs' && req.body.codes?.join(',') === '000001'));
-  const jobs = ui.requests.filter(req => req.route === '/api/indicator-stats/jobs');
-  assert.deepEqual(jobs.at(-1).body.codes, ['000001']);
+  await waitFor(() => ui.requests.some(req => req.route === '/api/indicator-stats/jobs'));
+  const jobs = ui.requests.filter(req => req.route === '/api/indicator-stats/jobs').length;
+  search(ui, 'rgzn'); search(ui, '');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(ui.requests.filter(req => req.route === '/api/indicator-stats/jobs').length, jobs);
   search(ui, ''); ui.$('[data-category="all"]').click(); ui.$('[data-view="comparison"]').click();
   await waitFor(() => ui.$('#stock-comparison').dataset.processed === '2');
   const anchor = ui.$('.stock-view'), reads = ui.requests.filter(req => req.route.startsWith('/api/stock-comparison/')).length;
@@ -108,9 +109,7 @@ test('global results retain excluded comparison candidates and selection reports
       amplitude: { enabled: false, min: null, max: null, mode: 'amplitude' } } }) });
   await ready(ui); await waitFor(() => ui.$('#stock-comparison').dataset.processed === '1');
   search(ui, '000002'); assert.deepEqual(keys(ui), ['000002']);
-  assert.match(ui.$('.stock-nav').textContent, /未满足过滤条件/);
-  ui.$('.stock-nav').click(); assert.match(ui.$('[data-comparison-filter-summary]').textContent, /未满足过滤条件|未通过|不符合/);
-  await waitFor(() => ui.$('#stock-search-status').textContent.includes('全部股票／指数'));
+  ui.$('.global-stock-result').click(); assert.match(ui.$('[data-comparison-filter-summary]').textContent, /未满足过滤条件|未通过|不符合/);
   assert.equal(ui.$('#stock-comparison').dataset.participating, '1'); assert.deepEqual(ui.errors, []);
 });
 
@@ -125,17 +124,17 @@ test('mixed-result keyboard confirmation respects index adjustment and global pa
   });
   await ready(ui); ui.$('[data-category="favorites"]').click();
   search(ui, '导航对象'); await waitFor(() => keys(ui).length === 60);
-  assert.equal(ui.$('#nav-page').textContent, '1 / 2'); ui.$('#nav-next').click();
-  assert.equal(ui.$('#nav-page').textContent, '2 / 2'); assert.equal(keys(ui).length, 10);
-  search(ui, '000001'); assert.deepEqual(keys(ui), ['000001', 'index-sh-000001']); ui.$('#stock-search').focus();
-  const press = (key, options = {}) => ui.$('#stock-search').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+  assert.equal(ui.$('#global-search-page').textContent, '1 / 2'); ui.$('#global-search-next').click();
+  assert.equal(ui.$('#global-search-page').textContent, '2 / 2'); assert.equal(keys(ui).length, 10);
+  search(ui, '000001'); assert.deepEqual(keys(ui), ['000001', 'index-sh-000001']); ui.$('#global-stock-search-input').focus();
+  const press = (key, options = {}) => ui.$('#global-stock-search-input').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
   const reads = ui.requests.length; press('ArrowDown', { isComposing: true }); assert.equal(ui.requests.length, reads);
-  press('ArrowDown'); await waitFor(() => ui.$('.stock-view').stockData.key === 'index-sh-000001' && ui.$('#app').getAttribute('aria-busy') === 'false');
-  assert.equal(ui.$('#stock-search').value, '000001'); assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
+  press('ArrowDown'); assert.equal(ui.$('.stock-view').stockData.key, '000001'); press('Enter'); await waitFor(() => ui.$('.stock-view').stockData.key === 'index-sh-000001' && ui.$('#app').getAttribute('aria-busy') === 'false');
+  assert.equal(ui.$('#global-stock-search-input').value, '');
   assert.equal(ui.$('#adjustment').disabled, true); assert.equal(ui.$('#adjustment').value, 'none');
-  press('Enter'); assert.equal(ui.$('#stock-search').value, ''); assert.deepEqual(keys(ui), []);
+  assert.equal(ui.$('#global-stock-search').hidden, true); assert.deepEqual(keys(ui), []);
   assert.equal(ui.$('#nav-page').textContent, '1 / 1'); assert.equal(ui.$('[data-category="favorites"]').getAttribute('aria-pressed'), 'true');
   assert.equal(ui.$('.stock-view').stockData.key, 'index-sh-000001');
-  search(ui, '沪指'); press('Escape'); assert.equal(ui.$('#stock-search-status').hidden, true); assert.deepEqual(keys(ui), []);
+  search(ui, '沪指'); press('Escape'); assert.equal(ui.$('#global-stock-search').hidden, true); assert.deepEqual(keys(ui), []);
   assert.deepEqual(ui.errors, []);
 });

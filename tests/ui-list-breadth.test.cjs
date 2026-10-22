@@ -124,9 +124,9 @@ test('search, favorites and restored schemes use the actual full list and keep i
   ui.$('.scheme-name').value = '列表副图'; ui.$('.scheme-save').click();
   ui.$('#stock-search').value = '股票甲'; ui.$('#stock-search').dispatchEvent(new ui.window.Event('input', { bubbles: true }));
   await waitFor(() => listJobs(ui).filter(req => req.body.codes.length === 1).length === 2);
-  await waitFor(() => ui.$('[data-tooltip-sub-pane="3"]').textContent.includes('全市场搜索“股票甲”'));
+  await waitFor(() => ui.$('[data-tooltip-sub-pane="3"]').textContent.includes('名单内搜索“股票甲”'));
   assert.deepEqual(listJobs(ui).at(-1).body.codes, ['000001']);
-  assert.match(ui.$('[data-tooltip-sub-pane="3"]').textContent, /全市场搜索“股票甲”/);
+  assert.match(ui.$('[data-tooltip-sub-pane="3"]').textContent, /名单内搜索“股票甲”/);
   ui.$('.scheme-restore').click();
   await waitFor(() => ui.$('.scheme-status').textContent.includes('方案已恢复'));
   await waitFor(() => listJobs(ui).at(-1).body.codes.length === 2);

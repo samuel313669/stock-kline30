@@ -587,7 +587,7 @@ test('header layout controls recover hidden sidebars and stay available across c
   assert.deepEqual(ui.errors, []);
 });
 
-test('slash toggles the desktop stock list from the chart and search without changing filters, dates or cursor', async t => {
+test('slash toggles global search in every view and editors retain slash without changing the stock list', async t => {
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
   const press = (target, options = {}) => {
@@ -598,57 +598,23 @@ test('slash toggles the desktop stock list from the chart and search without cha
   $('[data-bar-index="2"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   const cursor = $('.chart-date-cursor').dataset.cursorTime, datesBefore = $('.stock-view').getDateWindow();
   const reads = ui.requests.filter(req => /^\/api\/stocks\/\d{6}$/.test(req.route)).length;
-  assert.equal(press($('.chart-scroll')), true);
-  assert.equal($('#stock-navigation').hidden, true); assert.equal(window.document.activeElement, $('.chart-scroll'));
-  assert.equal(JSON.parse(window.localStorage.getItem('kline30.layout.v1')).left, false);
-  assert.equal(press($('.chart-scroll')), true);
-  assert.equal($('#stock-navigation').hidden, false); assert.equal(window.document.activeElement, $('#stock-search'));
-  assert.equal($('#stock-search').selectionStart, 0); assert.equal($('#stock-search').selectionEnd, 3);
-  assert.equal(press($('#stock-search'), { repeat: true }), true); assert.equal($('#stock-navigation').hidden, false);
-  assert.equal(press($('#stock-search'), { key: 'Process', keyCode: 229, isComposing: true }), false);
-  assert.equal($('#stock-navigation').hidden, false);
-  assert.equal(press($('#stock-search')), true);
-  assert.equal($('#stock-navigation').hidden, true); assert.equal($('#stock-search').value, 'gpj');
-  assert.equal(window.document.activeElement, $('.chart-scroll'));
+  for (const view of ['chart', 'trading', 'statistics']) {
+    $(`[data-view="${view}"]`).click();
+    assert.equal(press($(`[data-view="${view}"]`)), true);
+    assert.equal($('#global-stock-search').hidden, false); assert.equal($('#stock-navigation').hidden, false);
+    assert.equal(window.document.activeElement, $('#global-stock-search-input'));
+    assert.equal(press($('#global-stock-search-input')), false); assert.equal(press($('#stock-search')), false);
+    assert.equal($('#stock-search').value, 'gpj');
+    assert.equal(press($(`[data-view="${view}"]`)), true); assert.equal($('#global-stock-search').hidden, true);
+  }
+  $('[data-view="chart"]').click();
   assert.equal($('.chart-date-cursor').dataset.cursorTime, cursor); assert.deepEqual($('.stock-view').getDateWindow(), datesBefore);
   for (const options of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }]) assert.equal(press($('.chart-scroll'), options), false);
   $('#shortcuts-enabled').checked = false; assert.equal(press($('.chart-scroll')), false);
   $('#shortcuts-enabled').checked = true; $('#show-shortcuts').click(); assert.equal(press($('.chart-scroll')), false); $('#close-shortcuts').click();
   assert.equal(press($('.scheme-name')), false);
-  assert.equal(press($('.chart-scroll'), { key: 'Process', keyCode: 229, isComposing: true }), true);
-  assert.equal($('#stock-navigation').hidden, false);
-  $('[data-view="trading"]').click();
-  assert.equal(press($('.chart-scroll')), true); assert.equal($('#stock-navigation').hidden, true);
-  $('[data-view="statistics"]').click();
-  assert.equal(press(window.document.body), true); assert.equal(window.document.activeElement, $('#stats-search'));
-  assert.equal($('#stock-navigation').hidden, true); assert.equal(press($('#stats-search')), false);
   assert.equal(ui.requests.filter(req => /^\/api\/stocks\/\d{6}$/.test(req.route)).length, reads);
   assert.deepEqual(ui.errors, []);
-});
-
-test('slash opens and closes the mobile stock drawer from search, keeps desktop visibility and recovers after a load failure', async t => {
-  const ui = setup(t, req => req.route === '/api/stocks/000002' ? Promise.resolve(new Response(JSON.stringify({ error: '读取失败' }), { status: 500 })) : undefined), { $, window } = ui;
-  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
-  const saved = window.localStorage.getItem('kline30.layout.v1');
-  window.innerWidth = 390; window.dispatchEvent(new window.Event('resize'));
-  const press = target => {
-    const event = new window.KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }); target.dispatchEvent(event); return event.defaultPrevented;
-  };
-  assert.equal(press($('.chart-scroll')), true);
-  assert.equal($('#stock-navigation').getAttribute('aria-modal'), 'true'); assert.equal(window.document.activeElement, $('#stock-search'));
-  $('#stock-search').value = 'gpy'; $('#stock-search').dispatchEvent(new window.Event('input'));
-  assert.equal(press($('#stock-search')), true);
-  assert.equal($('#stock-navigation').hidden, true); assert.equal($('.workspace-content').inert, false);
-  assert.equal(window.document.activeElement, $('.chart-scroll')); assert.equal($('#stock-search').value, 'gpy');
-  assert.equal(window.localStorage.getItem('kline30.layout.v1'), saved);
-  $('#toggle-right-sidebar').click();
-  assert.equal(press($('[data-close-sidebar="right"]')), true);
-  assert.equal($('#chart-tools').hidden, true); assert.equal($('#stock-navigation').hidden, false);
-  $('.stock-nav[data-key="000002"]').click(); await waitFor(() => $('.retry-stock'));
-  assert.equal(press($('#toggle-left-sidebar')), true); assert.equal(window.document.activeElement, $('#stock-search'));
-  assert.equal(press($('#stock-search')), true); assert.equal(window.document.activeElement, $('.chart-scroll'));
-  window.innerWidth = 1440; window.dispatchEvent(new window.Event('resize'));
-  assert.equal($('#stock-navigation').hidden, false); assert.deepEqual(ui.errors, []);
 });
 
 test('narrow sidebars open on demand, respect modal keyboard focus and retain desktop preferences', async t => {
@@ -672,7 +638,7 @@ test('narrow sidebars open on demand, respect modal keyboard focus and retain de
   assert.equal($('.workspace-content').inert, false);
   assert.equal(window.document.activeElement.id, 'toggle-right-sidebar');
   $('#shortcuts-enabled').checked = true;
-  key('/');
+  $('#toggle-left-sidebar').click(); $('#stock-search').focus();
   assert.equal($('#stock-navigation').hidden, false);
   assert.equal(window.document.activeElement.id, 'stock-search');
   $('#stock-search').value = 'gpy'; $('#stock-search').dispatchEvent(new window.Event('input'));
@@ -694,7 +660,7 @@ test('volume record backgrounds stay inside the subchart through indicator chang
   }), { $, window } = ui;
   await waitFor(() => $('.chart-svg [data-record-type="volumeHigh"]') && $('.chart-svg [data-record-type="volumeLow"]'));
   function checkBounds() {
-    const subTop = Number($('[data-sub-indicator]').getAttribute('y')) + 9;
+    const subTop = Number($('.chart-svg > g[data-sub-pane]').dataset.subTop);
     const bottom = Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]) - 30;
     for (const band of window.document.querySelectorAll('.chart-svg [data-record-day]')) {
       const top = Number(band.getAttribute('y')), end = top + Number(band.getAttribute('height'));
@@ -1247,8 +1213,8 @@ test('physical navigation works through IME while letters focus native search wi
   };
   const before = window.localStorage.getItem('kline30.chart-indicators.v3');
   assert.equal(press('KeyM'), false);
-  assert.equal(window.document.activeElement, $('#stock-search'));
-  assert.equal($('#stock-search').value, '');
+  assert.equal(window.document.activeElement, $('#global-stock-search-input'));
+  assert.equal($('#global-stock-search-input').value, '');
   assert.equal(press('ArrowRight'), true);
   assert.equal($('.tooltip').dataset.pinned, 'true');
   assert.equal(press('KeyC', $('.record-enabled')), false);

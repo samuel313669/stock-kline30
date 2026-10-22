@@ -39,7 +39,7 @@ test('two navigation tabs separate controls and restore the other category and g
   $('#stock-search').value = '股票甲'; $('#stock-search').dispatchEvent(new window.Event('input', { bubbles: true }));
   $('#stock-favorites-tab').click(); $('#stock-other-tab').click();
   assert.equal($('#stock-search').value, '股票甲');
-  assert.deepEqual(codes(ui), ['000001']);
+  assert.deepEqual(codes(ui), []);
   assert.equal(quotes(), before);
   assert.deepEqual(ui.errors, []);
 });

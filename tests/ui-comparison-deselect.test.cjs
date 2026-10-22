@@ -97,12 +97,13 @@ function isolated(t, respond) {
   const { window } = new JSDOM('<main></main><aside></aside>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost/' });
   canvas(window); window.ResizeObserver = class { observe() {} disconnect() {} };
   window.Element.prototype.getBoundingClientRect = () => ({ width: 1100, height: 420, left: 0, top: 0 });
-  for (const file of ['comparison-baseline-stats.js', 'stock-comparison.js']) window.eval(fs.readFileSync(path.join(project, file), 'utf8'));
+  for (const file of ['comparison-baseline-stats.js', 'comparison-stats.js', 'stock-comparison.js']) window.eval(fs.readFileSync(path.join(project, file), 'utf8'));
   const stocks = [{ key: '000001', name: '股票甲', code: '000001.SZ' }, { key: 'index-sh-000001', name: '上证指数', code: '000001.SH' }];
   const context = { stockKey: '000001', stockName: '股票甲', period: 'day', adjust: 'none', timeline: dates.slice(0, 3).map(date => date + ' 15:00') };
   const root = window.document.querySelector('main'), information = window.document.querySelector('aside');
   const pending = [], reads = [], highlights = [];
   const module = window.createStockComparison({ root, informationRoot: information, initialKey: '000001', initialBaselineDate: dates[1],
+    initialComparisonStats: { ...window.ComparisonStats.defaults(), enabled: false },
     getContext: () => context, getScope: () => ({ stocks, label: '混合列表' }), onHighlight: key => highlights.push(key),
     request: async (route, options) => {
       if (route.endsWith('/baseline-stats')) return baselineResult(options.body);

@@ -32,7 +32,7 @@ test('industry list includes only industry sources, searches pinyin, opens unadj
   assert.equal(ui.window.document.querySelectorAll('.industry-index-row').length, 2);
   assert.equal(ui.$('.industry-index-row .favorite-toggle'), null);
   assert.equal(ui.$('#stock-count').textContent, '2');
-  assert.equal(ui.$('.nav-heading h2').textContent, '行业指数');
+  assert.equal(ui.$('.nav-heading h2').textContent, '股票列表');
   assert.equal(ui.$('#market-counts').textContent, '沪 2 · 深 0 · 北 0');
   ui.$('#stock-search').value = '881001'; ui.$('#stock-search').dispatchEvent(new ui.window.Event('input'));
   await waitFor(() => ui.window.document.querySelectorAll('.stock-nav').length === 1);
@@ -51,7 +51,7 @@ test('industry list includes only industry sources, searches pinyin, opens unadj
   ui.$('[data-category="all"]').click(); ui.$('.stock-nav[data-key="000002"]').click();
   await waitFor(() => ready(ui) && ui.$('.stock-view').stockData.key === '000002');
   assert.equal(ui.$('#adjustment').value, 'qfq'); assert.equal(ui.$('#adjustment').disabled, false);
-  assert.equal(ui.$('.nav-heading h2').textContent, '股票');
+  assert.equal(ui.$('.nav-heading h2').textContent, '股票列表');
   assert.equal(ui.$('#market-counts').textContent, '沪 0 · 深 2 · 北 0');
   assert.deepEqual(ui.errors, []);
 });

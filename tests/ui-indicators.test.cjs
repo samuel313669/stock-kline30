@@ -86,7 +86,8 @@ test('range return subchart overlays equal-width signed columns with short perio
   assert.equal(new Set(layers.map(node => bounds(node).width)).size, 1);
   $('.sub-indicator-button[data-sub-mode="volume"]').click();
   await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'volume');
-  assert.equal(window.document.querySelectorAll('[data-sub-histogram-series]').length, 0);
+  assert.equal(window.document.querySelectorAll('[data-sub-return-period]').length, 0);
+  assert.equal(window.document.querySelectorAll('[data-sub-histogram-series="volume"]').length, 5);
   assert.equal(ui.requests.length, reads);
   assert.deepEqual(ui.errors, []);
 });
@@ -684,24 +685,26 @@ test('pinyin search supports normalized full names and initials across all scope
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg [data-bar-index]') && !$('#import-watchlist').disabled);
   const stockReads = () => ui.requests.filter(req => /^\/api\/stocks(?:\/\d{6})?$/.test(req.route)).length;
-  const initialReads = stockReads();
+  const initialReads = stockReads(); $('#toggle-global-search').click();
+  $('#global-stock-search-input').value = 'gpj'; $('#global-stock-search-input').dispatchEvent(new window.Event('input'));
+  await waitFor(() => $('#global-stock-status').textContent.includes('找到') && !$('#global-stock-status').textContent.includes('正在补充'));
   for (const query of ['gpj', "ＧＵ ｐｉａｏ'ｊｉａ", 'gu-piao-jia', '股票甲', '000001']) {
-    $('#stock-search').value = query;
-    $('#stock-search').dispatchEvent(new window.Event('input', { bubbles: true }));
-    assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), query === '000001' ? ['000001', 'index-sh-000001'] : ['000001']);
+    $('#global-stock-search-input').value = query;
+    $('#global-stock-search-input').dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.deepEqual([...window.document.querySelectorAll('.global-stock-result')].map(node => node.dataset.key), query === '000001' ? ['000001', 'index-sh-000001'] : ['000001']);
   }
   $('[data-market="sh"]').click();
-  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001', 'index-sh-000001']);
+  assert.deepEqual([...window.document.querySelectorAll('.global-stock-result')].map(node => node.dataset.key), ['000001', 'index-sh-000001']);
   $('[data-market="all"]').click();
   $('[data-category="favorites"]').click();
-  assert.deepEqual([...window.document.querySelectorAll('.stock-nav')].map(node => node.dataset.key), ['000001', 'index-sh-000001']);
-  $('#stock-search').value = ''; $('#stock-search').dispatchEvent(new window.Event('input', { bubbles: true }));
-  assert.equal(window.document.querySelectorAll('.stock-nav').length, 0);
+  assert.deepEqual([...window.document.querySelectorAll('.global-stock-result')].map(node => node.dataset.key), ['000001', 'index-sh-000001']);
+  $('#global-stock-search-input').value = ''; $('#global-stock-search-input').dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(window.document.querySelectorAll('.global-stock-result').length, 0);
   $('[data-category="all"]').click();
   assert.equal(stockReads(), initialReads);
-  $('#stock-search').value = 'GPY';
-  $('#stock-search').dispatchEvent(new window.Event('input', { bubbles: true }));
-  $('#stock-search').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  $('#global-stock-search-input').value = 'GPY';
+  $('#global-stock-search-input').dispatchEvent(new window.Event('input', { bubbles: true }));
+  $('#global-stock-search-input').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await waitFor(() => $('.stock-name h2')?.textContent === '股票乙');
   assert.deepEqual(ui.errors, []);
 });

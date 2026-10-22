@@ -36,6 +36,7 @@ function setup(t, { rows = [stock('600001'), stock('600002'), index], readings, 
   window.Element.prototype.getBoundingClientRect = () => ({ width: 1100, height: 420, left: 0, top: 0 });
   window.eval(fs.readFileSync(path.join(project, 'comparison-baseline-stats.js'), 'utf8'));
   window.eval(fs.readFileSync(path.join(project, 'stock-comparison.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(project, 'comparison-stats.js'), 'utf8'));
   const root = window.document.getElementById('comparison');
   const context = { stockKey: '600001', stockName: '参考股票', period: 'day', periodLabel: '日线', adjust: 'none',
     timeline: ['2026-02-09 15:00', '2026-02-10 15:00', '2026-02-11 15:00'] };
@@ -44,6 +45,7 @@ function setup(t, { rows = [stock('600001'), stock('600002'), index], readings, 
     return statsResult(options.body, readings);
   } });
   const module = window.createStockComparison({ root, baselineStatsStore, initialKey: '600001', getContext: () => context,
+    initialComparisonStats: { ...window.ComparisonStats.defaults(), enabled: false },
     getScope: () => ({ stocks: rows, label: '测试范围' }), informationRoot: window.document.getElementById('information'),
     request: async (route, options) => {
       requests.push({ route, ...options });
@@ -82,10 +84,10 @@ test('default market-cap mode is unchanged; interval mode ranks stocks and indic
   assert.equal(ui.colorRequests()[0].body.anchorMode, 'exact');
   assert.equal(ui.colorRequests()[0].body.anchorDate, '2026-02-09');
   assert.equal(ui.colorRequests()[0].body.days, 20);
-  assert.equal(ui.chip('600001'), ui.css('hsl(0 85% 60%)'));
-  assert.equal(ui.chip('600002'), ui.css('hsl(70 85% 60%)'));
+  assert.equal(ui.chip('600001'), ui.css('#22C55E'));
+  assert.equal(ui.chip('600002'), ui.css('#60A5FA'));
   assert.equal(ui.chip('600003'), ui.chip('600002'));
-  assert.equal(ui.chip(index.key), ui.css('hsl(140 85% 60%)'));
+  assert.equal(ui.chip(index.key), ui.css('#FF4D4F'));
   assert.equal(ui.chip('600004'), ui.css('#96a0b2'));
   assert.match(ui.$('[data-comparison-row="600004"] i').title, /缺少因子 <待补>/);
   assert.equal(ui.$('[data-comparison-row="600004"] 待补'), null);
@@ -99,15 +101,15 @@ test('default market-cap mode is unchanged; interval mode ranks stocks and indic
   assert.equal(ui.$('[data-comparison-highlight]').style.color, ui.chip(index.key));
   assert.equal(ui.$(`[data-comparison-legend] [data-comparison-key="${index.key}"] i`).style.backgroundColor, ui.chip(index.key));
   assert.match(ui.$('[data-comparison-highlight]').title, /实际0轴 2026-02-09.*\+3.00%/);
-  await waitFor(() => ui.strokes.includes('hsl(140.00 85% 60%)') && ui.strokes.includes('hsl(0.00 85% 60%)'));
+  await waitFor(() => ui.strokes.includes('#ff4d4f') && ui.strokes.includes('#22c55e'));
 });
 
-test('side and metric switches reuse both sides; equal values and a single valid index get the middle color', async t => {
+test('side and metric switches reuse both sides; a single negative index is green while amplitude keeps its middle color', async t => {
   const ui = setup(t, { readings: { '600001': { after: { returnPct: null, amplitude: 7 } },
     '600002': { after: { returnPct: null, amplitude: 7 } }, [index.key]: { after: { returnPct: -3, amplitude: 7 } } } });
   ui.module.activate(true); await ui.settled(); ui.click('basis', 'interval'); await ui.settled();
   ui.click('side', 'after');
-  assert.equal(ui.chip(index.key), ui.css('hsl(70 85% 60%)'));
+  assert.equal(ui.chip(index.key), ui.css('#22C55E'));
   assert.equal(ui.chip('600001'), ui.css('#96a0b2'));
   ui.click('metric', 'amplitude');
   assert.equal(ui.chip('600001'), ui.css('hsl(70 85% 60%)'));
@@ -117,6 +119,46 @@ test('side and metric switches reuse both sides; equal values and a single valid
   ui.click('basis', 'marketCap'); ui.click('basis', 'interval'); await ui.settled();
   assert.equal(ui.colorRequests().length, 1);
 });
+
+for (const [name, values, colors] of [
+  ['mixed ranks and close values', [-100, -1.003, -1.002, -1.001, -1, 0, 1, 1.001, 1.002, 1.003, 100, null],
+    ['#22C55E', '#22CCA6', '#22D3EE', '#41BCF4', '#60A5FA', '#FFFFFF', '#FACC15', '#FBAF29', '#FB923C', '#FD7046', '#FF4D4F', '#96a0b2']],
+  ['all gains and ties', [1, 1, 1.001, 1.002], ['#FACC15', '#FACC15', '#FB923C', '#FF4D4F']],
+  ['all losses and ties', [-1, -1, -1.001, -1.002], ['#60A5FA', '#60A5FA', '#22D3EE', '#22C55E']],
+  ['only zero', [0, 0], ['#FFFFFF', '#FFFFFF']],
+  ['one gainer', [3], ['#FF4D4F']],
+  ['one loser', [-3], ['#22C55E']],
+  ['missing only', [null], ['#96a0b2']]
+]) {
+  test(`directional colors: ${name}; all consumers agree and repainting never reloads curves`, async t => {
+    const rows = values.map((_, i) => i === values.length - 1 ? index : stock(String(600001 + i)));
+    const readings = Object.fromEntries(rows.map((row, i) => [row.key, { before: { returnPct: values[i] } }]));
+    const ui = setup(t, { rows, readings });
+    ui.module.activate(true); await ui.settled();
+    const queries = ui.requests.filter(req => req.route.endsWith('/query')).length;
+    ui.click('basis', 'interval'); await ui.settled();
+    const count = ui.colorRequests().length;
+    assert.equal(ui.requests.filter(req => req.route.endsWith('/query')).length, queries);
+    assert.equal(ui.$('[data-comparison-color-zero]').textContent, '下跌 — 0 — 上涨');
+    assert.equal(ui.$('[data-comparison-color-zero]').hidden, false);
+    assert.equal(ui.$('[data-comparison-cap-scale]').dataset.directional, 'true');
+    if (!values.some(v => v < 0)) assert.equal(ui.$('[data-comparison-color-min]').textContent, '无下跌数据');
+    if (!values.some(v => v > 0)) assert.equal(ui.$('[data-comparison-color-max]').textContent, '无上涨数据');
+    rows.forEach((row, i) => {
+      assert.equal(ui.chip(row.key), ui.css(colors[i]));
+      ui.module.highlight(row.key);
+      assert.equal(ui.$('[data-comparison-highlight]').style.color, ui.chip(row.key));
+      assert.equal(ui.$(`[data-comparison-legend] [data-comparison-key="${row.key}"] i`).style.backgroundColor, ui.chip(row.key));
+    });
+    const focusedQueries = ui.requests.filter(req => req.route.endsWith('/query')).length;
+    ui.module.focusTime('2026-02-11 15:00');
+    ui.click('metric', 'amplitude'); ui.click('metric', 'returnPct'); await ui.settled();
+    assert.equal(ui.colorRequests().length, count);
+    assert.equal(ui.requests.filter(req => req.route.endsWith('/query')).length, focusedQueries);
+    rows.forEach((row, i) => assert.equal(ui.chip(row.key), ui.css(colors[i])));
+    await waitFor(() => colors.every(color => ui.strokes.includes(color.toLowerCase()) || color === '#FFFFFF' && ui.strokes.includes(color)));
+  });
+}
 
 test('custom days apply only on Enter or Apply, reject invalid input and cache quick selections', async t => {
   const ui = setup(t); ui.module.activate(true); await ui.settled(); ui.click('basis', 'interval'); await ui.settled();
@@ -185,8 +227,8 @@ test('two batches of eight run concurrently; partial results stay gray and all c
   assert.equal(ui.chip('600001'), ui.css('#96a0b2'));
   assert.match(ui.$('[data-comparison-cap-status]').textContent, /正在加载 8\/17项/);
   queued[1].resolve(statsResult(queued[1].body)); queued[2].resolve(statsResult(queued[2].body)); await ui.settled();
-  assert.equal(ui.chip('600001'), ui.css('hsl(0 85% 60%)'));
-  assert.equal(ui.chip('600008'), ui.css('hsl(140 85% 60%)'));
+  assert.equal(ui.chip('600001'), ui.css('#FFFFFF'));
+  assert.equal(ui.chip('600008'), ui.css('#FF4D4F'));
   assert.match(ui.$('[data-comparison-cap-status]').textContent, /有效 17\/17项/);
 });
 
@@ -203,7 +245,7 @@ test('parameter changes abort immediately and reject late data; refresh clears c
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(ui.chip('600001'), before);
   invert = true; await ui.module.refresh(); await ui.settled();
-  assert.equal(ui.chip('600001'), ui.css('hsl(140 85% 60%)'));
+  assert.equal(ui.chip('600001'), ui.css('#FF4D4F'));
   assert.equal(ui.colorRequests().at(-1).body.refresh, true);
   ui.days(20); await ui.settled(); assert.equal(ui.colorRequests().length, 4);
 });
@@ -239,7 +281,7 @@ test('malformed, duplicate and absent object responses stay gray without discard
   ui.module.activate(true); await ui.settled(); ui.click('basis', 'interval'); await ui.settled();
   assert.equal(ui.chip('600001'), ui.css('#96a0b2'));
   assert.equal(ui.chip('600002'), ui.css('#96a0b2'));
-  assert.equal(ui.chip(index.key), ui.css('hsl(70 85% 60%)'));
+  assert.equal(ui.chip(index.key), ui.css('#FF4D4F'));
   assert.match(ui.$('[data-comparison-row="600001"] i').title, /指标响应无效/);
   assert.match(ui.$('[data-comparison-row="600002"] i').title, /重复对象/);
   assert.equal(ui.root.dataset.participating, '3');

@@ -21,10 +21,12 @@ function setup(t, rows, values, intercept) {
   window.Element.prototype.getBoundingClientRect = () => ({ width: 1100, height: 420, left: 0, top: 0 });
   window.eval(fs.readFileSync(path.join(project, 'comparison-baseline-stats.js'), 'utf8'));
   window.eval(fs.readFileSync(path.join(project, 'stock-comparison.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(project, 'comparison-stats.js'), 'utf8'));
   const root = window.document.getElementById('comparison');
   const context = { stockKey: rows[0].key, stockName: '参考股票', period: 'day', periodLabel: '日线', adjust: 'none',
     timeline: ['2026-01-05 15:00', '2026-01-06 15:00', '2026-01-07 15:00'] };
   const module = window.createStockComparison({ root, initialKey: rows[0].key, getContext: () => context,
+    initialComparisonStats: { ...window.ComparisonStats.defaults(), enabled: false },
     getScope: () => ({ stocks: rows, label: '测试范围' }), informationRoot: window.document.getElementById('information'),
     request: async (route, options) => {
       requests.push({ route, ...options });

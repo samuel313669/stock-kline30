@@ -1,37 +1,38 @@
 (() => {
   "use strict";
-  const STORAGE_KEY = "kline30.search-window.v1";
+  let frontLayer = 7;
 
-  window.createStockSearchWindow = ({ root }) => {
+  window.createStockSearchWindow = ({ root, prefix = "stock-window", storageKey = "kline30.search-window.v1",
+    name = "股票列表", floatingOnly = false, initialAnchor = "left", listSelector = "#stock-list",
+    close = () => root.querySelector('[data-close-sidebar="left"]').click() }) => {
+    const control = suffix => root.querySelector("#" + prefix + "-" + suffix);
     const heading = root.querySelector(".stock-window-heading");
-    const grip = root.querySelector("#stock-window-drag");
-    const mode = root.querySelector("#stock-window-mode");
-    const position = root.querySelector("#stock-window-position");
-    const positionLabel = root.querySelector("#stock-window-position-label");
-    const lock = root.querySelector("#stock-window-lock"), reset = root.querySelector("#stock-window-reset");
-    const more = root.querySelector("#stock-window-more"), menu = root.querySelector("#stock-window-menu");
-    const settings = root.querySelector(".stock-window-settings"), settingsHome = root.querySelector("#stock-window-settings-home");
+    const grip = control("drag"), mode = control("mode"), position = control("position");
+    const positionLabel = control("position-label");
+    const lock = control("lock"), reset = control("reset");
+    const more = control("more"), menu = control("menu");
+    const settings = root.querySelector(".stock-window-settings"), settingsHome = control("settings-home");
     const actions = root.querySelector(".stock-window-actions"), filters = root.querySelector(".stock-window-filters");
-    const list = root.querySelector("#stock-list");
+    const list = root.querySelector(listSelector);
     const filterHomes = [...root.querySelectorAll(":scope > #stock-search-status, :scope > #retry-search-indices, :scope > .stock-navigation-tabs, :scope > .stock-navigation-panel, :scope > .market-tabs, :scope > .list-filter-summary, :scope > #favorite-status, :scope > #comparison-sort, :scope > #comparison-added")].map(node => {
       const home = document.createComment("stock-window-filter-home"); node.before(home);
       return { node, home };
     });
-    let state = { version: 1, mode: "fixed", anchor: "left", locked: false, point: null };
+    let state = { version: 1, mode: floatingOnly ? "floating" : "fixed", anchor: initialAnchor, locked: false, point: null };
     let drag = null, layoutMode = null;
     try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      const saved = JSON.parse(localStorage.getItem(storageKey));
       const validPoint = saved?.point && [saved.point.x, saved.point.y].every(value => Number.isFinite(value) && value >= 0);
       if (saved?.version === 1 && ["fixed", "floating"].includes(saved.mode)
           && ["left", "center", "right", "custom"].includes(saved.anchor) && typeof saved.locked === "boolean"
           && (saved.anchor !== "custom" || validPoint)) {
-        state = { version: 1, mode: saved.mode, anchor: saved.anchor, locked: saved.locked,
+        state = { version: 1, mode: floatingOnly ? "floating" : saved.mode, anchor: saved.anchor, locked: saved.locked,
           point: validPoint ? { x: saved.point.x, y: saved.point.y } : null };
       }
     } catch { /* Keep window settings usable without browser storage. */ }
 
     function persist() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* Keep the position for this page. */ }
+      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* Keep the position for this page. */ }
     }
     function bounds() {
       const width = Math.max(1, window.innerWidth), height = Math.max(1, window.innerHeight);
@@ -69,7 +70,7 @@
         closeMenu();
         if (floating) {
           menu.append(settings); actions.prepend(lock);
-          for (const { node } of filterHomes) filters.append(node);
+          for (const { node } of filterHomes) filters?.append(node);
         } else {
           settingsHome.append(settings); reset.before(lock);
           for (const { node, home } of filterHomes) home.after(node);
@@ -84,16 +85,17 @@
       root.dataset.windowMode = state.mode;
       mode.value = state.mode; position.value = state.anchor;
       positionLabel.hidden = lock.hidden = reset.hidden = grip.hidden = !floating;
-      more.hidden = filters.hidden = !floating;
+      more.hidden = !floating;
+      if (filters) filters.hidden = !floating;
       restoreFocus?.focus({ preventScroll: true });
       grip.disabled = state.locked;
       lock.setAttribute("aria-pressed", String(state.locked));
-      lock.setAttribute("aria-label", state.locked ? "解锁搜索浮窗位置" : "锁定搜索浮窗位置");
+      lock.setAttribute("aria-label", (state.locked ? "解锁" : "锁定") + name + "浮窗位置");
       lock.title = state.locked ? "位置已锁定，点击解锁" : "锁定搜索浮窗位置";
       lock.querySelector(".stock-window-fixed-label").textContent = state.locked ? "解锁" : "锁定";
-      heading.title = floating ? state.locked ? "位置已锁定，点击解锁后可拖动" : "拖动标题栏移动搜索窗口" : "固定侧栏；切换为浮动窗口后可拖动";
+      heading.title = floating ? state.locked ? "位置已锁定，点击解锁后可拖动" : "拖动标题栏移动" + name : "固定侧栏；切换为浮动窗口后可拖动";
       if (floating) place(currentPoint());
-      else { root.style.removeProperty("left"); root.style.removeProperty("top"); }
+      else { root.style.removeProperty("left"); root.style.removeProperty("top"); root.style.removeProperty("z-index"); }
       syncColumns();
     }
     function moveTo(point) {
@@ -149,11 +151,11 @@
       if (!menu.hidden && !menu.contains(event.target) && !more.contains(event.target)) closeMenu();
     }, true);
     window.addEventListener("keydown", event => {
-      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== "Escape") return;
       if (!menu.hidden) {
         event.preventDefault(); event.stopPropagation(); closeMenu(true);
       } else if (state.mode === "floating" && !root.hidden && more.contains(event.target)) {
-        event.preventDefault(); event.stopPropagation(); root.querySelector('[data-close-sidebar="left"]').click();
+        event.preventDefault(); event.stopPropagation(); close();
       }
     }, true);
     grip.addEventListener("keydown", event => {
@@ -161,7 +163,7 @@
       const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       if (!steps[event.key] && event.key !== "Home") return;
       event.preventDefault(); event.stopPropagation();
-      if (event.key === "Home") { state.anchor = "left"; state.point = null; sync(); }
+      if (event.key === "Home") { state.anchor = initialAnchor; state.point = null; sync(); }
       else {
         const point = currentPoint(), step = event.shiftKey ? 50 : 10, [dx, dy] = steps[event.key];
         moveTo({ x: point.x + dx * step, y: point.y + dy * step });
@@ -170,7 +172,7 @@
     });
     mode.addEventListener("change", () => {
       const value = mode.value;
-      if (!["fixed", "floating"].includes(value)) return;
+      if (!["fixed", "floating"].includes(value) || floatingOnly) return;
       finishDrag(true); state.mode = value; sync(); persist();
     });
     position.addEventListener("change", () => {
@@ -179,11 +181,13 @@
       finishDrag(true); state.anchor = value; state.point = null; sync(); persist();
     });
     lock.addEventListener("click", () => { finishDrag(true); state.locked = !state.locked; sync(); persist(); });
-    reset.addEventListener("click", () => { finishDrag(true); state.anchor = "left"; state.point = null; sync(); persist(); });
+    reset.addEventListener("click", () => { finishDrag(true); state.anchor = initialAnchor; state.point = null; sync(); persist(); });
+    function bringToFront() { root.style.zIndex = String(++frontLayer); }
+    root.addEventListener("pointerdown", bringToFront, true);
     window.addEventListener("resize", () => { finishDrag(true); sync(); });
     window.addEventListener("blur", () => finishDrag(true));
     if (window.ResizeObserver) new ResizeObserver(syncColumns).observe(list);
     sync();
-    return { sync, cancelDrag: () => finishDrag(true) };
+    return { sync, bringToFront, closeMenu, cancelDrag: () => finishDrag(true) };
   };
 })();

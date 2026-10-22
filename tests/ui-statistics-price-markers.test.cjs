@@ -79,7 +79,7 @@ function create(t, { intercept, period = 'day', storage = {}, legacy = false } =
 }
 
 const node = (ui, group, i = 3) => ui.$(`[data-statistics-group="${group}"][data-statistics-marker-at="${dates[i]} 15:00"]`);
-const jobs = ui => ui.requests.filter(req => req.route === '/api/indicator-stats/jobs').length;
+const jobs = ui => ui.requests.filter(req => req.route === '/api/indicator-stats/jobs' && req.body.consumer === 'chart-markers').length;
 const queries = ui => ui.requests.filter(req => req.route === '/api/indicator-stats/query');
 const settings = ui => JSON.parse(savedPreferences(ui)['kline30.chart-statistics-markers.v1']);
 function edit(ui, group, value) {

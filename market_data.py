@@ -91,6 +91,7 @@ def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30, start
 
     Modern TDX .lc5 stores float OHLC, float amount and uint32 volume (shares).
     Do not bridge missing 5-minute intervals or fabricate an unfinished candle.
+    A None year reads all historical years in one pass, still clipped by as_of.
     """
     if minutes not in MINUTE_PERIODS:
         raise DataError("分钟周期仅支持5、15、30、60、120分钟。")
@@ -106,7 +107,7 @@ def read_minute_bars(path, year, as_of=None, metadata=None, *, minutes=30, start
     intervals = {minute: end for end in ends for minute in range(end - minutes + 5, end + 1, 5)}
     for packed, minute, o, h, low, c, amount, volume, reserved in struct.iter_unpack("<HHfffffII", blob):
         record_year = packed // 2048 + 2004
-        if record_year != year:
+        if year is not None and record_year != year:
             continue
         if packed not in dates:
             md = packed % 2048

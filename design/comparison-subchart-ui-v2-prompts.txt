@@ -1,0 +1,63 @@
+生成方式：内置 image_gen
+用途：统计副图 UI 效果图，桌面与390px手机，包含移动光标读数状态。
+
+=== 初始布局提示词 ===
+Use case: ui-mockup.
+Create ONE high fidelity product UI design presentation board showing a polished redesign of the Chinese A-share analysis app's comparison statistics subchart. Use the two referenced screenshots as reference images for existing product features and dark visual identity, not as edit targets. Redesign layout, density and typography substantially and tastefully.
+Deliver a flat front-facing crisp UI board, wide landscape approximately 2400x1600, with a large desktop layout on the left (roughly 75% of content width) and a narrow mobile layout on the right representing an actual 390 CSS pixel viewport. Both layouts must be fully visible top to bottom, not cropped; no device hardware frames, no perspective, no photography. Outside the app panels only a restrained board title: “统计副图 · UI 优化方案” and small labels “桌面” and “390px”. Main content is real application interface, not a marketing landing page.
+
+Design direction: professional Chinese financial research terminal, refined navy / slate dark mode, background #0b1422, card surfaces #121e2e and #172438, subtle 1px borders #2a3b52, strong readable off-white typography with subdued but legible secondary labels. Modern Chinese sans serif, tabular aligned numbers. Precise spacing, 8px grid, 8px corner radii. No glow, no glass haze, no large gradients, no decorative illustrations, no huge empty whitespace, no redundant bordered boxes. Dense enough for daily analysis but calm and clear. Keep chart lines and numerical readings sharp. Improve visual hierarchy noticeably compared with references.
+
+Feature and order invariants: each screen follows HEADER AND SCOPE → CHART → CLICKABLE LEGENDS → SEVEN VIEW BUTTONS → EXPANDED PARAMETERS → READINGS AND METHODOLOGY. Do not move parameter controls above the chart. Add a small restrained cumulative comparison chart above the statistics module on desktop as context, with a shared vertical cursor aligned to the lower chart; it must not dominate. On mobile focus on the statistics module only so the whole design fits. No app navigation sidebars.
+
+Statistics header: “统计副图”, scope badge “全部分页 · 1,000项”, discreet context “日线 · 当前复权”. Large clean plotting area. Active view is “新高新低”. Plot six time-series curves for windows 5,20,60 bars. COLOR MAPPING MUST STAY CONSISTENT EVERYWHERE: 5根 violet #b997ed, 20根 pink #e77eaa, 60根 pale green #8ac66c. For EACH window: new-high curve SOLID, new-low curve DASHED, in exactly the SAME window color. Exactly three colors, six curves. New-high rates trend in the 15%-65% range, low rates in the 5%-30% range, believable raw proportion curves with restrained small fluctuations, no area fills. Y-axis starts 0%, with 25%,50%,75% tick labels, no negative values, no forecast or confidence bands. Shared cursor at latest date 2026-04-24. X-axis restrained dates, dotted or subtle horizontal grid.
+
+Legend redesign: one compact integrated two-level toolbar immediately BELOW the plot. First row “窗口” and three small colored toggle chips “5根” “20根” “60根”; second group “类型” with neutral solid line sample “新高” and neutral dashed sample “新低”. On desktop both groups can share one row with modest spacing, and a right-aligned text action “全部显示”. A very subtle hint “点击切换显隐”. On mobile let these wrap into two neat rows, keep touch targets about44px, avoid a large empty legend panel. Do not repeat another row of applied window tags outside the parameter form. Do not use separate red/green chart lines for high/low: chart hue means WINDOW; stroke pattern means TYPE.
+
+Seven view buttons EXACT TEXT in EXACT ORDER:
+“涨跌方向” “涨跌阈值” “涨跌分档” “振幅阈值” “振幅分档” “0轴前后概率” “新高新低”.
+Desktop all seven on ONE row, one active blue-tinted state on 新高新低; other tabs restrained dark. Mobile FIRST SIX are a three-column TWO-row grid, the seventh 新高新低 spans the FULL width as a THIRD row. Legible font sizes, no text collisions.
+
+Parameter area BELOW tabs, expanded by default, visually one coherent compact surface. Header “参数配置” and a small upward chevron, no lonely floating settings button or duplicate toolbar. Label “比较窗口”, three removable colored outline chips “5根 ×” “20根 ×” “60根 ×”. A compact numeric custom input with label “自定义根数”, small action “添加”, and clear primary button “应用参数”. Small helper “1—3840根，最多8个”. Desktop keep controls aligned on one or two compact rows with Apply aligned right; mobile two compact control rows plus a full-width44px Apply button. No unrelated percentage threshold or bin settings in this records view. No redundant preset row of the same values.
+
+Readings BELOW parameter form. Date heading “2026-04-24 15:00” with subtle status “已固定”.
+Desktop a beautiful compact aligned table with columns “窗口” “新高” “新低” “有效 / 缺失”.
+Rows:
+5根 : 新高 48.20% · 482项 ; 新低 21.30% · 213项 ; 1000 / 0
+20根 : 新高 34.60% · 346项 ; 新低 12.80% · 128项 ; 1000 / 0
+60根 : 新高 18.90% · 189项 ; 新低 6.70% · 67项 ; 1000 / 0
+Each row's window label and left accent match its violet/pink/green window color. Numeric high readings use red #ef6573, low readings use green #39bd8b (A-share semantic readings), while chart curves remain window-colored as specified. Table values aligned, use the percent as primary, item count as small secondary.
+Mobile replace table with window selector chips 5根 /20根 /60根 (20根 active with pink accent), then an elegant two-column readout panel “新高” 34.60% 346项 / “新低”12.80%128项. Bottom inline “有效 1000 · 缺失 0” and a text action “全部窗口读数”. Avoid a huge separate blank footer, keep reading panel coherent.
+At the bottom a discreet collapsed row “统计口径与缺失说明”, with a concise note “当前周期K线 · 不含当前根 · 严格突破”.
+All Chinese labels should be correctly and clearly typeset, no gibberish. No extra dashboard KPIs, no account data, no trading buy/sell buttons, no developer implementation or API text, no mockup annotations inside app panels, no arrows with external callouts. Aim for a review-ready product design showing a clear, realistic improvement over the supplied screenshots.
+
+=== 光标联动编辑提示词 ===
+Edit the newly generated comparison-subchart UI design board, preserving its desktop and 390px layouts, refined dark navy design, all seven view buttons, expanded compact parameter form, window colors, and overall spacing. Incorporate this user requirement as the central interaction state: “光标移动，显示当前光标数值”.
+
+Show a MOVING/HOVER CURSOR state rather than a pinned or latest-only state. Place a fine vertical dashed white cursor around the middle-right of both the desktop and mobile charts, at “2026-04-16 15:00”. The small context chart on desktop shares the exact same cursor x-position. Add small matching-color intersection dots on each solid/dashed record curve at this timestamp. The plot's x-axis has a clear but compact date/time pill under the cursor.
+
+Desktop: add an elegant compact floating tooltip near the cursor inside the plot, carefully placed so it does not obstruct controls or all curves. Tooltip header “2026-04-16 15:00” and label “光标读数”. Three rows, consistent window colors: 5根 violet #b997ed, 20根 pink #e77eaa, 60根 pale green #8ac66c. Each row shows both current new-high and new-low percentages, with small item counts:
+5根: 新高 48.20% · 482项, 新低 21.30% · 213项
+20根: 新高 34.60% · 346项, 新低 12.80% · 128项
+60根: 新高 18.90% · 189项, 新低 6.70% · 67项
+Use red for high numerical readings and green for low numerical readings, but keep curve hues keyed to WINDOW and high/low distinguished by solid/dashed line styles. Curve intersection heights must correspond sensibly to these percentages on the 0–75% axis.
+The bottom readings table MUST show the SAME timestamp “2026-04-16 15:00”, label “光标读数”, and the EXACT SAME values as the floating tooltip. Effective/missing 1000/0 for every row. Remove the old “已固定” state or any inconsistent latest date in readout headers.
+
+390px mobile: retain the vertical hover cursor and time pill. Show a compact current-cursor strip integrated into the plot top edge, with “04-16 15:00 · 20根” plus “新高 34.60%” and “新低 12.80%”, rather than covering the narrow graph with a large popup. The bottom mobile window selector has 20根 selected and its readable two-column cards show the SAME 34.60% / 346项 and 12.80% / 128项. Both the date heading and status must be “2026-04-16 15:00 · 光标读数”.
+Include a small understandable hint “移动光标查看对应时点” near the plot or legend. Show the actual cursor state visually; do not add external explanatory arrows or developer text. Preserve desktop seven buttons in one row, mobile first six in a 3x2 grid and last full width. Preserve panel order title/scope → plot → two-level legend → tabs → parameters → readouts. Fully visible layouts with crisp correct Chinese text, no device frames, no cropping, no giant unused margins.
+Ensure exactly SIX clearly visible curves: violet solid HIGH5 and violet dashed LOW5; pink solid HIGH20 and pink dashed LOW20; green solid HIGH60 and green dashed LOW60. At the cursor x-position, their exact corresponding y-values are respectively 48.20%,21.30%,34.60%,12.80%,18.90%,6.70%. Do not accidentally omit the violet dashed low curve or use a pink low curve for the violet window. Draw all six intersection dots with the corresponding window hue. Position tooltip in an open space in the chart, with readable but compact rows and no clipping.
+Correct all desktop horizontal-axis dates to strictly increasing labels: 2026-02-02,2026-02-16,2026-03-02,2026-03-16,2026-03-30,2026-04-13,2026-04-24. Put the April16 hover cursor BETWEEN April13 and April24, not at the latest endpoint. Keep both large curves and small context chart consistent. The picture should make it instantly obvious that readouts change with the moving cursor. All values in the floating tooltip, table and mobile cards refer to the same hovered timestamp, not latest values. Preserve the overall polished composition of the target image.
+
+=== 六条曲线校对提示词 ===
+Make a precise final correction to the TWO statistics plots in this UI mockup. Keep all panels, controls, typography, tooltip numbers, table numbers, cards, and layout unchanged. The hover tooltip and table are already correct. Do not redesign the page.
+
+CRITICAL: there are currently only FIVE visible statistical curves. There must be SIX. Add the MISSING VIOLET DASHED curve representing 5根新低. Every one of the 3 window colors must have exactly TWO curves, ONE SOLID and ONE DASHED, visible and distinguishable along the whole plot.
+
+At the white vertical hover cursor, align the curves and six colored circle markers to exactly these tooltip values:
+violet SOLID = 48.20%, violet DASHED = 21.30%;
+pink SOLID = 34.60%, pink DASHED = 12.80%;
+green SOLID = 18.90%, green DASHED = 6.70%.
+Thus from highest to lowest at the cursor the SIX dot colors MUST be: VIOLET, PINK, VIOLET, GREEN, PINK, GREEN. This ordered six-dot sequence is essential. Both desktop and mobile must show all six curves. Move the existing pink dashed curve down from around24% to12.80% at the cursor; the new violet dashed curve goes around21.30%. Keep modest realistic fluctuations on either side of cursor. Do not make lines neon, do not omit any of the six. Keep the current cursor's timestamp April16 and all readout values unchanged.
+
+On the small desktop CONTEXT chart only, correct the third horizontal tick label after 2026-02-16 to 2026-03-02, so the date axis is strictly increasing. No other changes. Deliver the same full desktop/mobile board.
+

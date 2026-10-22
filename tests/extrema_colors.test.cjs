@@ -10,9 +10,9 @@ const bar = (i, low = false) => {
 const refs = (bars, mode, settings = {}, options = {}) => indicators.calculateMain(bars,
   { ...indicators.defaults(), colorMode: mode, ...settings }, { period: 'day', ...options }).references;
 
-test('twenty-one ordered modes migrate v4 settings and reject invalid shared bases', () => {
-  assert.equal(indicators.colorModes.length, 21);
-  assert.deepEqual(indicators.colorModes.slice(-4), modes);
+test('ordered modes migrate v4 settings and reject invalid shared bases', () => {
+  assert.equal(indicators.colorModes.length, 22);
+  assert.deepEqual(indicators.colorModes.filter(mode => modes.includes(mode)), modes);
   assert.deepEqual(modes.map(mode => indicators.extremaColorModes[mode].color), ['#45c791', '#f16b73', '#45c791', '#f16b73']);
   for (const [key, expected] of [['extremaColorComparison', 'sameField'], ['priceVolumeColorPrice', 'highLow']]) {
     const legacy = indicators.defaults(); delete legacy[key];

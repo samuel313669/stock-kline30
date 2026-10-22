@@ -3,6 +3,17 @@ const assert = require('node:assert/strict');
 const { createClient } = require('../request-client.js');
 const { SchemeStore } = require('../research-tools.js');
 
+test('task cancellation can keep its small POST alive while leaving the page', async () => {
+  const calls = [];
+  const client = createClient({ fetchImpl: async (path, options) => {
+    calls.push({ path, options }); return { ok: true, json: async () => ({ status: 'cancelled' }) };
+  } });
+  await client.request('/jobs/id/cancel', { method: 'POST', body: {}, keepalive: true });
+  assert.equal(calls[0].options.keepalive, true);
+  await client.request('/jobs/next');
+  assert.equal(calls[1].options.keepalive, undefined);
+});
+
 test('identical requests share transport while callers cancel independently', async () => {
   let complete, calls = 0, transportSignal;
   const client = createClient({ fetchImpl: async (path, options) => {

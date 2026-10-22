@@ -1,0 +1,43 @@
+Tool: built-in image_gen
+
+CHANGE BINS
+Use case: ui-mockup palette refinement / precise image edit.
+Edit the supplied Chinese financial UI mockup. Change ONLY THE COLOR SYSTEM. Preserve every layout, element, chart type, all intervals, percentages, counts, Chinese text, parameter values, desktop/mobile order, and the threshold direct-configuration inset. Keep the original image dimensions. Do not add or remove sections or change fonts or geometry. This is a polished flat product UI mockup, no perspective, no device frame.
+Goals: a quieter professional dark financial analytics UI, stronger semantic color distinction, less rainbow noise, more readable data, and consistent colors across desktop and 390px. Preserve the original direct-edit threshold fields and "应用参数" controls.
+Foundation colors: page background charcoal navy #0C131D; main panels #131E2B; elevated parameter/table header surfaces #182635; subtle divider #2B3B4D. Replace the bright cyan/glowing panel outlines and excessive bluish gradients with restrained thin gray-blue borders, minimal or no glow. Headings/off-white #EDF2F7, body/numeric text #D7E0EA, secondary text #92A3B7, helper text #7E90A5. Active tab and primary button use restrained medium steel blue #2C66A5, active border #6A9DCD; no electric blue gradient. Maintain clear contrast.
+Important data hierarchy: numeric cells in the DESKTOP READOUT TABLE should use mostly off-white #D7E0EA, not a different color per column or per row. Selected 5日 column has a very subtle violet-tinted dark background #202637 and a thin muted violet border, but its numeric text remains near-white, not saturated purple. Window header labels and window pill outlines still retain their stable window identity colors: 1日 blue #69A7FF, 3日 amber #E4AE57, 5日 purple #B997ED, 10日 teal #55CBB2, 20日 pink #E77EAA. Keep those colors as SMALL accents only, with thin borders and dark pill interiors, no glowing filled neon chips. Do not use window colors as bin fills. This cleanly separates window identity from bin meaning.
+Use the view-specific BIN palette consistently in every stacked bar segment, legend square, desktop table bin swatch, tooltip bin square, and mobile distribution bar/swatch. Tooltip and mobile readout percentages and counts should be mostly neutral/off-white; color belongs to the swatch/bar. Clear selected state and white cursor remain. Use crisp subtle separation between adjacent stack segments. All proportions and labels must stay exactly the same, all eight or six bins remain visible. Do not reduce the number of bins.
+Preserve all the numbers and text exactly. In particular do not alter any interval bound, convert a 3 to 5, swap counts, or change 22.00%/220项. Preserve the lower configuration inset with immediately editable 大于/小于 inputs. Color edits must apply to the ENTIRE design board including that inset and mobile UI. No layout redesign.
+Metric: 涨跌分档. Use a clear China A-share semantic DIVERGING GREEN-to-CORAL palette. Negative return bins are GREEN, positive return bins are RED/CORAL. Avoid mixing blues/purples/yellows into the bin palette.
+Exact ascending bin-color mapping:
+"＜−10%" -> #27866E (deep emerald)
+"[−10, −5)%" -> #43A58A
+"[−5, −3)%" -> #72BEA8
+"[−3, 0)%" -> #A6D7C8 (light muted mint near zero)
+"[0, 3)%" -> #E4B8B1 (light dusty coral near zero)
+"[3, 5)%" -> #D8978D
+"[5, 10)%" -> #C86F69
+"≥10%" -> #B94D57 (deep muted red).
+Preserve ordering from negative at bottom of stacked bars to positive at top. Diverging lightness makes near-zero calm, extremes more saturated. Every legend and readout swatch must match exactly. The chart should visually read as emerald/mint lower bands and coral/red upper bands. This is NOT the old rainbow blue/purple/pink/gold chart. All desktop table percentages remain clean near-white. Window pills remain their separate identity colors.
+For the lower "涨跌阈值 · 直接配置" inset, use understated green on the 小于 label accent and coral on the 大于 label accent if any accent is needed; input values 5 and -5 remain off-white and editable. Do not change the exact numbers.
+
+AMPLITUDE BINS
+Use case: ui-mockup palette refinement / precise image edit.
+Edit the supplied Chinese financial UI mockup. Change ONLY THE COLOR SYSTEM. Preserve every layout, element, chart type, all intervals, percentages, counts, Chinese text, parameter values, desktop/mobile order, and the threshold direct-configuration inset. Keep the original image dimensions. Do not add or remove sections or change fonts or geometry. This is a polished flat product UI mockup, no perspective, no device frame.
+Goals: a quieter professional dark financial analytics UI, stronger semantic color distinction, less rainbow noise, more readable data, and consistent colors across desktop and 390px. Preserve the original direct-edit threshold fields and "应用参数" controls.
+Foundation colors: page background charcoal navy #0C131D; main panels #131E2B; elevated parameter/table header surfaces #182635; subtle divider #2B3B4D. Replace the bright cyan/glowing panel outlines and excessive bluish gradients with restrained thin gray-blue borders, minimal or no glow. Headings/off-white #EDF2F7, body/numeric text #D7E0EA, secondary text #92A3B7, helper text #7E90A5. Active tab and primary button use restrained medium steel blue #2C66A5, active border #6A9DCD; no electric blue gradient. Maintain clear contrast.
+Important data hierarchy: numeric cells in the DESKTOP READOUT TABLE should use mostly off-white #D7E0EA, not a different color per column or per row. Selected 5日 column has a very subtle violet-tinted dark background #202637 and a thin muted violet border, but its numeric text remains near-white, not saturated purple. Window header labels and window pill outlines still retain their stable window identity colors: 1日 blue #69A7FF, 3日 amber #E4AE57, 5日 purple #B997ED, 10日 teal #55CBB2, 20日 pink #E77EAA. Keep those colors as SMALL accents only, with thin borders and dark pill interiors, no glowing filled neon chips. Do not use window colors as bin fills. This cleanly separates window identity from bin meaning.
+Use the view-specific BIN palette consistently in every stacked bar segment, legend square, desktop table bin swatch, tooltip bin square, and mobile distribution bar/swatch. Tooltip and mobile readout percentages and counts should be mostly neutral/off-white; color belongs to the swatch/bar. Clear selected state and white cursor remain. Use crisp subtle separation between adjacent stack segments. All proportions and labels must stay exactly the same, all eight or six bins remain visible. Do not reduce the number of bins.
+Preserve all the numbers and text exactly. In particular do not alter any interval bound, convert a 3 to 5, swap counts, or change 22.00%/220项. Preserve the lower configuration inset with immediately editable 大于/小于 inputs. Color edits must apply to the ENTIRE design board including that inset and mobile UI. No layout redesign.
+Metric: 振幅分档. Use a SINGLE-HUE sequential BLUE-TEAL palette, progressively lighter as amplitude grows. Amplitude is magnitude, not rise/fall, so do not use red/green directional colors, purple, pink or gold as bin colors.
+Exact ascending bin-color mapping:
+"[0, 3)%" -> #315E73
+"[3, 5)%" -> #427D91
+"[5, 7)%" -> #5A9BAA
+"[7, 10)%" -> #7CB6BF
+"[10, 15)%" -> #A2CFD3
+"≥15%" -> #C5E5E5.
+This should look like calm graduated steel-cyan, visibly distinct six steps, readable on a navy background. Apply exact colors in stacked bars, tooltip, legend, desktop table swatches, mobile swatches and proportion bars. No purple/pink stacked segments remain. All numerical percentages/counts remain near-white, including the selected 5日 column. Window outline pills retain their separate identity colors.
+The FIRST amplitude bin starts at 0 and is "[0, 3)%". The SECOND is "[3, 5)%", 22.00%, 220项. Never render "[5, 5)%". All six bins remain visible.
+The lower "振幅阈值 · 直接配置" inset retains direct editable values 大于7%, 小于7%, and 振幅算法 dropdown "整段振幅", using the calm blue accent without directional coloring.
+

@@ -170,7 +170,7 @@ function cursorResult(body, sampled = false) {
   }), issues: [] };
 }
 
-test('comparison opens the stock list with its button and slash on desktop and mobile, then restores plot focus', async t => {
+test('comparison stock-list button preserves list search and slash opens independent global search', async t => {
   for (const width of [1440, 390]) {
     const ui = create(t); await open(ui);
     const { $, window } = ui, anchor = $('.stock-view'), before = anchor.getDateWindow();
@@ -180,21 +180,17 @@ test('comparison opens the stock list with its button and slash on desktop and m
     const controls = $('.layout-controls');
     assert.equal(controls.closest('header').parentElement.id, 'stock-comparison');
     $('[data-comparison-list]').click();
-    assert.equal($('#stock-navigation').hidden, false);
-    assert.equal(window.document.activeElement, $('#stock-search'));
+    assert.equal($('#stock-navigation').hidden, false); assert.equal(window.document.activeElement, $('#stock-search'));
     $('#stock-search').value = 'gp'; $('#stock-search').dispatchEvent(new window.Event('input'));
-    assert.equal(cursorKey(ui, '/', $('#stock-search')), true);
+    assert.equal(cursorKey(ui, '/', $('#stock-search')), false);
+    $('#toggle-left-sidebar').click();
+    assert.equal(cursorKey(ui, '/'), true); assert.equal(window.document.activeElement, $('#global-stock-search-input'));
     assert.equal($('#stock-navigation').hidden, true);
-    assert.equal(window.document.activeElement, $('.comparison-focus'));
-    assert.equal(cursorKey(ui, '/'), true);
-    assert.equal(window.document.activeElement, $('#stock-search'));
+    $('#global-search-close').click();
+    $('[data-comparison-list]').click(); assert.equal($('#stock-search').value, 'gp');
     assert.equal($('#stock-search').selectionEnd, 2);
-    assert.equal(cursorKey(ui, '/', $('#stock-search'), { repeat: true }), true);
-    assert.equal($('#stock-navigation').hidden, false);
-    assert.equal(cursorKey(ui, '/', $('#stock-search'), { isComposing: true, keyCode: 229 }), false);
-    cursorKey(ui, '/', $('#stock-search'));
     $('#shortcuts-enabled').checked = false;
-    assert.equal(cursorKey(ui, '/'), false); assert.equal($('#stock-navigation').hidden, true);
+    assert.equal(cursorKey(ui, '/'), false); assert.equal($('#global-stock-search').hidden, true);
     assert.equal($('.stock-view'), anchor); assert.deepEqual(anchor.getDateWindow(), before);
     assert.deepEqual(ui.errors, []);
   }

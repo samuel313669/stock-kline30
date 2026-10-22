@@ -35,7 +35,7 @@ test('summaries use independent finite samples, signed/zero values, odd/even med
   assert.match(ui.summary('w7:amplitude').title, /有效样本 0／名单总数 7/);
   assert.equal(ui.summary('latest').textContent, '');
   assert.equal(ui.summary('i:macd:v:DIF').textContent, '');
-  assert.equal(ui.$('[data-quote-column="changePct"]').nextElementSibling.dataset.quoteColumn, 'amplitude');
+  assert.equal(ui.$('[data-quote-column="changePct"]').nextElementSibling.dataset.quoteColumn, 'bodyChangePct');
 });
 
 test('old-date quotes and analysis are excluded independently; latest labels show actual intraday time and provisional state', async t => {

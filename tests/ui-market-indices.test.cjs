@@ -36,7 +36,7 @@ test('market list includes equal weight and median, filters markets and opens ra
   await open(ui);
   assert.equal(ui.window.document.querySelectorAll('.market-index-row').length, 5);
   assert.equal(ui.$('.market-index-row .favorite-toggle'), null);
-  assert.equal(ui.$('.nav-heading h2').textContent, '大盘指数');
+  assert.equal(ui.$('.nav-heading h2').textContent, '股票列表');
   assert.equal(ui.$('#market-counts').textContent, '沪 3 · 深 1 · 北 1');
   assert.equal(ui.$('#reload-industry-indices').textContent, '刷新大盘指数');
   change(ui, '#stock-search', '中位数', 'input');

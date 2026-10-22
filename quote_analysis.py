@@ -24,7 +24,7 @@ from quote_memory import QuoteMemory
 from runtime_support import file_fingerprints
 
 
-VERSION = 4
+VERSION = 5
 FACTOR_BATCH = 32
 DEFAULT_WORKERS = 12
 MAX_WORKERS = 64

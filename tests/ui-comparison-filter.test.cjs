@@ -36,6 +36,8 @@ function apply(ui, value) {
   $('[data-filter-start]').value = value.start; $('[data-filter-end]').value = value.end;
   for (const key of ['change', 'amplitude']) {
     $(`[data-filter-${key}-enabled]`).checked = value[key].enabled;
+    $(`[data-filter-${key}-operator]`).value = value[key].operator || 'range';
+    $(`[data-filter-${key}-operator]`).dispatchEvent(new ui.window.Event('change', { bubbles: true }));
     for (const bound of ['min', 'max']) $(`[data-filter-${key}-${bound}]`).value = value[key][bound] ?? '';
   }
   $('[data-filter-mode]').value = value.amplitude.mode; $('[data-filter-apply]').click();
@@ -43,6 +45,55 @@ function apply(ui, value) {
 const reads = ui => ui.requests.filter(req => req.route === '/api/stock-comparison/filter-metrics');
 const boundaries = ui => [...ui.window.document.querySelectorAll('[data-comparison-filter-boundary]')];
 const boundary = (ui, name) => ui.$(`[data-comparison-filter-boundary="${name}"]`);
+
+test('operator drafts apply explicitly, reuse all cached metrics and persist through refresh and research restore', async t => {
+  const ui = create(t); await open(ui);
+  const { $, window } = ui;
+  apply(ui, settings({ min: -4, max: 10 }, { enabled: true, min: 0 }));
+  await waitFor(() => $('#stock-comparison').dataset.filterPending === 'false' && $('#stock-comparison').dataset.drawn === '2');
+  const before = reads(ui).length;
+  $('[data-filter-change-operator]').value = 'gt'; $('[data-filter-change-operator]').dispatchEvent(new window.Event('change'));
+  $('[data-filter-change-min]').value = '10';
+  assert.equal($('[data-filter-change-max]').closest('label').hidden, true);
+  assert.equal($('[data-filter-change-min]').closest('label').hidden, false);
+  assert.equal($('#stock-comparison').dataset.drawn, '2');
+  assert.equal(reads(ui).length, before);
+  apply(ui, settings({ operator: 'gt', min: 10, max: 99 }, { enabled: true, operator: 'lt', min: 99, max: 25 }));
+  await waitFor(() => $('#stock-comparison').dataset.drawn === '1' && $('[data-comparison-row]')?.dataset.comparisonRow === '000001');
+  assert.equal(reads(ui).length, before);
+  assert.equal($('[data-filter-amplitude-min]').closest('label').hidden, true);
+  assert.equal($('[data-filter-amplitude-max]').closest('label').hidden, false);
+  $('[data-filter-amplitude-max]').value = '-1'; $('[data-filter-apply]').click();
+  assert.match($('[data-filter-error]').textContent, /上次已应用/);
+  assert.equal($('#stock-comparison').dataset.drawn, '1');
+  for (const mode of ['maxAmplitude', 'avgAmplitude', 'amplitude']) {
+    apply(ui, settings({ operator: 'gt', min: 10 }, { enabled: true, operator: 'lt', max: mode === 'amplitude' ? 25 : 5, mode }));
+    await waitFor(() => $('#stock-comparison').dataset.filterPending === 'false');
+    assert.equal(reads(ui).length, before);
+  }
+  $('[data-filter-close]').click(); $('.scheme-name').value = '严格过滤'; $('.scheme-save').click();
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.research-schemes.v1') || '[]').length === 1);
+  const storage = savedPreferences(ui), saved = JSON.parse(storage['kline30.page-preferences.v1']).comparisonFilter;
+  assert.equal(saved.change.operator, 'gt'); assert.equal(saved.change.min, 10); assert.equal(saved.change.max, null);
+  assert.equal(saved.amplitude.operator, 'lt'); assert.equal(saved.amplitude.min, null); assert.equal(saved.amplitude.max, 25);
+  $('[data-comparison-filter]').click(); $('[data-filter-clear]').click(); $('[data-filter-close]').click();
+  $('.scheme-restore').click();
+  await waitFor(() => $('.scheme-status').textContent.includes('已恢复') && $('#stock-comparison').dataset.drawn === '1');
+  $('[data-comparison-filter]').click(); assert.equal($('[data-filter-change-operator]').value, 'gt');
+  const restored = create(t, null, storage);
+  await waitFor(() => restored.$('#stock-comparison').dataset.drawn === '1');
+  restored.$('[data-comparison-filter]').click();
+  assert.equal(restored.$('[data-filter-amplitude-operator]').value, 'lt');
+  const standaloneStorage = { ...storage }, page = JSON.parse(storage['kline30.page-preferences.v1']);
+  delete page.comparisonFilter; standaloneStorage['kline30.page-preferences.v1'] = JSON.stringify(page);
+  const standalone = create(t, null, standaloneStorage);
+  await waitFor(() => standalone.$('#stock-comparison').dataset.drawn === '1');
+  standalone.$('[data-comparison-filter]').click();
+  assert.equal(standalone.$('[data-filter-change-operator]').value, 'gt');
+  assert.equal(standalone.$('[data-filter-amplitude-operator]').value, 'lt');
+  assert.deepEqual(ui.errors, []); assert.deepEqual(restored.errors, []);
+  assert.deepEqual(standalone.errors, []);
+});
 
 test('filter boundaries, negative changes, all amplitude modes and OR missing data are explicit', () => {
   const config = settings();
@@ -132,9 +183,10 @@ test('filter restores from preferences and research schemes, excludes manual add
 test('new dates cancel stale filter requests and pending results never enter the comparison', async t => {
   const held = [];
   const ui = create(t, req => req.route === '/api/stock-comparison/filter-metrics' ? new Promise(resolve => held.push({ req, resolve })) : undefined);
-  await open(ui); apply(ui, settings()); await waitFor(() => held.length === 1);
+  const strict = settings({ operator: 'gt', min: 5, max: null });
+  await open(ui); apply(ui, strict); await waitFor(() => held.length === 1);
   assert.equal(ui.$('.comparison-plot').inert, true);
-  apply(ui, { ...settings(), start: dates[2] }); await waitFor(() => held.length === 2);
+  apply(ui, { ...strict, start: dates[2] }); await waitFor(() => held.length === 2);
   assert.equal(held[0].req.signal.aborted, true);
   const fresh = result(held[1].req.body); fresh.rows[0].returnPct = 5; fresh.rows[1].returnPct = 10;
   held[1].resolve(jsonResponse(fresh));
@@ -167,7 +219,8 @@ test('filter date boundaries follow the plotted window, keep valid settings and 
   assert.notEqual(boundary(ui, 'start').getAttribute('stroke'), boundary(ui, 'end').getAttribute('stroke'));
   const prices = () => ui.requests.filter(req => req.route === '/api/stock-comparison/query').length, before = prices();
   const next = { ...settings({ min: -10, max: 10 }), start: dates[2], end: dates[6] }; apply(ui, next);
-  await waitFor(() => boundary(ui, 'start')?.dataset.filterDate === dates[2] && boundary(ui, 'end')?.dataset.filterDate === dates[6]);
+  await waitFor(() => boundary(ui, 'start')?.dataset.filterDate === dates[2] && boundary(ui, 'end')?.dataset.filterDate === dates[6]
+    && ui.$('#stock-comparison').dataset.filterPending === 'false' && ui.$('#stock-comparison').getAttribute('aria-busy') === 'false');
   assert.equal(prices(), before);
   ui.$('[data-filter-start]').value = dates[8]; ui.$('[data-filter-apply]').click();
   assert.match(ui.$('[data-filter-error]').textContent, /上次已应用/); assert.equal(boundary(ui, 'start').dataset.filterDate, dates[2]);

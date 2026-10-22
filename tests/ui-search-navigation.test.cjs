@@ -8,6 +8,8 @@ function press(ui, key, options = {}, target = ui.$('#stock-search')) {
   return event.defaultPrevented;
 }
 
+const searchFocus = ui => ui.$('#stock-search').focus();
+
 test('search arrows switch filtered stocks while preserving focus, query and chart zoom', async t => {
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
@@ -47,7 +49,7 @@ test('search arrows switch filtered stocks while preserving focus, query and cha
   assert.equal(search.value, 'no-match'); assert.deepEqual(ui.errors, []);
 });
 
-test('search arrows cross pages and Enter restores the first page on desktop and mobile', async t => {
+test('search arrows cross pages and Enter preserves the filtered page on desktop and mobile', async t => {
   const catalog = Array.from({ length: 62 }, (_, index) => {
     const key = String(index + 1).padStart(6, '0');
     return { ...stocks[0], key, code: key + '.SZ', name: '股票' + key };
@@ -76,11 +78,11 @@ test('search arrows cross pages and Enter restores the first page on desktop and
     assert.equal(press(ui, 'Enter'), true);
     assert.equal($('#stock-navigation').hidden, true);
     assert.equal($('.stock-view').stockData.key, '000061');
-    assert.equal(search.value, '');
-    assert.equal($('#stock-search-status').hidden, true);
-    assert.equal($('#nav-page').textContent, '1 / 2');
-    assert.equal($('#stock-list').scrollTop, 0);
-    assert.equal($('.stock-nav').dataset.key, '000001');
+    assert.equal(search.value, 'gp');
+    assert.equal($('#stock-search-status').hidden, false);
+    assert.equal($('#nav-page').textContent, '2 / 2');
+    assert.equal($('#stock-list').scrollTop, 300);
+    assert.equal($('.stock-nav').dataset.key, '000061');
     assert.equal(ui.requests.length, reads);
     $('#toggle-left-sidebar').click(); search.focus();
     search.value = 'gp'; search.dispatchEvent(new window.Event('input'));
@@ -99,7 +101,7 @@ test('search arrows keep the mobile drawer open in chart and trading views, whil
   window.innerWidth = 390; window.dispatchEvent(new window.Event('resize'));
   for (const view of ['chart', 'trading']) {
     $(`[data-view="${view}"]`).click();
-    press(ui, '/', {}, $('.chart-scroll'));
+    $('#toggle-left-sidebar').click(); searchFocus(ui);
     const search = $('#stock-search');
     search.value = 'gp'; search.dispatchEvent(new window.Event('input'));
     for (const [key, name] of [['ArrowDown', '股票乙'], ['ArrowUp', '股票甲']]) {
@@ -112,8 +114,8 @@ test('search arrows keep the mobile drawer open in chart and trading views, whil
     }
     press(ui, 'Enter');
     assert.equal($('#stock-navigation').hidden, true);
-    assert.equal(search.value, '');
-    assert.equal($('#stock-search-status').hidden, true);
+    assert.equal(search.value, 'gp');
+    assert.equal($('#stock-search-status').hidden, false);
     assert.equal($('.stock-nav[aria-current="true"]').dataset.key, '000001');
   }
   assert.deepEqual(ui.errors, []);
@@ -135,7 +137,7 @@ test('search arrows cancel a pending stock selection without losing search focus
   assert.equal(window.document.activeElement, search); assert.deepEqual(ui.errors, []);
 });
 
-test('Enter clears search and closes desktop and mobile navigation without restarting the current load', async t => {
+test('Enter preserves search and closes desktop and mobile navigation without restarting the current load', async t => {
   for (const width of [1440, 390]) {
     let pending;
     const ui = setup(t, req => req.route === '/api/stocks/000002'
@@ -151,8 +153,8 @@ test('Enter clears search and closes desktop and mobile navigation without resta
     const reads = ui.requests.filter(req => /^\/api\/stocks\/\d{6}$/.test(req.route)).length;
     assert.equal(press(ui, 'Enter'), true);
     assert.equal($('#stock-navigation').hidden, true);
-    assert.equal(search.value, '');
-    assert.equal($('#stock-search-status').hidden, true);
+    assert.equal(search.value, 'gp');
+    assert.equal($('#stock-search-status').hidden, false);
     assert.equal($('#nav-page').textContent, '1 / 1');
     assert.equal($('.stock-nav[aria-current="true"]').dataset.key, '000002');
     assert.equal(pending.req.signal.aborted, false);
@@ -160,7 +162,7 @@ test('Enter clears search and closes desktop and mobile navigation without resta
     assert.notEqual(window.document.activeElement, search);
     pending.resolve(allTimeframesFixture(pending.req));
     await waitFor(() => $('.stock-name h2')?.textContent === '股票乙' && $('#app').getAttribute('aria-busy') === 'false');
-    assert.equal(search.value, '');
+    assert.equal(search.value, 'gp');
     assert.equal($('#stock-navigation').hidden, true);
     assert.equal($('.stock-nav[aria-current="true"]').dataset.key, '000002');
     assert.deepEqual(ui.errors, []);
@@ -189,13 +191,13 @@ test('Enter selects the first matching stock when the current stock is outside t
     $('#shortcuts-enabled').checked = false;
     assert.equal(press(ui, 'Enter'), true);
     assert.equal($('#stock-navigation').hidden, true);
-    assert.equal(search.value, '');
-    assert.equal($('#stock-search-status').hidden, true);
+    assert.equal(search.value, 'gpy');
+    assert.equal($('#stock-search-status').hidden, false);
     assert.equal($('#nav-page').textContent, '1 / 1');
     assert.equal($('.stock-nav[aria-current="true"]').dataset.key, '000002');
     await waitFor(() => $('.stock-name h2')?.textContent === '股票乙' && $('#app').getAttribute('aria-busy') === 'false');
     assert.equal(window.document.activeElement, $('.chart-scroll'));
-    assert.equal(search.value, ''); assert.deepEqual(ui.errors, []);
+    assert.equal(search.value, 'gpy'); assert.deepEqual(ui.errors, []);
   }
 });
 
@@ -233,6 +235,6 @@ test('desktop stock navigation can close and reopen without losing its search', 
   assert.equal($('#stock-navigation').hidden, true);
   await waitFor(() => $('.stock-name h2')?.textContent === '股票乙');
   $('#toggle-left-sidebar').click(); search.focus(); press(ui, 'Escape');
-  assert.equal($('#stock-navigation').hidden, true); assert.equal(search.value, '');
+  assert.equal($('#stock-navigation').hidden, true); assert.equal(search.value, 'gp');
   assert.equal(window.document.activeElement, $('.chart-scroll')); assert.deepEqual(ui.errors, []);
 });

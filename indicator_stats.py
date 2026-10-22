@@ -86,6 +86,8 @@ class IndicatorStats:
         self.list_breadth = ListBreadth(self)
         from industry_indices import IndustryIndices
         self.industry_indices = IndustryIndices(self)
+        from comparison_stats import ComparisonStats
+        self.comparison_stats = ComparisonStats(self)
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
                                       ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js", "cycle_periods.py")])
 
@@ -314,6 +316,8 @@ class IndicatorStats:
     def start(self, payload):
         if not isinstance(payload, dict):
             raise DataError("统计参数必须为JSON对象。")
+        if payload.get("consumer") == "comparison-stats":
+            return self.comparison_stats.start(payload)
         if payload.get("consumer") == "industry-breadth":
             return self.industry_breadth.start(payload)
         if payload.get("consumer") == "list-breadth":
@@ -1073,6 +1077,9 @@ class IndicatorStats:
                 "rates": {state: counts[state] / denominators[state] * 100 if denominators[state] else None for state in counts}}
 
     def query(self, payload):
+        if isinstance(payload, dict) and (payload.get("consumer") == "comparison-stats"
+                or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "comparison-stats"):
+            return self.comparison_stats.query(payload)
         if isinstance(payload, dict) and (payload.get("consumer") == "industry-index"
                 or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "industry-index"):
             return self.industry_indices.query(payload)
