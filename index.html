@@ -72,8 +72,8 @@
       </div>
       <label class="search-label" for="stock-search">搜索股票</label>
       <div class="stock-window-search"><svg class="stock-window-icon stock-window-only" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-      <input id="stock-search" type="search" placeholder="名单内搜索：名称 / 代码 / 拼音" title="在当前自选组、分类和市场范围内搜索；清空恢复名单。↑/↓切换对象，Enter确认并收起，保留搜索词与分页" autocomplete="off" aria-keyshortcuts="ArrowUp ArrowDown Enter Escape" aria-describedby="stock-search-status" disabled>
-      <kbd class="stock-window-only" aria-hidden="true">名单</kbd></div>
+      <input id="stock-search" type="search" placeholder="名单内搜索：名称 / 代码 / 拼音" title="在当前自选组、分类和市场范围内搜索；清空恢复名单。↑/↓切换对象，Enter确认并收起，保留搜索词与分页" autocomplete="off" aria-keyshortcuts="/ ArrowUp ArrowDown Enter Escape" aria-describedby="stock-search-status" disabled>
+      <kbd class="stock-window-only" aria-hidden="true">/</kbd></div>
       <p id="stock-search-status" class="stock-search-status section-note" role="status" hidden></p>
       <button id="retry-search-indices" class="text-button" type="button" hidden>重试读取指数目录</button>
       <div class="stock-navigation-tabs" role="tablist" aria-label="股票导航选项卡" aria-keyshortcuts="Alt+L Alt+Shift+L" title="Alt+L循环切换列表分类，Alt+Shift+L反向切换">
@@ -118,7 +118,7 @@
           <div id="layout-controls-home"><label id="fallback-period-label">价格走势周期 <select id="fallback-chart-period" disabled></select></label>
             <div class="view-switch" role="group" aria-label="分析视图"><div><button type="button" class="btn" data-view="chart" aria-pressed="true" aria-controls="app">行情分析</button><button type="button" class="btn" data-view="quotes" aria-pressed="false" aria-controls="stock-quotes" aria-keyshortcuts="F6" title="当前自选组报价（F6）">报价表 F6</button><button type="button" class="btn" data-view="comparison" aria-pressed="false" aria-controls="stock-comparison">股票对比</button><button type="button" class="btn" data-view="trading" aria-pressed="false" aria-controls="trading-system">策略回测</button><button type="button" class="btn" data-view="statistics" aria-pressed="false" aria-controls="statistics-workspace">市场统计</button></div><button id="stats-shortcuts" type="button" class="btn" aria-haspopup="dialog" aria-controls="shortcut-help" hidden>快捷键 <kbd>?</kbd></button></div>
             <details class="header-utility-menu"><summary>更多</summary><div class="header-utilities"><button id="show-shortcuts" class="btn" type="button" title="查看快捷键（?）" aria-haspopup="dialog" aria-controls="shortcut-help">快捷键</button><button id="refresh-stock" class="btn" type="button" title="刷新行情（Alt+R）" aria-keyshortcuts="Alt+R">刷新</button></div></details>
-            <div class="layout-controls" role="group" aria-label="侧栏显示设置"><button id="toggle-left-sidebar" type="button" class="btn" aria-label="股票列表" aria-controls="stock-navigation" aria-pressed="true"><span class="layout-control-full">← 股票列表</span><span class="layout-control-short" aria-hidden="true">名单</span></button><button id="toggle-global-search" type="button" class="btn" aria-controls="global-stock-search" aria-expanded="false" aria-keyshortcuts="/" title="全局搜索（/ 或直接输入字母）">全局搜索</button><button id="toggle-right-sidebar" type="button" class="btn" aria-label="右侧栏" aria-controls="chart-tools" aria-pressed="true"><span class="layout-control-full">设置 →</span><span class="layout-control-short" aria-hidden="true">设置</span></button></div>
+            <div class="layout-controls" role="group" aria-label="侧栏显示设置"><button id="toggle-left-sidebar" type="button" class="btn" aria-label="股票列表" aria-controls="stock-navigation" aria-pressed="true"><span class="layout-control-full">← 股票列表</span><span class="layout-control-short" aria-hidden="true">名单</span></button><button id="toggle-global-search" type="button" class="btn" aria-controls="global-stock-search" aria-expanded="false" title="键盘精灵（直接输入字母）">键盘精灵</button><button id="toggle-right-sidebar" type="button" class="btn" aria-label="右侧栏" aria-controls="chart-tools" aria-pressed="true"><span class="layout-control-full">设置 →</span><span class="layout-control-short" aria-hidden="true">设置</span></button></div>
           </div>
           <div id="app" aria-busy="true">
             <section class="state-panel" role="status"><span class="spinner" aria-hidden="true"></span><h2>正在加载行情数据</h2><p>数据准备好后，将显示股票导航、K线及统计指标。</p></section>
@@ -174,7 +174,7 @@
   </dialog>
   <dialog id="shortcut-help" aria-labelledby="shortcut-title" aria-describedby="shortcut-note">
     <header class="shortcut-heading"><h2 id="shortcut-title">键盘快捷键</h2><button id="close-shortcuts" type="button" class="btn" autofocus>关闭 <kbd aria-hidden="true">Esc</kbd></button></header>
-    <p id="shortcut-note" class="section-note">按键随当前视图生效。非编辑状态按 / 打开或收起全局搜索，直接输入字母也可打开并保留首字符，支持拼音、多音字、首字母和后续数字；纯数字代码请先聚焦搜索框。全局搜索的↑/↓仅移动高亮和跨页，Enter或点击才确认；确认或Esc关闭并清空临时查询，Esc恢复原焦点，无匹配时保留窗口和输入。股票列表通过按钮或Alt+Q打开，搜索仅作用于当前自选组、分类、市场范围，选股或收起后保留查询与分页，清空输入恢复名单。两个窗口的更多菜单均先用Esc关闭并恢复焦点。F6打开独立报价表。原字母功能使用Alt组合；按 . 打开功能入口，编号后Enter执行（.1行情、.2对比、.3回测、.4时段统计、.5指标统计、.6当前自选组、.7大盘指数、.8行业指数、.9概念指数），Esc取消。文本输入、下拉编辑、组词及弹窗优先，其他输入框保留正常输入；关闭快捷键时暂停。全屏搜索保留原生中文组词。Tab保留控件导航，下拉框Enter确认，图表页Esc退出控件。统计页不改变图表时段显隐。</p>
+    <p id="shortcut-note" class="section-note">按键随当前视图生效。非编辑状态按 / 打开股票列表并聚焦名单搜索；直接输入字母打开键盘精灵并保留首字符，支持拼音、多音字、首字母和后续数字；纯数字代码请先聚焦搜索框。键盘精灵的↑/↓仅移动高亮和跨页，Enter或点击才确认；确认或Esc关闭并清空临时查询，Esc恢复原焦点，无匹配时保留窗口和输入。股票列表也可通过按钮或Alt+Q打开，搜索仅作用于当前自选组、分类、市场范围，选股或收起后保留查询与分页，清空输入恢复名单。两个窗口的更多菜单均先用Esc关闭并恢复焦点。F6打开独立报价表。原字母功能使用Alt组合；按 . 打开功能入口，编号后Enter执行（.1行情、.2对比、.3回测、.4时段统计、.5指标统计、.6当前自选组、.7大盘指数、.8行业指数、.9概念指数），Esc取消。文本输入、下拉编辑、组词及弹窗优先，其他输入框保留正常输入；关闭快捷键时暂停。全屏搜索保留原生中文组词。Tab保留控件导航，下拉框Enter确认，图表页Esc退出控件。统计页不改变图表时段显隐。</p>
     <div class="shortcut-grid">
       <section><h3>交易系统</h3><p class="section-note">沿用图表的股票、周期、缩放与游标快捷键。<kbd>Alt+J</kbd>上一项图上策略，<kbd>Alt+K</kbd>下一项，按筛选后的显示顺序循环切换（包含两份止盈止损结果），保留K线窗口与右侧草稿。<kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd>运行回测；<kbd>Alt+I</kbd>打开策略参数。编辑时按<kbd>Esc</kbd>返回图表并保留草稿；输入法组词时不触发回测。</p></section>
       <section><h3>个股图表 · 股票与时段</h3><dl class="shortcut-list">
@@ -226,20 +226,21 @@
         <div><dt><kbd>Alt+L</kbd></dt><dd>循环切换列表分类；加Shift反向，顺序为自选、全部、行业、概念、板块、风格及三类指数</dd></div>
         <div><dt><kbd>Alt+G</kbd></dt><dd>切换下一自选组并进入自选列表；加Shift切上一组，1—9组循环</dd></div>
         <div><dt><kbd>Alt+V</kbd></dt><dd>切换个股图表 / 全市场统计</dd></div>
-        <div><dt><kbd>/</kbd></dt><dd>非编辑状态在任一视图打开或收起全局搜索</dd></div>
-        <div><dt><kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>全局搜索仅移动结果高亮；名单搜索切换对象并保留查询与焦点</dd></div>
-        <div><dt><kbd>Enter</kbd></dt><dd>全局搜索确认高亮结果后关闭并清空临时查询；名单搜索确认当前或首项，收起后保留查询与分页</dd></div>
-        <div><dt><kbd>Esc</kbd></dt><dd>关闭全局搜索并清空临时查询，恢复焦点；收起名单时保留查询；关闭此说明</dd></div>
+        <div><dt><kbd>/</kbd></dt><dd>非编辑状态在任一视图打开股票列表并聚焦搜索，保留名单查询与分页</dd></div>
+        <div><dt><kbd>A</kbd>—<kbd>Z</kbd></dt><dd>字母开头打开键盘精灵，保留首字符，搜索全部股票与指数</dd></div>
+        <div><dt><kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>键盘精灵仅移动结果高亮；名单搜索切换对象并保留查询与焦点</dd></div>
+        <div><dt><kbd>Enter</kbd></dt><dd>键盘精灵确认高亮结果后关闭并清空临时查询；名单搜索确认当前或首项，收起后保留查询与分页</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>关闭键盘精灵并清空临时查询，恢复焦点；收起名单时保留查询；关闭此说明</dd></div>
         <div><dt><kbd>?</kbd> / <kbd>F1</kbd></dt><dd>打开快捷键说明</dd></div>
       </dl></section>
     </div>
     <label class="shortcut-setting"><input id="shortcuts-enabled" type="checkbox" checked> 启用键盘快捷键</label>
   </dialog>
   <dialog id="favorite-manager-dialog" class="favorite-manager-dialog" aria-labelledby="favorite-manager-title"></dialog>
-  <aside id="global-stock-search" class="sidebar global-stock-search" role="dialog" aria-label="全局搜索" hidden>
+  <aside id="global-stock-search" class="sidebar global-stock-search" role="dialog" aria-label="键盘精灵" hidden>
       <div class="stock-window-heading">
-        <div class="nav-heading"><button id="global-search-window-drag" class="text-button" type="button" aria-label="移动搜索浮窗" title="拖动标题栏移动；聚焦此按钮后用方向键微调，Shift加快，Home复位" hidden><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" stroke-width="3"/></svg></button><h2>全局搜索</h2><span class="stock-window-title stock-window-only">全局搜索</span><span id="global-stock-count" class="badge">—</span></div>
-        <div class="stock-window-actions"><button id="global-search-window-more" class="btn stock-window-only" type="button" aria-label="更多全局搜索设置" title="更多全局搜索设置" aria-haspopup="dialog" aria-expanded="false" aria-controls="global-search-window-menu" hidden><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button><button class="btn sidebar-close" id="global-search-close" type="button" aria-label="关闭全局搜索" title="关闭全局搜索"><span class="stock-window-fixed-label">关闭 ×</span><svg class="stock-window-icon stock-window-only" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+        <div class="nav-heading"><button id="global-search-window-drag" class="text-button" type="button" aria-label="移动搜索浮窗" title="拖动标题栏移动；聚焦此按钮后用方向键微调，Shift加快，Home复位" hidden><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" stroke-width="3"/></svg></button><h2>键盘精灵</h2><span class="stock-window-title stock-window-only">键盘精灵</span><span id="global-stock-count" class="badge">—</span></div>
+        <div class="stock-window-actions"><button id="global-search-window-more" class="btn stock-window-only" type="button" aria-label="更多键盘精灵设置" title="更多键盘精灵设置" aria-haspopup="dialog" aria-expanded="false" aria-controls="global-search-window-menu" hidden><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button><button class="btn sidebar-close" id="global-search-close" type="button" aria-label="关闭键盘精灵" title="关闭键盘精灵"><span class="stock-window-fixed-label">关闭 ×</span><svg class="stock-window-icon stock-window-only" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       </div>
       <div id="global-search-window-menu" role="dialog" aria-label="搜索窗口设置" hidden></div>
       <div id="global-search-window-settings-home">
@@ -251,10 +252,10 @@
       </div>
       </div>
     <label class="search-label" for="global-stock-search-input">全局搜索股票／指数</label>
-    <div class="stock-window-search"><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="global-stock-search-input" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" autocomplete="off" aria-controls="global-stock-results" aria-describedby="global-stock-status" aria-keyshortcuts="ArrowUp ArrowDown Enter Escape"><kbd aria-hidden="true">/</kbd></div>
+    <div class="stock-window-search"><svg class="stock-window-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="global-stock-search-input" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" autocomplete="off" aria-controls="global-stock-results" aria-describedby="global-stock-status" aria-keyshortcuts="ArrowUp ArrowDown Enter Escape"><kbd aria-hidden="true">A–Z</kbd></div>
     <p id="global-stock-status" class="section-note" role="status">输入名称、代码、拼音或首字母，搜索全部股票和指数。</p>
     <button id="global-search-retry" class="text-button" type="button" hidden>重试读取指数目录</button>
-    <div id="global-stock-results" role="listbox" aria-label="全局搜索结果"></div>
+    <div id="global-stock-results" role="listbox" aria-label="键盘精灵结果"></div>
     <div class="nav-pagination"><button id="global-search-prev" class="btn" type="button">上一页</button><span id="global-search-page">1 / 1</span><button id="global-search-next" class="btn" type="button">下一页</button></div>
     <p class="stock-window-hint"><span>↑↓ 高亮</span><span>Enter 确认</span><span>Esc 关闭</span></p>
   </aside>

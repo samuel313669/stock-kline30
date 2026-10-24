@@ -140,7 +140,7 @@ test('legacy opening trend modes migrate to one selected category and keep direc
 test('opening trend settings save a unique fixed order, support empty selections and reject invalid arrays', () => {
   assert.equal(indicators.defaults().colorMode, 'previousClose');
   assert.deepEqual(indicators.defaults().openingTrends, []);
-  assert.equal(indicators.colorModes.length, 22);
+  assert.equal(indicators.colorModes.length, 28);
   assert.ok(indicators.colorModes.includes('bodyChangeVsChange'));
   assert.equal(indicators.colorModes[14], 'regression');
   assert.equal(indicators.colorModes[15], 'openingTrend');

@@ -20,11 +20,12 @@
     rangeReturn: "当日涨跌按当前收盘与昨收比较，柱线统一红色；分钟图截至当前K线，周月线取期末交易日。同柱叠加四组区间涨幅，依次使用白、黄、紫、绿，宽度相同，短周期覆盖长周期。上涨空心、下跌实心，平盘为横线。Top按当前窗口及已显示时段，各区间与当日涨跌分别独立选取涨跌前X%，数量向上取整，边界并列全部保留；游标保留原始值。单位为%，缺少昨收或历史不足时留空。参考虚横线为±10%、±20%、±30%、±40%、±50%，保留零轴；纵轴至少覆盖−50%～50%，超出时随数据扩展，可通过“参考线”开关显示或隐藏。",
     dmi: "+DI、−DI、ADX与ADXR；Wilder平滑，ADXR按所设间隔比较。", roc: "收盘相对所设周期前的变动百分比及MA信号线。", mtm: "收盘减去所设周期前收盘价及MA信号线，单位为元。",
     trix: "三重EMA的单根变动百分比及EMA信号线。", mfi: "价格与成交量加权资金流，范围0—100。", cmf: "资金流量与成交量之比；零成交量窗口留空。", psy: "所设次数收盘变化中上涨的比例及MA信号线，范围0—100。" };
-  Object.assign(subNames, { industryChange: "行业涨跌占比", industryAmplitude: "行业振幅占比" });
+  Object.assign(subNames, { industryChange: "行业涨跌占比", industryAmplitude: "行业振幅占比", industryPriceChange: "行业涨跌幅统计" });
   Object.assign(subNames, { listBaseline: "列表基准涨跌数量", listMacd: "列表MACD多空数量" });
   Object.assign(subNames, { listChange: "列表涨跌幅统计", listAmplitude: "列表振幅统计", listThreshold: "列表阈值占比" });
   subDescriptions.listThreshold = "统计当前列表全部分页股票的涨跌幅或累计振幅严格大于／小于各自阈值的占比。涨跌幅带符号比较，两条件独立、允许重叠，相等不命中；有效股票均保留在分母。大于向上红柱、小于向下绿柱，读数均为非负占比。相对N交易日及固定基准沿用列表价格统计，缺行情、必要区间或因子时记为缺失。";
-  subDescriptions.listChange = "统计当前列表全部分页股票的涨跌幅占比。相对日期按统一日历向前N个交易日收盘比较，不随K线周期换算。绝对涨跌幅达到阈值后区分涨跌，平盘单列；未达标股票仍留在有效分母。固定基准回看包含未来基准。";
+  subDescriptions.listChange = "统计当前列表全部分页股票的涨跌幅占比。相对日期按统一日历向前N个交易日收盘比较，不随K线周期换算。绝对涨跌幅达到阈值后区分涨跌，平盘单列；未达标股票仍留在有效分母。同窗口涨跌同色，上涨向上、下跌向下；固定基准回看包含未来基准。";
+  subDescriptions.industryPriceChange = "统计当前股票所属标准行业全部成员，包含当前股票，历史使用当前成员。不受列表搜索、自选组和市场筛选影响。相对日期按统一日历向前N个交易日收盘比较，不随K线周期换算。绝对涨跌幅达到阈值后区分涨跌，平盘单列；未达标股票仍留在有效分母，缺行情、基准或因子时剔除。同窗口涨跌同色，上涨向上、下跌向下；固定基准回看包含未来基准。";
   subDescriptions.listAmplitude = "统计累计振幅达到阈值的股票占比：（区间最高−最低）÷基准收盘。排除较早比较时点的K线，包含较晚时点；相对日期分钟统计截至当前K线。固定基准回看包含未来基准／区间。行情、因子或统一日历历史不完整时留空。";
   subDescriptions.listBaseline = "统计当前列表全部分页的股票收盘价高于、低于或等于指定交易日日线收盘价的数量。包含基准日前后的整段已加载历史，属于固定日期回看统计；基准日无价格或因子时记为缺失，不使用邻近日期替代。";
   subDescriptions.listMacd = "统计当前列表全部分页股票的MACD多空数量：DIF高于DEA为多头，低于为空头，相等为中性。沿用当前周期参数与暖机规则，缺行情或因子时不沿用旧状态。";
@@ -84,6 +85,66 @@
     + "严格比较此前连续有效行情，不含当前根，相等不命中；包含窗口外及隐藏时段，不使用未来数据。历史不足、价格或量无效、缺时段及缺数据涨跌段中断历史。命中固定"
     + (value.type === "low" ? "绿色#45c791" : "红色#f16b73") + "，不分阳阴平盘，不随幅度加深；未命中灰色，背景与缺口开关独立。";
   colorNames.bodyChangeVsChange = "实体涨跌幅：同周期、同N区间、同复权，比较带符号的未舍入原值。实体涨跌幅＝（末根收盘价÷首根开盘价−1）×100%。实体上涨时，大于参考涨跌幅用红色、小于用橙色；实体下跌时，跌得更多用绿色、跌得更少用蓝色，例如实体−5%、参考−2%为绿色，实体−2%、参考−5%为蓝色。两者相等、实体平盘或任一比较值缺失为灰色；色深按实体涨跌幅的绝对值，20%及以上最深。参考涨跌幅以首根前收为基准，日线用昨收，分钟线用同日前一根收盘、每日首时段用昨收，周／月／涨跌段用上一周期收盘。配色N默认1，可设1—12000，各周期独立保存，与副图N独立；隐藏时段、价格来源及副图过滤不影响计算。实体、影线及量额柱同步配色，空心／实心仍由本根开收关系决定。";
+  colorNames.amplitudeVsChange = "振幅大于涨幅：实际条件为振幅 > 绝对涨跌幅，比较未舍入原值并沿用浮点容差。最近N根当前周期K线含本根，以首根前收为基准；N默认1，各周期独立保存，与副图N独立。位置使用独立的最近L根真实高低价，包含本根；低位固定红色#f16b73，高位固定绿色#45c791。中间位置、未命中、未勾选、历史不足、基准缺失、行情中断或不完整涨跌段均灰色。实体、影线及量额柱同步，不随幅度加深；不要求放量或缩量，不使用未来行情。";
+  const amplitudeChangeDefaults = () => ({ selected: ["low", "high"], periods: {}, positionPeriod: 60, lowThreshold: 20, highThreshold: 80 });
+  function normalizeAmplitudeChangeColor(value = {}) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("振幅大于涨幅配色参数无效。");
+    const result = { ...amplitudeChangeDefaults(), ...value };
+    if (!Array.isArray(result.selected) || result.selected.some(key => !["low", "high"].includes(key))) throw new Error("振幅大于涨幅须选择低位或高位。");
+    result.selected = ["low", "high"].filter(key => result.selected.includes(key));
+    try { result.periods = normalizeChangeAmplitudePeriods(result.periods); }
+    catch { throw new Error("振幅大于涨幅配色N须为1—12000的整数，且仅支持现有K线周期。"); }
+    if (!Number.isInteger(result.positionPeriod) || result.positionPeriod < 2 || result.positionPeriod > 12000) throw new Error("振幅大于涨幅位置周期L须为2—12000的整数。");
+    if (![result.lowThreshold, result.highThreshold].every(Number.isFinite)) throw new Error("振幅大于涨幅位置阈值须为有限数值。");
+    if (!(0 <= result.lowThreshold && result.lowThreshold < result.highThreshold && result.highThreshold <= 100)) throw new Error("振幅大于涨幅位置阈值须满足0≤低位<高位≤100%。");
+    return { selected: result.selected, periods: result.periods, positionPeriod: result.positionPeriod, lowThreshold: result.lowThreshold, highThreshold: result.highThreshold };
+  }
+  const amplitudeChangePeriod = (settings, period) => settings.amplitudeChangeColor?.periods?.[period] ?? 1;
+  const volumePatterns = {
+    lowVolumeUp: { label: "低位放量上涨", position: "low", volume: "expanded", shape: "up", color: "#f16b73", priority: 1 },
+    lowVolumeDown: { label: "低位放量下跌", position: "low", volume: "expanded", shape: "down", color: "#45c791", priority: 1 },
+    lowVolumeLowerShadow: { label: "低位放量长下影线", position: "low", volume: "expanded", shape: "lower", color: "#548de0", priority: 3 },
+    lowVolumeUpperShadow: { label: "低位放量长上影线", position: "low", volume: "expanded", shape: "upper", color: "#efad46", priority: 3 },
+    lowContractedDown: { label: "低位缩量下跌", position: "low", volume: "contracted", shape: "down", color: "#45c791", priority: 1 },
+    lowVolumeStall: { label: "低位放量滞跌", position: "low", volume: "expanded", shape: "stallDown", color: "#b28ae6", priority: 2 },
+    highVolumeUp: { label: "高位放量上涨", position: "high", volume: "expanded", shape: "up", color: "#f16b73", priority: 1 },
+    highVolumeDown: { label: "高位放量下跌", position: "high", volume: "expanded", shape: "down", color: "#45c791", priority: 1 },
+    highVolumeLowerShadow: { label: "高位放量长下影线", position: "high", volume: "expanded", shape: "lower", color: "#548de0", priority: 3 },
+    highVolumeUpperShadow: { label: "高位放量长上影线", position: "high", volume: "expanded", shape: "upper", color: "#efad46", priority: 3 },
+    highContractedUp: { label: "高位缩量上涨", position: "high", volume: "contracted", shape: "up", color: "#f16b73", priority: 1 },
+    highVolumeStall: { label: "高位放量滞涨", position: "high", volume: "expanded", shape: "stallUp", color: "#ffd000", priority: 2 }
+  };
+  const volumePatternDefaults = () => ({ selected: ["lowVolumeUp", "lowVolumeDown", "highVolumeUp", "highVolumeDown"],
+    positionPeriod: 60, volumePeriod: 20, lowThreshold: 20, highThreshold: 80, expansionRatio: 2, contractionRatio: .5,
+    shadowBodyRatio: 2, shadowRangePct: 50, stallDownPct: 1, stallUpPct: 1 });
+  function normalizeVolumePatternColor(value = {}) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("量价形态设置无效。");
+    const result = { ...volumePatternDefaults(), ...value };
+    if (!Array.isArray(result.selected) || result.selected.some(key => !Object.hasOwn(volumePatterns, key))) throw new Error("量价形态选择无效。");
+    result.selected = Object.keys(volumePatterns).filter(key => result.selected.includes(key));
+    for (const [key, minimum, name] of [["positionPeriod", 2, "位置周期"], ["volumePeriod", 1, "均量周期"]]) {
+      if (!Number.isInteger(result[key]) || result[key] < minimum || result[key] > 12000) throw new Error("量价形态" + name + "须为" + minimum + "—12000的整数。");
+    }
+    const numericKeys = Object.keys(volumePatternDefaults()).filter(key => key !== "selected");
+    if (numericKeys.some(key => !Number.isFinite(result[key]))) throw new Error("量价形态参数须为有限数值。");
+    if (!(0 <= result.lowThreshold && result.lowThreshold < result.highThreshold && result.highThreshold <= 100)) throw new Error("量价形态位置阈值须满足0≤低位<高位≤100%。");
+    if (!(result.expansionRatio > 1 && result.contractionRatio > 0 && result.contractionRatio < 1)) throw new Error("量价形态放量倍数须大于1，缩量倍数须在0与1之间。");
+    if (!(result.shadowBodyRatio > 0 && result.shadowRangePct > 0 && result.shadowRangePct <= 100)) throw new Error("量价形态影线实体倍数须大于0，影线占比须大于0且不超过100%。");
+    if ([result.stallDownPct, result.stallUpPct].some(n => n < 0 || n > 100)) throw new Error("量价形态滞跌／滞涨幅度须为0—100%。");
+    return Object.fromEntries(Object.keys(volumePatternDefaults()).map(key => [key, result[key]]));
+  }
+  colorNames.volumePattern = "量价形态可多选：低／高位放量上涨、下跌、长下影线、长上影线，低位缩量下跌／放量滞跌，高位缩量上涨／放量滞涨。上涨红、下跌绿、下影蓝、上影橙、滞跌紫、滞涨黄；长影线优先于滞涨滞跌，再优先于上涨下跌。位置含本根，均量不含本根；使用当前周期同复权真实行情，历史不足或数据无效灰显。";
+  const priceLevelColorModes = {
+    supportBreakdown: { label: "跌破支撑位", level: "support", direction: "down", color: "#45c791" },
+    bottomBreakdown: { label: "跌破抄底位", level: "bottom", direction: "down", color: "#45c791" },
+    resistanceBreakout: { label: "突破阻力位", level: "resistance", direction: "up", color: "#f16b73" },
+    topBreakout: { label: "突破逃顶位", level: "top", direction: "up", color: "#f16b73" }
+  };
+  for (const [mode, spec] of Object.entries(priceLevelColorModes)) colorNames[mode] = spec.label + "：本根收盘价严格"
+    + (spec.direction === "down" ? "低于" : "高于") + "上一根结束时的" + spec.label.slice(2) + "，命中固定"
+    + (spec.direction === "down" ? "绿色" : "红色") + "，不分阳阴平盘，不随幅度加深；相等、未命中或缺数据灰色。"
+    + "共用图表页价位线的回看／确认参数，默认回看120根、左右各3根；参考区间不含本根，波段点须在上一根结束时已完成右侧确认。"
+    + "历史不足、无对应波段点、无效行情、缺失交易日／时段或不完整涨跌段灰显。价位线显隐、背景和缺口开关不影响配色，当前价位线可能与上一根参考价不同。";
   const colorModes = Object.keys(colorNames);
   function normalizeOpeningTrends(value = []) {
     if (!Array.isArray(value) || value.some(trend => !openingTrendOrder.includes(trend))) throw new Error("开盘走势选择无效；须选择高开高走、低开低走、高开低走或低开高走。");
@@ -200,7 +261,7 @@
   const recordDefaults = () => ({ enabled: true, periods: [5, 20, 60], types: Object.keys(recordTypes), priceRanges: priceRangeDefaults(), volumeRanges: volumeRangeDefaults() });
   const chipLines = { cost5: "5%成本", cost50: "50%成本", cost95: "95%成本", average: "平均成本" };
   const subUnits = { volume: "股", amount: "元", macd: "元", kdj: "", rsi: "", cci: "", wr: "", obv: "股", atr: "元", bias: "%", dmi: "%", roc: "%", mtm: "元", trix: "%", mfi: "", cmf: "", psy: "%", rangeReturn: "%", changeAmplitude: "%" };
-  Object.assign(subUnits, { industryChange: "%", industryAmplitude: "%", bodyChange: "%" });
+  Object.assign(subUnits, { industryChange: "%", industryAmplitude: "%", industryPriceChange: "%", bodyChange: "%" });
   Object.assign(subUnits, { listChange: "%", listAmplitude: "%", listThreshold: "%" });
   const eventTypes = { high: "新高", low: "新低", volumeHigh: "天量", volumeLow: "地量", golden: "金叉", dead: "死叉", overbought: "超买", oversold: "超卖" };
   const eventDefaults = () => ({ enabled: false, metric: "record:20", lookbacks: [5, 20, 60], types: Object.keys(eventTypes) });
@@ -319,7 +380,7 @@
     bodyChangePeriods: {},
     dailyParameters: parameters.defaults(), periodOverrides: {}, subDisplay: { references: true, states: true },
     changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults() }));
-  const defaults = () => ({ version: 4, colorBodyChangePeriods: {}, bodyChangePeriods: {}, cursorCloseLine: true, windowCloseLine: true, priceLevels: priceLevelDefaults(), priceSources: parameters.defaultPriceSources(), colorStyle: "segments", overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults(), subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", extremaColorComparison: "sameField", priceVolumeColorPrice: "highLow", colorMaPeriod: 20, colorRegressionPeriod: 20, colorRegressionBasis: "price", gapColorSpan: 10, openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, showGaps: true, gapLimit: 20, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  const defaults = () => ({ version: 4, amplitudeChangeColor: amplitudeChangeDefaults(), volumePatternColor: volumePatternDefaults(), colorBodyChangePeriods: {}, bodyChangePeriods: {}, cursorCloseLine: true, windowCloseLine: true, priceLevels: priceLevelDefaults(), priceSources: parameters.defaultPriceSources(), colorStyle: "segments", overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults(), subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", extremaColorComparison: "sameField", priceVolumeColorPrice: "highLow", colorMaPeriod: 20, colorRegressionPeriod: 20, colorRegressionBasis: "price", gapColorSpan: 10, openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, showGaps: true, gapLimit: 20, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
   function normalizeSubPane(value) {
     if (!value || !Object.hasOwn(subNames, value.subIndicator) || typeof value.visible !== "boolean") throw new Error("副图指标或显隐设置无效。");
     const subDisplay = value.subDisplay ?? { references: true, states: true };
@@ -608,6 +669,8 @@
     const legacyTrend = openingTrendModes[value.colorMode];
     const openingTrends = normalizeOpeningTrends(legacyTrend ? [legacyTrend] : value.openingTrends);
     const colorMode = legacyTrend ? "openingTrend" : value.colorMode;
+    const volumePatternColor = normalizeVolumePatternColor(value.volumePatternColor);
+    const amplitudeChangeColor = normalizeAmplitudeChangeColor(value.amplitudeChangeColor);
     const colorMaPeriod = normalizeColorMaPeriod(value.colorMaPeriod);
     const colorBodyChangePeriods = normalizeColorBodyChangePeriods(value.colorBodyChangePeriods);
     const colorRegressionPeriod = normalizeColorRegressionPeriod(value.colorRegressionPeriod);
@@ -651,7 +714,7 @@
       subPanes[activeSubPane - 1] = normalizeSubPane({ ...value, ...parameters.migrate(value), version: 3, visible: true });
     }
     return { version: 4, priceSources, colorStyle, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
-      subPanes, activeSubPane,
+      subPanes, activeSubPane, volumePatternColor, amplitudeChangeColor,
       listBaselineDate: subPanes[activeSubPane - 1].listBaselineDate ?? null,
       listPriceStats: subPanes[activeSubPane - 1].listPriceStats,
       listThresholdStats: subPanes[activeSubPane - 1].listThresholdStats,
@@ -1174,7 +1237,8 @@
       previousOpen: previous + "开盘价", todayOpen: current + "开盘价", openVsPreviousOpen: current + "开盘比" + previous + "开盘",
       openVsPreviousClose: current + "开盘比" + previous + "收盘",
       firstHigh: "首根最高价", firstLow: "首根最低价", openingTrend: "开盘走势（多选）",
-      aboveMa: "均线之上", regression: "回归线", gapContext: "跳空缺口", bodyChangeVsChange: "实体涨跌幅",
+      aboveMa: "均线之上", regression: "回归线", gapContext: "跳空缺口", bodyChangeVsChange: "实体涨跌幅", amplitudeVsChange: "振幅大于涨幅", volumePattern: "量价形态",
+      ...Object.fromEntries(Object.entries(priceLevelColorModes).map(([mode, value]) => [mode, value.label])),
       ...Object.fromEntries(Object.entries(extremaColorModes).map(([mode, value]) => [mode, value.label])),
       ...Object.fromEntries(Object.entries(stageColorModes).map(([mode, value]) => [mode, value.label])),
       ...Object.fromEntries(Object.entries(openingTrendModes).map(([mode, trend]) => [mode, openingTrendNames[trend]])) };
@@ -1207,6 +1271,203 @@
         highlighted: length !== null && length >= range.min && (bullish ? bar.c > bar.o : bar.c < bar.o) };
     });
   }
+  function colorBarsContiguous(previous, bar, times, period) {
+    return !previous || (bar.adjacent !== undefined ? bar.adjacent
+      : period === "cycle" ? previous.date + previous.time < bar.date + bar.time
+        : times.length === 1 ? previous.date < bar.date
+          : previous.date === bar.date ? times.indexOf(previous.time) >= 0 && times.indexOf(bar.time) === times.indexOf(previous.time) + 1
+            : previous.date < bar.date && previous.time === times.at(-1) && bar.time === times[0]);
+  }
+  function validColorBar(bar, times, period) {
+    return [bar.o, bar.h, bar.l, bar.c].every(value => finite(value) && value > 0)
+      && bar.h >= Math.max(bar.o, bar.c) && bar.l <= Math.min(bar.o, bar.c)
+      && finite(bar.v) && bar.v >= 0 && (period === "cycle" || times.includes(bar.time)) && !(bar.cycle?.missingCount > 0);
+  }
+  function priceLevelColorReferences(bars, mode, rawSettings, { times = dayTimes, period = "30", calendar = [], priceLevelCalculator = null } = {}) {
+    const spec = priceLevelColorModes[mode], settings = normalizePriceLevels(rawSettings);
+    if (["day", "week", "month", "cycle"].includes(period)) times = ["15:00"];
+    const at = priceLevelCalculator || createPriceLevelCalculator(bars, { times, period, calendar });
+    const days = new Map(calendar.map((date, i) => [date, i]));
+    // The line calculator ends at i-1; the color also requires a clean span through i.
+    let start = 0;
+    return bars.map((bar, i) => {
+      const previous = bars[i - 1], levels = at(i - 1, settings), value = levels.values[spec.level];
+      const valid = bar && [bar.o, bar.h, bar.l, bar.c].every(price => finite(price) && price > 0)
+        && bar.h >= Math.max(bar.o, bar.c) && bar.l <= Math.min(bar.o, bar.c)
+        && (period === "cycle" || times.includes(bar.time)) && !(bar.cycle?.missingCount > 0);
+      let adjacent = !previous || Boolean(bar && bar.adjacent !== false
+        && colorBarsContiguous(previous, { ...bar, adjacent: undefined }, times, period));
+      if (previous && !["week", "month", "cycle"].includes(period) && previous.date !== bar?.date
+        && days.has(previous.date) && days.has(bar?.date)) adjacent &&= days.get(bar.date) === days.get(previous.date) + 1;
+      if (!valid) start = i + 1;
+      else if (!adjacent) start = i;
+      const reason = !valid ? "本根行情无效或涨跌段不完整" : !previous ? "无上一根K线"
+        : !adjacent ? "本根与上一根之间缺失交易日／时段或行情不连续"
+        : levels.reason || (i - start < settings.lookback ? "回看区间存在无效行情或缺失交易日／时段"
+          : value === null ? "无合格已确认波段" + (spec.level === "support" ? "低点" : "高点") : null);
+      return { kind: "priceLevelBreak", mode, label: spec.label, level: spec.level, value,
+        comparisonValue: finite(bar?.c) && bar.c > 0 ? bar.c : null,
+        referenceIndex: i - 1, referenceDate: previous?.date ?? null, referenceTime: previous?.time ?? null,
+        lookback: settings.lookback, confirmation: settings.confirmation, fixedColor: spec.color, reason,
+        highlighted: !reason && (spec.direction === "down" ? bar.c < value : bar.c > value) };
+    });
+  }
+  function amplitudeChangeReferences(bars, rawSettings, { times = dayTimes, period = "30", calendar = [] } = {}) {
+    const settings = normalizeAmplitudeChangeColor(rawSettings), lookback = settings.periods[period] ?? 1;
+    if (["day", "week", "month", "cycle"].includes(period)) times = ["15:00"];
+    const completeCycle = bar => !(bar.cycle?.missingCount > 0)
+      && ["Start", "End"].every(endpoint => bar.cycle?.["actual" + endpoint] === undefined
+        || bar.cycle["actual" + endpoint] === bar.cycle[endpoint.toLowerCase()]);
+    // Only real OHLC is required; volume and display price sources do not enter this rule.
+    const valid = bars.map(bar => [bar.o, bar.h, bar.l, bar.c].every(price => finite(price) && price > 0)
+      && bar.h >= Math.max(bar.o, bar.c) && bar.l <= Math.min(bar.o, bar.c)
+      && (period === "cycle" || times.includes(bar.time)) && completeCycle(bar));
+    const highs = bars.map((bar, i) => valid[i] ? bar.h : null), lows = bars.map((bar, i) => valid[i] ? bar.l : null);
+    const compareHigh = rollingExtreme(highs, lookback, true), compareLow = rollingExtreme(lows, lookback, false);
+    const positionHigh = rollingExtreme(highs, settings.positionPeriod, true), positionLow = rollingExtreme(lows, settings.positionPeriod, false);
+    const calendarKey = date => {
+      if (period === "month") return date.slice(0, 7);
+      if (period !== "week") return date;
+      const day = new Date(date + "T00:00:00Z");
+      day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
+      return day.toISOString().slice(0, 10);
+    };
+    const baselines = changeBaselines(bars, period, times);
+    const days = new Map([...new Set(calendar.map(calendarKey))].map((date, i) => [date, i]));
+    const contiguous = bars.map((bar, i) => {
+      const previous = bars[i - 1];
+      let adjacent = !previous || bar.adjacent !== false
+        && colorBarsContiguous(previous, { ...bar, adjacent: undefined }, times, period);
+      if (previous && period !== "cycle" && previous.date !== bar.date) {
+        const prior = calendarKey(previous.date), current = calendarKey(bar.date);
+        if (days.has(prior) && days.has(current)) adjacent &&= days.get(current) === days.get(prior) + 1;
+      }
+      return adjacent;
+    });
+    let start = 0;
+    return bars.map((bar, i) => {
+      const firstIndex = i - lookback + 1, first = bars[firstIndex], adjacent = contiguous[i];
+      if (!adjacent) start = i;
+      if (!valid[i]) start = i + 1;
+      const result = { kind: "amplitudeVsChange", label: "振幅大于涨幅", value: null, lookback,
+        startDate: first?.date ?? null,
+        start: first ? first.cycle?.labelStart || first.cycle?.start || first.periodStart || first.date + " " + first.time : null,
+        end: bar.cycle?.end || bar.date + " " + bar.time, baseline: null,
+        amplitudePct: null, changePct: null, absoluteChangePct: null, comparison: "missing",
+        positionPeriod: settings.positionPeriod, position: null, rangeHigh: null, rangeLow: null,
+        positionZone: null, highlighted: false, color: "#91a1b8", reasons: [], outcome: "" };
+      const count = i - start + 1;
+      if (!valid[i]) result.reasons.push(bar.cycle ? "涨跌段不完整或价格无效，历史中断" : "必要OHLC价格缺失或无效，历史中断");
+      else {
+        if (count < lookback) result.reasons.push("比较历史不足或区间行情中断（连续" + count + "/" + lookback + "根）");
+        else {
+          const baseline = baselines[firstIndex];
+          // An intraday baseline must be the immediately preceding observed, continuous bar.
+          const intradayGap = !["day", "week", "month", "cycle"].includes(period) && first.time !== times[0]
+            && (firstIndex === 0 || !contiguous[firstIndex] || !valid[firstIndex - 1]);
+          const periodGap = ["week", "month", "cycle"].includes(period) && !contiguous[firstIndex]
+            || period === "cycle" && firstIndex > 0 && !completeCycle(bars[firstIndex - 1]);
+          if (!finite(baseline) || baseline <= 0 || intradayGap || periodGap) result.reasons.push("首根前收基准缺失、无效或前序行情中断");
+          else {
+            result.baseline = baseline;
+            result.changePct = (bar.c - baseline) / baseline * 100;
+            result.absoluteChangePct = Math.abs(result.changePct);
+            result.amplitudePct = (compareHigh[i] - compareLow[i]) / baseline * 100;
+            if (![result.changePct, result.amplitudePct].every(Number.isFinite)) {
+              result.changePct = result.absoluteChangePct = result.amplitudePct = null;
+              result.reasons.push("比较数值无效");
+            } else result.comparison = compareBodyChange(result.amplitudePct, result.absoluteChangePct);
+          }
+        }
+        if (count < settings.positionPeriod) result.reasons.push("位置历史不足或区间行情中断（连续" + count + "/" + settings.positionPeriod + "根）");
+        else {
+          result.rangeHigh = positionHigh[i]; result.rangeLow = positionLow[i];
+          if (result.rangeHigh === result.rangeLow) result.reasons.push("位置区间高低价相同，无法计算位置");
+          else {
+            result.position = (bar.c - result.rangeLow) / (result.rangeHigh - result.rangeLow) * 100;
+            result.positionZone = result.position <= settings.lowThreshold ? "low" : result.position >= settings.highThreshold ? "high" : "middle";
+          }
+        }
+      }
+      if (!adjacent) result.reasons.unshift("缺失交易日／时段或行情不连续，历史重新积累");
+      result.highlighted = !result.reasons.length && result.comparison === "greater" && settings.selected.includes(result.positionZone);
+      if (result.highlighted) result.color = result.positionZone === "low" ? "#f16b73" : "#45c791";
+      result.outcome = result.reasons.length ? result.reasons.join("；") + "（灰色）"
+        : result.comparison !== "greater" ? "振幅未大于绝对涨跌幅（灰色）"
+          : result.positionZone === "middle" ? "中间位置（灰色）"
+            : !result.highlighted ? (result.positionZone === "low" ? "低位" : "高位") + "未勾选（灰色）"
+              : "命中" + (result.positionZone === "low" ? "低位（固定红色）" : "高位（固定绿色）");
+      return result;
+    });
+  }
+  function volumePatternReferences(bars, rawSettings, times = dayTimes, period = "30") {
+    const settings = normalizeVolumePatternColor(rawSettings), selected = new Set(settings.selected);
+    if (["day", "week", "month", "cycle"].includes(period)) times = ["15:00"];
+    const highs = [], lows = [];
+    let highHead = 0, lowHead = 0, start = 0, volumeSum = 0;
+    const reset = index => { highs.length = lows.length = 0; highHead = lowHead = 0; start = index; volumeSum = 0; };
+    return bars.map((bar, i) => {
+      const contiguous = colorBarsContiguous(bars[i - 1], bar, times, period);
+      if (!contiguous) reset(i);
+      const result = { kind: "volumePattern", label: "量价形态", value: null, position: null, rangeHigh: null, rangeLow: null,
+        averageVolume: null, volumeRatio: null, bodyChangePct: null, lowerShadowPct: null, upperShadowPct: null,
+        lowerShadowBodyRatio: null, upperShadowBodyRatio: null, matches: [], selectedMatches: [], finalPattern: null,
+        highlighted: false, color: "#91a1b8", reasons: [], shadowReason: null,
+        positionPeriod: settings.positionPeriod, volumePeriod: settings.volumePeriod };
+      if (!validColorBar(bar, times, period)) {
+        reset(i + 1);
+        result.reasons.push(bar.cycle?.missingCount > 0 ? "涨跌段不完整，历史中断" : "行情缺失或无效，历史中断");
+        return result;
+      }
+      while (highs.length > highHead && bars[highs.at(-1)].h <= bar.h) highs.pop();
+      while (lows.length > lowHead && bars[lows.at(-1)].l >= bar.l) lows.pop();
+      highs.push(i); lows.push(i);
+      while (highs[highHead] <= i - settings.positionPeriod) highHead++;
+      while (lows[lowHead] <= i - settings.positionPeriod) lowHead++;
+      if (highHead > 2048) { highs.splice(0, highHead); highHead = 0; }
+      if (lowHead > 2048) { lows.splice(0, lowHead); lowHead = 0; }
+      const count = i - start + 1;
+      if (count < settings.positionPeriod) result.reasons.push("位置历史不足（连续" + count + "/" + settings.positionPeriod + "根）");
+      else {
+        result.rangeHigh = bars[highs[highHead]].h; result.rangeLow = bars[lows[lowHead]].l;
+        if (result.rangeHigh === result.rangeLow) result.reasons.push("区间高低价相同，位置无法计算");
+        else result.position = (bar.c - result.rangeLow) / (result.rangeHigh - result.rangeLow) * 100;
+      }
+      if (count - 1 < settings.volumePeriod) result.reasons.push("此前均量历史不足（连续" + (count - 1) + "/" + settings.volumePeriod + "根）");
+      else {
+        result.averageVolume = volumeSum / settings.volumePeriod;
+        if (result.averageVolume <= 0) result.reasons.push("此前均量为零，量比无法计算");
+        else result.volumeRatio = bar.v / result.averageVolume;
+      }
+      const body = Math.abs(bar.c - bar.o), range = bar.h - bar.l;
+      const lower = Math.min(bar.o, bar.c) - bar.l, upper = bar.h - Math.max(bar.o, bar.c);
+      result.bodyChangePct = (bar.c - bar.o) / bar.o * 100;
+      if (range > 0) { result.lowerShadowPct = lower / range * 100; result.upperShadowPct = upper / range * 100; }
+      else result.shadowReason = "本根无振幅，不命中长影线";
+      // A doji can have a long shadow; its shadow/body ratio is undefined, rather than Infinity.
+      if (body > 0) { result.lowerShadowBodyRatio = lower / body; result.upperShadowBodyRatio = upper / body; }
+      const shapes = { up: bar.c > bar.o, down: bar.c < bar.o,
+        lower: range > 0 && lower >= body * settings.shadowBodyRatio && result.lowerShadowPct >= settings.shadowRangePct && lower > upper,
+        upper: range > 0 && upper >= body * settings.shadowBodyRatio && result.upperShadowPct >= settings.shadowRangePct && upper > lower,
+        stallDown: result.bodyChangePct >= -settings.stallDownPct && result.bodyChangePct <= 0,
+        stallUp: result.bodyChangePct >= 0 && result.bodyChangePct <= settings.stallUpPct };
+      if (result.position !== null && result.volumeRatio !== null) {
+        for (const [key, spec] of Object.entries(volumePatterns)) {
+          const positionHit = spec.position === "low" ? result.position <= settings.lowThreshold : result.position >= settings.highThreshold;
+          const volumeHit = spec.volume === "expanded" ? result.volumeRatio >= settings.expansionRatio : result.volumeRatio <= settings.contractionRatio;
+          if (positionHit && volumeHit && shapes[spec.shape]) result.matches.push(key);
+        }
+      }
+      result.selectedMatches = result.matches.filter(key => selected.has(key));
+      for (const key of result.selectedMatches) if (!result.finalPattern || volumePatterns[key].priority > volumePatterns[result.finalPattern].priority) result.finalPattern = key;
+      result.highlighted = result.finalPattern !== null;
+      if (result.highlighted) result.color = volumePatterns[result.finalPattern].color;
+      if (!contiguous) result.reasons.unshift("缺时段或不连续行情，历史重新积累");
+      volumeSum += bar.v;
+      if (count > settings.volumePeriod) volumeSum -= bars[i - settings.volumePeriod].v;
+      return result;
+    });
+  }
   // The stack holds historical extrema in monotone order. Binary search finds
   // the nearest blocker even when the current and historical fields differ.
   function extremaRecords(bars, { currentField, historyField = currentField, direction, range, times = dayTimes, period = "30" }) {
@@ -1214,16 +1475,9 @@
     let start = 0;
     const lower = direction === "low";
     return bars.map((bar, i) => {
-      const previous = bars[i - 1], cycle = period === "cycle";
-      const contiguous = !previous || (bar.adjacent !== undefined ? bar.adjacent
-        : cycle ? previous.date + previous.time < bar.date + bar.time
-          : times.length === 1 ? previous.date < bar.date
-            : previous.date === bar.date ? times.indexOf(previous.time) >= 0 && times.indexOf(bar.time) === times.indexOf(previous.time) + 1
-              : previous.date < bar.date && previous.time === times.at(-1) && bar.time === times[0]);
+      const contiguous = colorBarsContiguous(bars[i - 1], bar, times, period);
       if (!contiguous) { stack.length = 0; start = i; }
-      const valid = [bar.o, bar.h, bar.l, bar.c].every(value => finite(value) && value > 0)
-        && bar.h >= Math.max(bar.o, bar.c) && bar.l <= Math.min(bar.o, bar.c)
-        && finite(bar.v) && bar.v >= 0 && (cycle || times.includes(bar.time)) && !(bar.cycle?.missingCount > 0);
+      const valid = validColorBar(bar, times, period);
       if (!valid) {
         stack.length = 0; start = i + 1;
         return { length: null, limited: false, hit: false, range: { ...range } };
@@ -1341,8 +1595,11 @@
     }
     return references;
   }
-  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30", openingTrends = [], records = recordDefaults(), times = dayTimes, colorMaPeriod = 20, extremaColorComparison = "sameField", priceVolumeColorPrice = "highLow", colorRegressionPeriod = 20, colorRegressionBasis = "price", priceSettings = {}) {
+  function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30", openingTrends = [], records = recordDefaults(), times = dayTimes, colorMaPeriod = 20, extremaColorComparison = "sameField", priceVolumeColorPrice = "highLow", colorRegressionPeriod = 20, colorRegressionBasis = "price", priceSettings = {}, context = {}) {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
+    if (Object.hasOwn(priceLevelColorModes, mode)) return priceLevelColorReferences(bars, mode, priceSettings.priceLevels, { ...context, times, period });
+    if (mode === "volumePattern") return volumePatternReferences(bars, priceSettings?.volumePatternColor, times, period);
+    if (mode === "amplitudeVsChange") return amplitudeChangeReferences(bars, priceSettings.amplitudeChangeColor, { ...context, times, period });
     // Window-specific gap references are supplied by the chart after its gap list is selected.
     if (mode === "gapContext") return gapContextReferences(bars, []);
     if (mode === "aboveMa") return aboveMaColorReferences(bars, colorMaPeriod);
@@ -1411,7 +1668,7 @@
     const field = { close: "previousClose", open: "previousOpen", high: "previousHigh", low: "previousLow" }[source];
     return finite(bar[field]) ? bar[field] : null;
   }
-  function calculate(bars, rawSettings, { times = dayTimes, recordBars = null, chipRows = [], period = "30", includeSub = true } = {}) {
+  function calculate(bars, rawSettings, { times = dayTimes, recordBars = null, chipRows = [], period = "30", includeSub = true, calendar = [], priceLevelCalculator = null } = {}) {
     const settings = normalizeSettings(rawSettings), overlays = [];
     const p = parameters.resolveParameters(settings, period), unique = values => [...new Set(values)];
     const chips = settings.overlays.includes("chipCost") ? chipRecords(bars, chipRows, period) : [];
@@ -1451,7 +1708,7 @@
     const sub = includeSub ? calculateSub(bars, settings, { times, period }) : null;
     const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
-      period === "day" ? bars : null, period, settings.openingTrends, settings.records, times, settings.colorMaPeriod, settings.extremaColorComparison, settings.priceVolumeColorPrice, settings.colorRegressionPeriod, settings.colorRegressionBasis, settings),
+      period === "day" ? bars : null, period, settings.openingTrends, settings.records, times, settings.colorMaPeriod, settings.extremaColorComparison, settings.priceVolumeColorPrice, settings.colorRegressionPeriod, settings.colorRegressionBasis, settings, { calendar, priceLevelCalculator }),
       priceRecords: priceRecords(bars, settings.records, recordTimes, settings),
       records: !recordBars && ["week", "month", "cycle"].includes(period) ? new Map()
         : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
@@ -1572,7 +1829,7 @@
       sub.references = [0]; sub.bounds = sub.id === "industryChange" ? [-100, 100] : [0, 100];
     } else if (sub.id === "listBaseline" || sub.id === "listMacd") {
       sub.unit = "只"; sub.references = [0];
-    } else if (["listChange", "listAmplitude", "listThreshold"].includes(sub.id)) {
+    } else if (["listChange", "listAmplitude", "listThreshold", "industryPriceChange"].includes(sub.id)) {
       sub.references = [0]; sub.bounds = sub.id === "listAmplitude" ? [0, 100] : [-100, 100];
     } else if (sub.id === "rangeReturn") {
       const unit = { day: "日", week: "周", month: "月", cycle: "段" }[period] || "根";
@@ -1608,11 +1865,11 @@
     return sub;
   }
   const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, colorModes, stageColorModes, extremaColorModes, extremaRecords, gapContextColors, normalizeGapColorSpan, findPriceGaps, gapContextReferences, candleStyleNames, candleStyleDescriptions, gapLimits, openingTrendNames, openingTrendModes, openingTrendOrder, classifyOpeningTrend, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
-    priceLevelTypes, priceLevelDefaults, normalizePriceLevels, createPriceLevelCalculator,
+    priceLevelTypes, priceLevelDefaults, normalizePriceLevels, createPriceLevelCalculator, priceLevelColorModes, priceLevelColorReferences,
     subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub, normalizeChangeAmplitudePeriods, changeAmplitudePeriod, periodUnit, listPriceStatsDefaults, normalizeListPriceStats, listThresholdStatsDefaults, normalizeListThresholdStats, colorMaPeriodMax, normalizeColorRegressionPeriod, normalizeColorRegressionBasis, regressionColorBasisNames, regressionColorReferences,
     calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
     rollingExtreme, previousPrice, sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
-  Object.assign(api, { normalizeBodyChangePeriods, bodyChangePeriod, bodyChanges, compareBodyChange, bodyChangeComparison, normalizeColorBodyChangePeriods, colorBodyChangePeriod, bodyChangeColorReferences, normalizeChangeAmplitudeCompare, normalizeChangeAmplitudeRanking, passesAbsolute, amplitudeAnomaly, regressionRunStats });
+  Object.assign(api, { amplitudeChangeDefaults, normalizeAmplitudeChangeColor, amplitudeChangePeriod, amplitudeChangeReferences, volumePatterns, volumePatternDefaults, normalizeVolumePatternColor, volumePatternReferences, normalizeBodyChangePeriods, bodyChangePeriod, bodyChanges, compareBodyChange, bodyChangeComparison, normalizeColorBodyChangePeriods, colorBodyChangePeriod, bodyChangeColorReferences, normalizeChangeAmplitudeCompare, normalizeChangeAmplitudeRanking, passesAbsolute, amplitudeAnomaly, regressionRunStats });
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

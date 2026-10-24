@@ -587,7 +587,7 @@ test('header layout controls recover hidden sidebars and stay available across c
   assert.deepEqual(ui.errors, []);
 });
 
-test('slash toggles global search in every view and editors retain slash without changing the stock list', async t => {
+test('slash opens and focuses the stock list in every view, retaining queries and native editor input', async t => {
   const ui = setup(t), { $, window } = ui;
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
   const press = (target, options = {}) => {
@@ -601,11 +601,13 @@ test('slash toggles global search in every view and editors retain slash without
   for (const view of ['chart', 'trading', 'statistics']) {
     $(`[data-view="${view}"]`).click();
     assert.equal(press($(`[data-view="${view}"]`)), true);
-    assert.equal($('#global-stock-search').hidden, false); assert.equal($('#stock-navigation').hidden, false);
-    assert.equal(window.document.activeElement, $('#global-stock-search-input'));
+    assert.equal($('#global-stock-search').hidden, true); assert.equal($('#stock-navigation').hidden, false);
+    assert.equal(window.document.activeElement, $('#stock-search'));
+    assert.equal($('#stock-search').selectionStart, 0); assert.equal($('#stock-search').selectionEnd, 3);
     assert.equal(press($('#global-stock-search-input')), false); assert.equal(press($('#stock-search')), false);
     assert.equal($('#stock-search').value, 'gpj');
-    assert.equal(press($(`[data-view="${view}"]`)), true); assert.equal($('#global-stock-search').hidden, true);
+    assert.equal(press($(`[data-view="${view}"]`)), true); assert.equal($('#stock-navigation').hidden, false);
+    assert.equal(window.document.activeElement, $('#stock-search'));
   }
   $('[data-view="chart"]').click();
   assert.equal($('.chart-date-cursor').dataset.cursorTime, cursor); assert.deepEqual($('.stock-view').getDateWindow(), datesBefore);

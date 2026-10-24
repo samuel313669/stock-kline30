@@ -11,7 +11,7 @@ const refs = (bars, mode, settings = {}, options = {}) => indicators.calculateMa
   { ...indicators.defaults(), colorMode: mode, ...settings }, { period: 'day', ...options }).references;
 
 test('ordered modes migrate v4 settings and reject invalid shared bases', () => {
-  assert.equal(indicators.colorModes.length, 22);
+  assert.equal(indicators.colorModes.length, 28);
   assert.deepEqual(indicators.colorModes.filter(mode => modes.includes(mode)), modes);
   assert.deepEqual(modes.map(mode => indicators.extremaColorModes[mode].color), ['#45c791', '#f16b73', '#45c791', '#f16b73']);
   for (const [key, expected] of [['extremaColorComparison', 'sameField'], ['priceVolumeColorPrice', 'highLow']]) {

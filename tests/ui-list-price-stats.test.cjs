@@ -1,42 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { setup, waitFor, indicators, dates, jsonResponse, allTimeframesFixture, savedPreferences } = require('./ui-fixture.cjs');
+const { setup, waitFor, dates, savedPreferences } = require('./ui-fixture.cjs');
 
-function storage(alias = false) {
-  let settings = indicators.defaults();
-  settings = indicators.updateSubPane(settings, 3, { subIndicator: 'listChange', visible: true });
-  settings = indicators.updateSubPane(settings, 4, { subIndicator: 'listAmplitude', visible: true });
-  if (alias) settings = indicators.updateSubPane(settings, 6, { subIndicator: 'listChange', visible: true });
-  settings.subPanes[0].visible = false;
-  return { 'kline30.chart-indicators.v3': JSON.stringify(settings),
-    'kline30.page-preferences.v1': JSON.stringify({ version: 1, stock: '000001', period: 'day', adjustment: 'none' }) };
-}
-function data(body, version) {
-  return { consumer: 'list-breadth', version, kind: body.kind, period: body.period, scopeTotal: body.codes.length,
-    comparisonMode: body.comparisonMode, windows: body.windows || [], threshold: body.threshold, baselineDate: body.baselineDate,
-    calendar: { source: '上证指数', fallback: false }, coverage: { success: body.codes.length, issues: [] },
-    series: body.timeline.map((at, index) => ({ point: at, at,
-      windows: (body.windows || [null]).map(days => {
-        const eligible = days === null || index >= days ? body.codes.length : 0;
-        const up = body.kind === 'change' && eligible ? 1 : 0, down = body.kind === 'change' ? eligible - up : 0;
-        const matched = body.threshold > 5 ? 0 : eligible;
-        const counts = body.kind === 'change' ? { up: matched ? up : 0, down: matched ? down : 0, neutral: 0 } : { amplitude: matched };
-        return { days, baselineDate: days === null ? body.baselineDate : index >= days ? body.timeline[index - days].slice(0, 10) : null,
-          total: body.codes.length, eligible, missing: body.codes.length - eligible, matched, below: eligible - matched, flat: 0, counts,
-          rates: Object.fromEntries(Object.entries(counts).map(([key, n]) => [key, eligible ? n / eligible * 100 : null])) };
-      }) })) };
-}
-function fixture() {
-  const tasks = new Map();
-  return req => {
-    if (req.route === '/api/indicator-stats/jobs' && req.body.consumer === 'list-breadth') {
-      const id = 'price-' + tasks.size; tasks.set(id, req.body); return jsonResponse({ id, version: id, status: 'complete' });
-    }
-    if (req.route === '/api/indicator-stats/query' && req.body.consumer === 'list-breadth') return jsonResponse(data(tasks.get(req.body.version), req.body.version));
-    if (req.route.endsWith('/cancel')) return jsonResponse({ status: 'cancelled' });
-    return allTimeframesFixture(req);
-  };
-}
+const { storage, fixture } = require('./list-price-stats-fixture.cjs');
 const jobs = ui => ui.requests.filter(req => req.route === '/api/indicator-stats/jobs' && req.body.consumer === 'list-breadth');
 const saved = ui => JSON.parse(ui.window.localStorage.getItem('kline30.chart-indicators.v3'));
 const frame = ui => new Promise(resolve => ui.window.requestAnimationFrame(() => ui.window.requestAnimationFrame(resolve)));
@@ -62,7 +28,17 @@ test('new panes share aliases, show grouped percentage bars and detailed coverag
   assert.equal(up.length, 3); assert.equal(down.length, 3);
   assert.notEqual(up[0].getAttribute('x'), up[1].getAttribute('x'));
   assert.equal(up[0].getAttribute('x'), down[0].getAttribute('x'));
-  assert.equal(up[0].getAttribute('fill'), '#ff4d5e'); assert.equal(down[0].getAttribute('fill'), '#23dc87');
+  const colors = ['#f5f5f5', '#ffd000', '#da48d6'];
+  for (const [i, bar] of up.entries()) {
+    assert.equal(bar.getAttribute('fill'), colors[i]);
+    assert.equal(down[i].getAttribute('fill'), colors[i]);
+    for (const key of ['up', 'down']) {
+      const reading = ui.$(`[data-sub-pane="3"] [data-sub-reading="${key}${i}"]`);
+      assert.equal(reading.style.color, ui.$(`[data-sub-pane="3"] [data-sub-legend-series="${key}${i}"]`).style.color);
+      const expected = ui.window.document.createElement('span'); expected.style.color = colors[i];
+      assert.equal(reading.style.color, expected.style.color);
+    }
+  }
   const detail = ui.$('[data-tooltip-sub-pane="3"]').textContent;
   for (const text of ['日历：上证指数', '近1交易日', '达标 2只', '有效 2 / 2只', '未达标 0只', '缺失 0只', '平盘 0只', '近20交易日', '历史不足']) assert.ok(detail.includes(text), text);
   ui.$('[data-candle-style="hollow"]').click(); await frame(ui);

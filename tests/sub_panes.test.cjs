@@ -3,6 +3,28 @@ const assert = require('node:assert/strict');
 const indicators = require('../chart-indicators.js');
 const parameters = require('../indicator-parameters.js');
 
+test('industry price statistics restore at every pane number without changing configuration version or old defaults', () => {
+  const defaults = indicators.defaults();
+  assert.equal(defaults.subPanes.some(pane => pane.subIndicator === 'industryPriceChange'), false);
+  let settings = defaults;
+  for (let number = 1; number <= 9; number++) settings = indicators.updateSubPane(settings, number, {
+    subIndicator: 'industryPriceChange', visible: true, listBaselineDate: '2026-01-05',
+    listPriceStats: { comparisonMode: number % 2 ? 'relative' : 'fixed', windows: [20, number], changeThreshold: number, amplitudeThreshold: 0 }
+  });
+  const restored = indicators.normalizeSettings(JSON.parse(JSON.stringify(settings)));
+  assert.equal(restored.version, defaults.version);
+  for (let number = 1; number <= 9; number++) {
+    const active = indicators.activateSubPane(restored, number);
+    assert.equal(active.subIndicator, 'industryPriceChange');
+    assert.equal(active.listBaselineDate, '2026-01-05');
+    assert.deepEqual(active.listPriceStats.windows, [number, 20]);
+    assert.equal(active.listPriceStats.changeThreshold, number);
+    const sub = indicators.calculateSub([], active.subPanes[number - 1], { period: 'day' });
+    assert.equal(sub.name, '行业涨跌幅统计'); assert.equal(sub.unit, '%');
+    assert.deepEqual(sub.bounds, [-100, 100]); assert.deepEqual(sub.references, [0]);
+  }
+});
+
 test('list price settings migrate with independent defaults and survive pane serialization', () => {
   const legacy = indicators.defaults();
   for (const pane of legacy.subPanes) delete pane.listPriceStats;

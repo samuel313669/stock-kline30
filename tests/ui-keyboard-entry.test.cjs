@@ -231,14 +231,64 @@ test('fullscreen keeps the global window and native IME inside the fullscreen co
 });
 
 
-test('slash closes global search from non-editing window controls and remains native inside the query', async t => {
+test('slash switches from keyboard wizard controls to list search and remains native inside either query', async t => {
   const ui = setup(t, fixture, null); await ready(ui);
-  ui.$('.chart-scroll').focus(); press(ui, '/');
+  input(ui, '股票', '#stock-search');
+  ui.$('.chart-scroll').focus(); press(ui, 'g');
+  assert.equal(ui.$('#global-stock-search').getAttribute('aria-label'), '键盘精灵');
   assert.equal(press(ui, '/', {}, ui.$('#global-stock-search-input')), false);
   ui.$('#global-search-window-more').focus(); press(ui, 'n');
   assert.equal(ui.$('#global-stock-search-input').value, 'n');
   assert.equal(ui.window.document.activeElement, ui.$('#global-stock-search-input'));
   ui.$('#global-search-window-more').focus();
   assert.equal(press(ui, '/'), true); assert.equal(ui.$('#global-stock-search').hidden, true);
-  assert.equal(ui.window.document.activeElement, ui.$('.chart-scroll')); assert.deepEqual(ui.errors, []);
+  assert.equal(ui.$('#stock-navigation').hidden, false);
+  assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
+  assert.equal(ui.$('#stock-search').value, '股票');
+  assert.equal(press(ui, '/'), false);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('slash reveals mobile list search without changing its filters and letters still open the independent wizard', async t => {
+  const ui = setup(t, fixture, null); await ready(ui);
+  input(ui, '股票', '#stock-search');
+  ui.$('[data-market="sz"]').click();
+  ui.window.innerWidth = 390; ui.window.dispatchEvent(new ui.window.Event('resize'));
+  ui.$('#toggle-right-sidebar').click();
+  ui.$('[data-close-sidebar="right"]').focus();
+  assert.equal(press(ui, '/'), true);
+  assert.equal(ui.$('#stock-navigation').hidden, false); assert.equal(ui.$('#chart-tools').hidden, true);
+  assert.equal(ui.$('#stock-navigation').getAttribute('aria-modal'), 'true');
+  assert.equal(ui.window.document.activeElement, ui.$('#stock-search'));
+  assert.equal(ui.$('#stock-search').value, '股票');
+  assert.equal(ui.$('[data-market="sz"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(press(ui, '/', { repeat: true }, ui.$('#stock-favorites-tab')), true);
+  assert.equal(ui.$('#stock-navigation').hidden, false);
+  ui.$('#stock-favorites-tab').focus(); press(ui, 'M', { shiftKey: true });
+  assert.equal(ui.$('#global-stock-search').hidden, false); assert.equal(ui.$('#global-stock-search-input').value, 'M');
+  assert.equal(ui.$('#stock-navigation').hidden, true);
+  press(ui, 'Escape');
+  assert.equal(ui.$('#stock-navigation').hidden, false); assert.equal(ui.$('#stock-search').value, '股票');
+  assert.deepEqual(ui.errors, []);
+});
+
+test('slash exits fullscreen once before opening list search and a rejected exit leaves focus unchanged', async t => {
+  const ui = setup(t, fixture, null); await ready(ui);
+  const document = ui.window.document; let current = ui.$('.chart-panel'), finish, exits = 0;
+  Object.defineProperty(document, 'fullscreenElement', { get: () => current });
+  document.exitFullscreen = () => { exits++; return new Promise(resolve => { finish = () => {
+    current = null; document.dispatchEvent(new ui.window.Event('fullscreenchange')); resolve();
+  }; }); };
+  ui.$('#toggle-left-sidebar').click(); // The button also waits for a fullscreen exit.
+  finish(); await new Promise(resolve => setTimeout(resolve, 0)); exits = 0;
+  current = ui.$('.chart-panel'); ui.$('.chart-scroll').focus();
+  assert.equal(press(ui, '/'), true); press(ui, '/', { repeat: true });
+  assert.equal(exits, 1); assert.equal(ui.$('#stock-navigation').hidden, true);
+  finish(); await waitFor(() => document.activeElement === ui.$('#stock-search'));
+  assert.equal(ui.$('#stock-navigation').hidden, false); assert.equal(ui.$('#global-stock-search').hidden, true);
+  current = ui.$('.chart-panel'); ui.$('.chart-scroll').focus();
+  document.exitFullscreen = () => Promise.reject(new Error('fullscreen denied'));
+  press(ui, '/'); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(document.activeElement, ui.$('.chart-scroll'));
+  assert.deepEqual(ui.errors, []);
 });

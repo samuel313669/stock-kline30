@@ -275,7 +275,7 @@ body[data-workspace-view="quotes"] .workspace-grid { grid-template-columns: minm
 .stock-search-status { flex-shrink: 0; margin-top: 5px; font-size: 10px; }
 .nav-instrument-type { display: block; color: var(--muted); font-size: 10px; white-space: normal; overflow-wrap: anywhere; }
 .candle-extrema-settings label, .candle-price-volume-settings label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
-.extrema-color-legend { white-space: normal; overflow-wrap: anywhere; }
+.extrema-color-legend, .price-level-color-legend { white-space: normal; overflow-wrap: anywhere; }
 .comparison-added { flex-shrink: 0; margin-top: 7px; padding: 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
 .comparison-added-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .comparison-added-heading h3 { font-size: 11px; }
@@ -746,6 +746,36 @@ h1 { font-size: 21px; font-weight: 600; }
 .chart-legend .body-change-comparison-legend i { width: 18px; }
 .opening-trend-heading { font-size: 12px; }
 .opening-trend-color-buttons { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.candle-volume-pattern-settings { min-width: 0; display: grid; gap: 10px; }
+.candle-volume-pattern-settings[hidden] { display: none; }
+.volume-pattern-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.volume-pattern-actions strong { margin-right: auto; }
+.volume-pattern-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.volume-pattern-options fieldset { min-width: 0; margin: 0; padding: 6px; border: 1px solid var(--border); border-radius: 6px; }
+.volume-pattern-options legend { color: var(--muted); font-size: 12px; }
+.volume-pattern-options label { display: flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 0; cursor: pointer; font-size: 12px; }
+.volume-pattern-options input { flex-shrink: 0; margin: 0; }
+.volume-pattern-options span { min-width: 0; overflow-wrap: anywhere; }
+.volume-pattern-options i { display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 2px; }
+.volume-pattern-options label:has(input:checked) { color: #bcd6ff; }
+.volume-pattern-parameters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.volume-pattern-parameters label { min-width: 0; display: grid; gap: 5px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.volume-pattern-parameters input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 36px; }
+.volume-pattern-status:empty { display: none; }
+.chart-legend .volume-pattern-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; white-space: normal; overflow-wrap: anywhere; }
+.volume-pattern-rule, .volume-pattern-readout { flex-basis: 100%; }
+.candle-amplitude-change-settings { min-width: 0; display: grid; gap: 10px; }
+.candle-amplitude-change-settings[hidden] { display: none; }
+.amplitude-change-options { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+.amplitude-change-options legend { color: var(--muted); font-size: 12px; }
+.amplitude-change-options label { display: flex; align-items: center; gap: 6px; min-height: 36px; font-size: 12px; cursor: pointer; }
+.amplitude-change-options input { flex-shrink: 0; margin: 0; }
+.amplitude-change-parameters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.amplitude-change-parameters label { min-width: 0; display: grid; gap: 5px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.amplitude-change-parameters input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 36px; }
+.amplitude-change-status:empty { display: none; }
+.chart-legend .amplitude-change-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; white-space: normal; overflow-wrap: anywhere; }
+.amplitude-change-rule, .amplitude-change-readout { flex-basis: 100%; }
 .chart-legend .gap-dot { width: 10px; height: 7px; border: 1px dashed currentColor; }
 .chart-legend .gap-up-dot, .gap-up { color: var(--gap-up); }
 .chart-legend .gap-down-dot, .gap-down { color: var(--gap-down); }

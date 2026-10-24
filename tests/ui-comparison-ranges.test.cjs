@@ -170,7 +170,7 @@ function cursorResult(body, sampled = false) {
   }), issues: [] };
 }
 
-test('comparison stock-list button preserves list search and slash opens independent global search', async t => {
+test('comparison stock-list button and slash preserve list search while letters open independent global search', async t => {
   for (const width of [1440, 390]) {
     const ui = create(t); await open(ui);
     const { $, window } = ui, anchor = $('.stock-view'), before = anchor.getDateWindow();
@@ -184,7 +184,11 @@ test('comparison stock-list button preserves list search and slash opens indepen
     $('#stock-search').value = 'gp'; $('#stock-search').dispatchEvent(new window.Event('input'));
     assert.equal(cursorKey(ui, '/', $('#stock-search')), false);
     $('#toggle-left-sidebar').click();
-    assert.equal(cursorKey(ui, '/'), true); assert.equal(window.document.activeElement, $('#global-stock-search-input'));
+    assert.equal(cursorKey(ui, '/'), true); assert.equal(window.document.activeElement, $('#stock-search'));
+    assert.equal($('#stock-navigation').hidden, false); assert.equal($('#stock-search').value, 'gp');
+    assert.equal($('#global-stock-search').hidden, true);
+    $('#toggle-left-sidebar').click();
+    assert.equal(cursorKey(ui, 'g'), true); assert.equal(window.document.activeElement, $('#global-stock-search-input'));
     assert.equal($('#stock-navigation').hidden, true);
     $('#global-search-close').click();
     $('[data-comparison-list]').click(); assert.equal($('#stock-search').value, 'gp');

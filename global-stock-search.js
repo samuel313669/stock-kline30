@@ -9,7 +9,7 @@
     const home = document.createComment("global-stock-search-home"); root.before(home);
     let matches = [], selected = -1, page = 0, origin = null, composing = false;
     const pageSize = 60;
-    const panel = window.createStockSearchWindow({ root, prefix: "global-search-window", name: "全局搜索",
+    const panel = window.createStockSearchWindow({ root, prefix: "global-search-window", name: "键盘精灵",
       storageKey: "kline30.global-search-window.v1", floatingOnly: true, initialAnchor: "center",
       listSelector: "#global-stock-results", close: () => close() });
 
@@ -115,16 +115,13 @@
       const editor = event.target.closest("input, select, textarea, [contenteditable]");
       const composingEntry = (event.isComposing || event.keyCode === 229 || event.key === "Process")
         && (/^Key[A-Z]$/.test(event.code) || ["Process", "Unidentified"].includes(event.key) && (!event.code || event.code === "Unidentified"));
-      // Reuse the app's letter/IME entry guards even when a window button owns focus.
-      if (!editor && (/^[a-z]$/i.test(event.key) || composingEntry)) return;
+      // Reuse the app's letter/IME and list-search entry guards from window controls.
+      if (!editor && (/^[a-z]$/i.test(event.key) || composingEntry || event.key === "/" || event.code === "Slash" && !event.shiftKey)) return;
       // Controls in this window never navigate the underlying chart or quote table.
       event.stopPropagation();
       if (event.defaultPrevented || !keysEnabled() || composing || event.isComposing || event.keyCode === 229
         || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey && event.key !== "Tab") return;
       if (event.key === "Escape") { event.preventDefault(); close(); }
-      else if (event.key === "/" && !editor) {
-        event.preventDefault(); if (!event.repeat) close();
-      }
       else if (event.target === input && ["ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault();
         if (!matches.length) return;
