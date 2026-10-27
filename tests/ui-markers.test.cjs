@@ -271,6 +271,12 @@ test('amplitude-only colors use the largest amplitude and yield to price trigger
   assert.match(line(dates[2]).textContent, /线色依据：科创综指 -6.00%/);
   assert.equal(line(dates[3]).getAttribute('stroke'), '#3261ac');
   assert.match(line(dates[3]).textContent, /线色依据：科创综指 仅振幅达标 · 振幅 12.00%/);
+  for (const day of [dates[2], dates[3]]) {
+    const root = $(`[data-reference-root-date="${day}"]`);
+    assert.equal(root.textContent, '科');
+    assert.equal(root.dataset.referenceRootBoard, 'sh:000680');
+    assert.equal(root.getAttribute('fill'), line(day).getAttribute('stroke'));
+  }
   assert.equal(line(dates[4]).getAttribute('stroke'), '#efa43b');
   assert.equal(line(dates[6]).getAttribute('stroke'), '#548de0');
   assert.equal(line(dates[7]).getAttribute('stroke'), '#c78020');
@@ -631,7 +637,11 @@ test('merged marker color breaks magnitude ties by index ID and updates reused l
   assert.equal(line().getAttribute('stroke'), '#32ac73');
   assert.match(line().textContent, /线色依据：科创综指 -6.00%/);
   const root = () => $(`[data-reference-root-date="${dates[2]}"]`);
+  const label = () => $(`[data-reference-label-date="${dates[2]}"]`);
   assert.equal(root().textContent, '科'); assert.equal(root().getAttribute('fill'), line().getAttribute('stroke'));
+  assert.equal(label().textContent, '科');
+  assert.equal(label().getAttribute('fill'), line().getAttribute('stroke'));
+  assert.ok(Number(label().getAttribute('y')) < 50);
   assert.equal(root().getAttribute('x'), line().getAttribute('x1'));
   reverse = true;
   $('.marker-refresh').click();
@@ -644,16 +654,65 @@ test('merged marker color breaks magnitude ties by index ID and updates reused l
   assert.equal(line(), sameLine);
   assert.match(line().textContent, /线色依据：创业板指 \+6.00%/);
   assert.equal(root().textContent, '创'); assert.equal(root().dataset.referenceRootBoard, 'sz:399006');
+  assert.equal(label().textContent, '创'); assert.equal(label().dataset.referenceIndexLabel, 'sz:399006');
   assert.equal(root().getAttribute('fill'), line().getAttribute('stroke'));
   $('[data-chart-references="indices"]').click();
   await waitFor(() => root() === null);
+  assert.equal(label(), null);
   assert.equal($('.reference-index-symbols').hidden, true);
   $('[data-chart-references="indices"]').click(); await waitFor(() => root());
   $('.reference-marker-style[data-marker-kind="index"]').value = 'triangle';
   $('.reference-marker-style[data-marker-kind="index"]').dispatchEvent(new window.Event('change', { bubbles: true }));
   await waitFor(() => line()?.tagName.toLowerCase() === 'path');
   assert.equal(root(), null); assert.equal($('.reference-index-symbols').hidden, true);
+  assert.equal(label().textContent, '创');
   assert.doesNotMatch(line().textContent, /科创综指/);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('named market indices follow the strongest price or amplitude source through daily and aggregated roots', async t => {
+  const sources = [
+    { boardId: 'sh:000300', name: '沪深300', change: 8, amplitude: 10, reasons: ['up', 'amplitude'] },
+    { boardId: 'sz:399006', name: '创业板指', change: 9, amplitude: 20, reasons: ['amplitude'] },
+    { boardId: 'sh:000680', name: '科创综指', change: -7, amplitude: 12, reasons: ['down'] }
+  ];
+  const ui = setup(t, req => {
+    if (req.route === '/api/board-indices/markers') return jsonResponse({ markers: [
+      { date: dates[2], sources },
+      { date: dates[3], sources: [
+        { ...sources[0], change: -1, amplitude: 22, reasons: ['amplitude'] },
+        { ...sources[1], change: 8, amplitude: 12 }
+      ] }
+    ], boards: [], issues: [] });
+    if (req.route === '/api/stocks/000001') {
+      const period = new URL(req.url, 'http://localhost').searchParams.get('period');
+      if (['week', 'month'].includes(period)) return jsonResponse({ ...stocks[0],
+        bars: [[dates.at(-1), '15:00', 10, 11, 9, 10.5, 100]],
+        periodStarts: { [dates.at(-1)]: dates[0] }, meta: { period } });
+    }
+    return referenceFixture(req);
+  }, { enabled: true, boardIds: sources.map(source => source.boardId), thresholds: {
+    up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: true, value: 7 }
+  } });
+  const { $, window } = ui;
+  const verify = (day, basis) => {
+    const root = $(`[data-reference-root-date="${day}"]`), line = $(`[data-reference-marker-date="${day}"]`);
+    assert.equal(root.textContent, '沪深300');
+    assert.equal(root.dataset.referenceRootBoard, 'sh:000300');
+    assert.match(root.getAttribute('aria-label'), /沪深300 sh:000300/);
+    assert.equal(root.getAttribute('fill'), line.getAttribute('stroke'));
+    assert.match(line.textContent, basis);
+  };
+  await waitFor(() => $('[data-reference-root-date]'));
+  verify(dates[2], /线色依据：沪深300 \+8.00%/);
+  verify(dates[3], /线色依据：沪深300 仅振幅达标 · 振幅 22.00%/);
+  for (const period of ['week', 'month']) {
+    $('#fallback-chart-period').value = period; $('#fallback-chart-period').dispatchEvent(new window.Event('change'));
+    await waitFor(() => $('.stock-view')?.stockData?.meta.period === period && $('#app').getAttribute('aria-busy') === 'false'
+      && $(`[data-reference-root-date="${dates.at(-1)}"]`) && $('.marker-status').textContent.includes('个触发日'));
+    verify(dates.at(-1), /线色依据：沪深300（01-07） \+8.00%/);
+    assert.equal(window.document.querySelectorAll('[data-reference-root-date]').length, 1);
+  }
   assert.deepEqual(ui.errors, []);
 });
 

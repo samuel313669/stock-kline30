@@ -167,7 +167,14 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   onInformationChange, onEventMarker, baselineStatsStore,
   onOpenMarkers, onOpenInformation, onOpenNavigation, onMarkerToggle, onRankingChange, sortRoot, initialKey = null,
   initialBaselineDate = "", onBaselineChange, initialPlotHeight = null, onPlotHeightChange, initialSelectionCleared = false,
-  initialComparisonStats, onComparisonStatsChange }) => {
+  initialComparisonStats, onComparisonStatsChange, initialComparisonCurve, onComparisonCurveChange }) => {
+  const validCurve = value => value && ["cumulative", "rolling"].includes(value.mode)
+    && Number.isInteger(value.lookback) && value.lookback >= 1 && value.lookback <= 3840;
+  let comparisonCurve = validCurve(initialComparisonCurve) ? { ...initialComparisonCurve } : { mode: "cumulative", lookback: 20 };
+  const rolling = () => comparisonCurve.mode === "rolling";
+  const curveUnit = () => ({ day: "日K线", week: "周K线", month: "月K线", cycle: "涨跌段" })[context?.period] || `${context?.period || getControls().period || "30"}分钟K线`;
+  const rollingLabel = () => `${comparisonCurve.lookback}根${curveUnit()}涨跌幅`;
+  const currentReturnLabel = () => rolling() ? (cursorIndex === null ? "末点" : "光标") + " · " + rollingLabel() : cursorIndex === null ? "窗口涨幅" : "光标涨幅";
   const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const signed = value => (value > 0 ? "+" : "") + (Math.abs(value) < .005 ? 0 : value).toFixed(2) + "%";
   const marketCaps = new Map(), curveColors = new Map();
@@ -216,7 +223,22 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     <div class="table-scroll" tabindex="0" aria-label="股票对比覆盖明细"><table class="market-table"><thead><tr><th>股票</th>${Object.entries(returnRanges).map(([key, label]) => `<th data-sort-column="${key}" aria-sort="none"><button type="button" class="text-button" data-comparison-sort-column="${key}">${label} ↕</button></th>`).join("")}<th data-sort-column="window" aria-sort="descending"><button type="button" class="text-button" data-comparison-sort-column="window">窗口涨幅 ↓</button></th>${Object.entries(forwardRanges).map(([key, label]) => `<th data-sort-column="${key}" aria-sort="none"><button type="button" class="text-button" data-comparison-sort-column="${key}">${label} ↕</button></th>`).join("")}<th>最新总市值 / 元</th><th>实际截至</th><th>覆盖 / 参考点</th><th>状态</th></tr></thead><tbody data-comparison-rows></tbody></table></div>
     <div class="comparison-pagination"><button type="button" class="btn" data-comparison-prev>上一页</button><span data-comparison-page></span><button type="button" class="btn" data-comparison-next>下一页</button></div>
   </section>`;
-  const el = name => root.querySelector(`[data-comparison-${name}]`);
+  const elements = new Map();
+  const el = name => {
+    if (elements.has(name)) return elements.get(name);
+    const element = root.querySelector(`[data-comparison-${name}]`);
+    if (element) elements.set(name, element);
+    return element;
+  };
+  const curveControls = document.createElement("div");
+  curveControls.className = "comparison-curve-controls comparison-color-controls";
+  curveControls.innerHTML = `<div class="comparison-color-options" role="group" aria-label="对比曲线模式"><button type="button" class="btn" data-comparison-curve-mode="cumulative">累计涨跌幅</button><button type="button" class="btn" data-comparison-curve-mode="rolling">相对上涨</button></div>
+    <div class="comparison-color-options" data-comparison-lookback-controls><span>往前</span>${[5, 10, 20, 60].map(count => `<button type="button" class="btn" data-comparison-lookback="${count}">${count}</button>`).join("")}<label><input type="text" inputmode="numeric" maxlength="8" data-comparison-lookback-input aria-label="相对上涨跨度" aria-describedby="comparison-lookback-error"> <span data-comparison-lookback-unit></span></label><button type="button" class="btn" data-comparison-lookback-apply>应用</button></div>
+    <span class="section-note" data-comparison-curve-context></span><span id="comparison-lookback-error" class="comparison-color-error" data-comparison-lookback-error role="alert"></span>`;
+  root.querySelector(".comparison-chart-heading").after(curveControls);
+  const headingLabel = document.createElement("span");
+  let informationLabelKey = "";
+  root.querySelector(".comparison-heading-return").firstChild.replaceWith(headingLabel);
   const ownerDocument = root.ownerDocument;
   const baseCanvas = root.querySelector(".comparison-base"), focusCanvas = root.querySelector(".comparison-focus");
   const markerSvg = root.querySelector(".comparison-markers");
@@ -291,7 +313,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     onPan(fraction) { const range = getChartWindow(); if (range) changeWindow(range.startIndex - Math.round(fraction * range.count), range.count); }
   });
   function syncComparisonStatistics(refresh = false) {
-    comparisonStatistics.sync({ active, stale: stale || filtering || Boolean(baselineDate && !anchorAt),
+    comparisonStatistics.sync({ active, stale: stale || filtering || Boolean(!rolling() && baselineDate && !anchorAt),
       context, stocks: scope, baselineAt: anchorAt || context?.timeline?.[0] }, refresh);
   }
   const intervalColors = window.createComparisonIntervalColors({ root: el("color-controls"), request, onChange(repaint) {
@@ -420,6 +442,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   }
   function baselineText(value = context) {
     const resolved = resolveBaseline(value);
+    if (rolling()) return `相对上涨 =（当前收盘价 ÷ 往前${comparisonCurve.lookback}根${curveUnit()}收盘价 − 1）× 100%；固定0轴日期仅供区间统计和配色使用。`
+      + (baselineDate ? ` 输入日期 ${baselineDate}${resolved.at ? "，实际收盘 " + resolved.at : " 未在已加载行情内解析，不影响相对曲线"}。` : "");
     if (baselineDate && !resolved.at) return `${baselineDate} 不在当前已加载行情内，未按窗口起点代替。`;
     const at = resolved.at || value?.timeline?.[0];
     if (!at) return "统一起点收盘价为0%；该时点缺行情的股票不参与，后续缺行情处断线。";
@@ -435,6 +459,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   function windowReturn(key) {
     const curve = curves.get(key);
     if (stale || !curve || !context?.timeline?.length) return null;
+    if (rolling()) return detailReading(key)?.value ?? null;
     const start = pointValue(curve, 0);
     if (cursorIndex !== null) return windowSpan(start, detailReading(key)?.value);
     return windowSpan(start, curve.lastAt === context.timeline.at(-1) ? curve.lastPct : null);
@@ -475,7 +500,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     clearTimeout(detailTimer); detailTimer = null;
     detailRows.clear(); detailIssues.clear(); detailReadings.clear(); detailPending = false;
     const index = cursorIndex, keys = index === null || index === context.timeline.length - 1 ? [] : scope.filter(stock => curves.get(stock.key)?.sampled).map(stock => stock.key);
-    const cacheKey = JSON.stringify([index, anchorAt, keys]), cached = detailCache.get(cacheKey);
+    const cacheKey = JSON.stringify([index, anchorAt, comparisonCurve, rolling() ? context.calculationTimeline : null, keys]), cached = detailCache.get(cacheKey);
     if (cached) {
       for (const [key, row] of cached.rows) detailRows.set(key, row);
       for (const [key, reason] of cached.issues) detailIssues.set(key, reason);
@@ -519,6 +544,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
         while (detailCache.size > 8) detailCache.delete(detailCache.keys().next().value);
       }
       scheduleRanking();
+      if (rolling()) syncInformation();
     }
   }
   function getRanking(key) {
@@ -534,9 +560,11 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       return Number.isFinite(av) && av !== bv ? (sort.order === "asc" ? av - bv : bv - av) : a.code.localeCompare(b.code);
     });
   }
-  function getSortLabel() { return (sort.mode === "window" ? cursorIndex === null ? "窗口涨幅" : "光标涨幅" : sort.mode === "range" ? dailyRanges[sort.range] : `最近${sort.days}日`) + (sort.order === "asc" ? " ↑" : " ↓"); }
+  function getSortLabel() { return (sort.mode === "window" ? currentReturnLabel() : sort.mode === "range" ? dailyRanges[sort.range] : `最近${sort.days}日`) + (sort.order === "asc" ? " ↑" : " ↓"); }
   const activeRange = () => sort.mode === "range" ? sort.range : sort.mode === "recent" && Object.hasOwn(returnRanges, "recent" + sort.days) ? "recent" + sort.days : null;
   function syncSort() {
+    const windowSort = sortRoot?.querySelector('[data-sort-mode="window"]');
+    if (windowSort) windowSort.textContent = rolling() ? currentReturnLabel() : "窗口涨跌幅";
     for (const button of sortRoot?.querySelectorAll("[data-sort-mode]") || []) button.setAttribute("aria-pressed", String(button.dataset.sortMode === sort.mode));
     for (const button of sortRoot?.querySelectorAll("[data-sort-order]") || []) button.setAttribute("aria-pressed", String(button.dataset.sortOrder === sort.order));
     for (const button of sortRoot?.querySelectorAll("[data-sort-range]") || []) button.setAttribute("aria-pressed", String(button.dataset.sortRange === activeRange()));
@@ -545,14 +573,15 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     if (status) status.textContent = `当前列表 · 全部${getScope().stocks.length}${scopeUnit()} · ${getSortLabel()}` + (recentPending ? ` · 区间统计 ${recentProcessed}/${getScope().stocks.length}` : sort.mode !== "window" && recentRange ? ` · ${recentRange}` : "");
     for (const button of root.querySelectorAll("[data-comparison-sort-column]")) {
       const mode = button.dataset.comparisonSortColumn, selected = mode === "window" ? sort.mode === "window" : mode === activeRange();
-      button.textContent = (dailyRanges[mode] || (cursorIndex === null ? "窗口涨幅" : "光标涨幅")) + (selected ? sort.order === "asc" ? " ↑" : " ↓" : " ↕");
+      button.textContent = (dailyRanges[mode] || currentReturnLabel()) + (selected ? sort.order === "asc" ? " ↑" : " ↓" : " ↕");
       button.parentElement.setAttribute("aria-sort", selected ? sort.order === "asc" ? "ascending" : "descending" : "none");
     }
     const cutoff = detailCutoff();
     const actualEnd = recentRanges?.recent3?.end;
     el("recent-range").textContent = "各区间累计涨跌幅 · 共同交易日 · " + (cursorIndex === null ? "截止窗口末日 " : "截止光标日期 ") + (cutoff || "—")
       + (actualEnd ? " · 已收盘日 " + actualEnd + " · 日历：" + recentCalendar : "")
-      + (cursorIndex !== null ? " · 累计涨幅与覆盖截至 " + context.timeline[cursorIndex] : "")
+      + (rolling() ? ` · 相对曲线列为${rollingLabel()}，覆盖按有效端点计数` : "")
+      + (cursorIndex !== null ? " · 曲线读数与覆盖截至 " + context.timeline[cursorIndex] : "")
       + " · 未来各列为基准收盘至后续交易日的累计涨幅，缺数据留空"
       + (recentPending || detailPending ? " · 正在加载…" : "") + " · 点击所在行高亮对比对象。";
   }
@@ -657,11 +686,54 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   }));
   function contextKey(value, stocks) {
     const resolved = resolveBaseline(value);
-    return JSON.stringify([value?.stockKey, value?.period, value?.adjust, value?.baselineDate, value?.cycleContext, value?.timeline, baselineDate, resolved.at, stocks.map(stock => stock.key).sort()]);
+    return JSON.stringify([value?.stockKey, value?.period, value?.adjust, value?.baselineDate, value?.cycleContext, value?.timeline, baselineDate, resolved.at, comparisonCurve, rolling() ? value?.calculationTimeline : null, stocks.map(stock => stock.key).sort()]);
   }
   function withAnchor(body) {
-    return anchorAt ? { ...body, baselineAt: anchorAt } : body;
+    const next = { ...body, curveMode: comparisonCurve.mode, lookback: comparisonCurve.lookback };
+    if (rolling()) {
+      const all = context?.calculationTimeline || context?.fullTimeline || context?.timeline || [];
+      const first = all.indexOf(body.timeline[0]), last = all.indexOf(body.timeline.at(-1));
+      return { ...next, calculationTimeline: first < 0 || last < 0 ? [] : all.slice(Math.max(0, first - comparisonCurve.lookback), last + 1) };
+    }
+    return anchorAt ? { ...next, baselineAt: anchorAt } : next;
   }
+  function syncCurveControls() {
+    root.dataset.curveMode = comparisonCurve.mode;
+    root.dataset.lookback = comparisonCurve.lookback;
+    for (const button of curveControls.querySelectorAll("[data-comparison-curve-mode]")) button.setAttribute("aria-pressed", String(button.dataset.comparisonCurveMode === comparisonCurve.mode));
+    for (const button of curveControls.querySelectorAll("[data-comparison-lookback]")) button.setAttribute("aria-pressed", String(Number(button.dataset.comparisonLookback) === comparisonCurve.lookback));
+    el("lookback-controls").hidden = !rolling();
+    if (ownerDocument.activeElement !== el("lookback-input")) el("lookback-input").value = comparisonCurve.lookback;
+    el("lookback-unit").textContent = "根" + curveUnit();
+    root.querySelector(".comparison-chart-heading h3").textContent = rolling() ? "相对上涨对比" : "累计涨跌幅对比";
+    el("curve-context").textContent = rolling() ? `已应用：${rollingLabel()} · 含隐藏时段 · 缺端点留空` : "";
+    root.querySelector(".comparison-baseline-control").firstChild.textContent = rolling() ? "统计 / 配色日期 " : "0轴日期 ";
+    root.querySelector(".comparison-method p:nth-of-type(3)").textContent = (rolling() ? `纵轴为${rollingLabel()}。` : "纵轴为累计涨跌幅。") + "全部有效对象均绘制；概览保留峰谷并按需采样，高亮曲线加载完整数据。缺失位置不连接。";
+    focusCanvas.setAttribute("aria-label", focusCanvas.getAttribute("aria-label").replace(/股票(?:累计涨跌幅|相对上涨)对比/, rolling() ? "股票相对上涨对比" : "股票累计涨跌幅对比"));
+  }
+  function applyComparisonCurve(value, notify = true) {
+    if (!validCurve(value)) throw new Error("对比曲线模式或跨度无效，跨度须为1—3840的整数。");
+    const changed = comparisonCurve.mode !== value.mode || comparisonCurve.lookback !== value.lookback;
+    comparisonCurve = { mode: value.mode, lookback: value.lookback };
+    el("lookback-input").value = comparisonCurve.lookback;
+    el("lookback-input").removeAttribute("aria-invalid"); el("lookback-error").textContent = "";
+    if (changed && active) { signature = ""; load(); }
+    syncCurveControls(); syncSort();
+    if (notify && changed) onComparisonCurveChange?.({ ...comparisonCurve });
+  }
+  function applyLookback(value) {
+    const text = String(value).trim(), lookback = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isInteger(lookback) || lookback < 1 || lookback > 3840) {
+      el("lookback-input").setAttribute("aria-invalid", "true");
+      el("lookback-error").textContent = `跨度须为1—3840的整数；已应用值仍为${comparisonCurve.lookback}根${curveUnit()}。`;
+      return;
+    }
+    applyComparisonCurve({ ...comparisonCurve, lookback });
+  }
+  for (const button of curveControls.querySelectorAll("[data-comparison-curve-mode]")) button.addEventListener("click", () => applyComparisonCurve({ ...comparisonCurve, mode: button.dataset.comparisonCurveMode }));
+  for (const button of curveControls.querySelectorAll("[data-comparison-lookback]")) button.addEventListener("click", () => applyLookback(button.dataset.comparisonLookback));
+  el("lookback-apply").addEventListener("click", () => applyLookback(el("lookback-input").value));
+  el("lookback-input").addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); applyLookback(el("lookback-input").value); } });
   function cancel() {
     comparisonStatistics.sync({ active, stale: true, context: null, stocks: [] });
     finishHeightResize();
@@ -688,8 +760,9 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   function readResult(data, keys, pointCount, timeline = [], expectedAnchor = null) {
     if (!data || !Array.isArray(data.series) || !Array.isArray(data.issues)) throw new Error("股票对比响应格式无效。");
     const anchor = expectedAnchor || timeline[0];
-    if ((data.baselineAt || timeline[0]) !== anchor) throw new Error("股票对比0轴时间不一致。");
-    const anchorIndex = timeline.indexOf(anchor);
+    if (rolling() ? data.curveMode !== "rolling" || data.lookback !== comparisonCurve.lookback || data.baselineAt !== null
+      : (data.curveMode || "cumulative") !== "cumulative" || (data.baselineAt || timeline[0]) !== anchor) throw new Error("股票对比模式、跨度或0轴时间不一致。");
+    const anchorIndex = rolling() ? -1 : timeline.indexOf(anchor);
     const expected = new Set(keys), found = new Set();
     for (const row of [...data.series, ...data.issues]) {
       if (!expected.has(row.key) || found.has(row.key)) throw new Error("股票对比响应包含重复或错误股票。");
@@ -815,6 +888,13 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     }
   }
   function syncInformation() {
+    const labelKey = [comparisonCurve.mode, comparisonCurve.lookback, context?.period, cursorIndex === null].join(":");
+    if (labelKey !== informationLabelKey) {
+      informationLabelKey = labelKey;
+      headingLabel.textContent = currentReturnLabel() + " ";
+      info("value").previousElementSibling.textContent = rolling() ? rollingLabel() : "累计涨跌幅";
+      info("baseline").previousElementSibling.textContent = rolling() ? "计算口径 / 固定日期" : "统一起点";
+    }
     const resolvedBaseline = resolveBaseline();
     intervalColors.sync({ active, stale: stale || filtering, stocks: scope, reference: context?.stockKey,
       inputDate: baselineDate, anchorDate: (baselineDate ? resolvedBaseline.at : context?.timeline?.[0])?.slice(0, 10) || "",
@@ -853,8 +933,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     info("coverage").textContent = stale ? "正在更新…" : curve ? `${curve.count} / ${context.timeline.length}个参考点 · 缺失 ${curve.missing || 0}个` : issues.get(highlighted) || (stock ? "等待加载" : "未选择股票");
     info("status").textContent = stale ? "行情窗口正在更新，请等待新的股票信息。" : informationError ? "所选股票行情信息加载失败：" + informationError
       : !context?.timeline?.length ? "当前窗口没有可见的已收盘K线。" : stock ? (issues.get(highlighted) || (pending ? "正在加载对比数据…" : "所选" + kind(stock) + "行情")) : "点击左侧对象查看信息。";
-    const at = stale ? null : cursorIndex === null ? curve?.lastAt || context?.timeline?.at(-1) : context?.timeline?.[cursorIndex];
-    const value = stale ? null : cursorIndex === null ? curve?.lastPct ?? null : exactKey === highlighted ? pointValue(exact, cursorIndex) : null;
+    const at = stale ? null : cursorIndex === null ? rolling() ? context?.timeline?.at(-1) : curve?.lastAt || context?.timeline?.at(-1) : context?.timeline?.[cursorIndex];
+    const value = stale ? null : rolling() ? windowReturn(highlighted) : cursorIndex === null ? curve?.lastPct ?? null : exactKey === highlighted ? pointValue(exact, cursorIndex) : null;
     info("at").textContent = at ? at + (cursorPinned ? " · 已固定" : "") : "—";
     info("value").textContent = stale ? "正在更新…" : value === null ? cursorIndex !== null && exactKey === highlighted ? "该时点无行情" : curve && cursorIndex !== null ? focusError || "精确数据加载中…" : "—" : signed(value);
     info("value").className = value > 0 ? "up" : value < 0 ? "down" : "flat";
@@ -927,7 +1007,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     }
     el("range").textContent = `跟随 ${context.stockName} · ${context.periodLabel} · ${context.timeline[0]} — ${context.timeline.at(-1)}`;
     const resolved = resolveBaseline(context);
-    if (baselineDate && !resolved.at) {
+    if (!rolling() && baselineDate && !resolved.at) {
       anchorAt = null; root.dataset.baseline = "";
       el("baseline").textContent = baselineText();
       el("status").textContent = el("baseline").textContent;
@@ -1095,13 +1175,14 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     const clip = node("clipPath", { id: clipId }, node("defs", {}, markerSvg));
     node("rect", { x: geo.left - 4, y: geo.top, width: geo.right - geo.left + 8, height: geo.bottom - geo.top }, clip);
     const layer = node("g", { "data-comparison-marker-shapes": "" }, node("g", { "clip-path": `url(#${clipId})` }, markerSvg));
-    const rootLayer = node("g", { "aria-label": "指数与行业竖线底部标识", "pointer-events": "none" }, markerSvg);
+    const rootLayer = node("g", { "aria-label": "代表指数名称与竖线底部标识" }, markerSvg);
+    const referenceLabels = [];
     const slotWidth = (geo.right - geo.left) / Math.max(1, context.timeline.length);
     const dateSlotWidth = (geo.right - geo.left) / new Set(context.timeline.map(at => at.slice(0, 10))).size;
     for (const marker of getMarkers(context, highlighted, informationKey === highlighted ? informationData : null)) {
       if (!Number.isInteger(marker.index) || marker.index < 0 || marker.index >= context.timeline.length) continue;
       const options = { x: geo.x(marker.index), y: geo.top + 7, top: geo.top, bottom: geo.bottom, panelBottom: geo.bottom,
-        slotWidth: marker.at ? slotWidth : dateSlotWidth };
+        labelLeft: geo.left + 2, labelRight: geo.right - 2, slotWidth: marker.at ? slotWidth : dateSlotWidth };
       const shape = getMarkerShape ? getMarkerShape(marker, options) : { tag: "line", attrs: { x1: options.x, x2: options.x,
         y1: geo.top, y2: geo.bottom, stroke: marker.color || "#91a1b8", "stroke-width": 1.25, "stroke-dasharray": "6,4" } };
       if (!shape) continue;
@@ -1109,6 +1190,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
         "data-comparison-marker-at": marker.at || marker.date, "data-event-style": marker.style }, layer);
       node("title", {}, element).textContent = marker.title;
       if (shape.rootMark) node(shape.rootMark.tag, { ...shape.rootMark.attrs, "data-reference-root-date": marker.date }, rootLayer).textContent = shape.rootMark.text;
+      if (shape.labelMark) referenceLabels.push({ date: marker.date, label: shape.labelMark });
       if (marker.kind === "stockEvent" && marker.events.length > 1) node("text", { x: options.x + 7,
         y: marker.up ? geo.bottom - 10 : geo.top + 16, fill: marker.color, "font-size": 10 }, layer).textContent = marker.events.length;
       markers.push(marker);
@@ -1116,7 +1198,12 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       if (!markerDetails.has(key)) markerDetails.set(key, []);
       if (!markerDetails.get(key).includes(marker.title)) markerDetails.get(key).push(marker.title);
     }
-    const baselineIndex = anchorAt ? context.timeline.indexOf(anchorAt) : -1;
+    const placedReferenceLabels = window.KlineIndicators.layoutReferenceLabels(referenceLabels.map(entry => entry.label));
+    for (let index = 0; index < referenceLabels.length; index++) {
+      const { date } = referenceLabels[index], label = placedReferenceLabels[index];
+      node(label.tag, { ...label.attrs, "data-reference-label-date": date }, rootLayer).textContent = label.text;
+    }
+    const baselineIndex = !rolling() && anchorAt ? context.timeline.indexOf(anchorAt) : -1;
     if (baselineIndex >= 0) {
       const x = geo.x(baselineIndex), label = "0轴 " + anchorAt.slice(0, 10);
       const line = node("line", { x1: x, x2: x, y1: geo.top, y2: geo.bottom, stroke: "#d7e3f4", "stroke-width": 1.5,
@@ -1235,6 +1322,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     return Math.max(0, Math.min(context.timeline.length - 1, Math.round((x - geometry.left) / (geometry.right - geometry.left) * (context.timeline.length - 1))));
   }
   function syncWindowControls() {
+    syncCurveControls();
     const range = getChartWindow(), controls = getControls(), unit = controls.unit || (context?.period === "cycle" ? "段" : context?.period === "week" ? "周" : context?.period === "month" ? "月" : "天");
     const nextControlsKey = JSON.stringify([controls.periods, controls.presets]);
     if (nextControlsKey !== controlsKey) {
@@ -1394,6 +1482,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     return (event.clientX - bounds.left) / Math.max(1, bounds.width) * geometry.width;
   }
   function nearBaseline(event) {
+    if (rolling()) return false;
     if (!anchorAt || !geometry || !context) return false;
     const index = context.timeline.indexOf(anchorAt);
     if (index < 0) return false;
@@ -1729,6 +1818,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     markersChanged() { if (!active || markerFrame !== null) return; markerFrame = requestAnimationFrame(() => { markerFrame = null; syncWindowControls(); paintMarkers(); paintFocus(); }); },
     refresh, setFiltering,
     getBaselineDate: () => baselineDate,
+    getComparisonCurve: () => ({ ...comparisonCurve }),
+    setComparisonCurve: value => applyComparisonCurve(value || { mode: "cumulative", lookback: 20 }, false),
     getPlotHeight: () => plotHeight,
     getComparisonStats: () => comparisonStatistics.capture(),
     setComparisonStats: (value, options) => comparisonStatistics.restore(value, options),

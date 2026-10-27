@@ -609,6 +609,14 @@ class StockComparisonTests(unittest.TestCase):
             self.assertEqual(row["drawMetrics"], {"maxAbsPct": 50.0, "rangePct": 50.0, "returnStdPct": 75.0})
         with post({**payload, "codes": ["600900", *index_keys]}) as response:
             self.assertEqual(len(json.load(response)["series"]), 3)
+        with post({**payload, "curveMode": "rolling", "lookback": 1, "calculationTimeline": self.timeline}) as response:
+            result = json.load(response)
+            self.assertIsNone(result["baselineAt"])
+            self.assertEqual((result["curveMode"], result["lookback"]), ("rolling", 1))
+            self.assertEqual(result["series"][0]["segments"], [[[1, -50], [2, 100]]])
+        with self.assertRaises(HTTPError) as error:
+            post({**payload, "curveMode": "rolling"})
+        self.assertEqual(error.exception.code, 422)
         with urlopen(base + "/api/board-indices/" + index_keys[1] + "?period=day&adjust=none") as response:
             self.assertEqual(json.load(response)["meta"]["instrumentType"], "concept-index")
         with urlopen(base + "/api/board-indices/" + index_keys[1] + "/daily-returns?adjust=none") as response:

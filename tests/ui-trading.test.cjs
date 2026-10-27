@@ -1159,10 +1159,20 @@ test('comparison zoom, wheel anchoring, drag, keyboard panning and reset preserv
 });
 
 test('comparison index lines reuse main-chart colors and thresholds and update or hide without changing strategy curves', async t => {
-  const markerSettings = { enabled: true, automaticSources: false, boardIds: ['sh:000001', 'sz:399006', 'sh:000680', 'sh:881001'], thresholds: {
+  const markerSettings = { enabled: true, automaticSources: false, boardIds: ['sh:000001', 'sz:399006', 'sh:000680', 'sh:881001', 'sh:000300'], thresholds: {
     up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: true, value: 5 }
   } };
-  const ui = setup(t, req => tradingFixture(req) || referenceFixture(req), markerSettings, tradingStorage()), { $, window } = ui;
+  const ui = setup(t, req => {
+    if (req.route === '/api/board-indices/markers') {
+      const payload = markerPayload(req.body);
+      payload.markers.push({ date: dates[4], sources: [
+        { boardId: 'sh:000300', name: '沪深300', change: 8, amplitude: 12, reasons: ['up'] },
+        { boardId: 'sz:399006', name: '创业板指', change: -6, amplitude: 15, reasons: ['down'] }
+      ] });
+      return jsonResponse(payload);
+    }
+    return tradingFixture(req) || referenceFixture(req);
+  }, markerSettings, tradingStorage()), { $, window } = ui;
   await waitFor(() => !$('.trading-all').disabled && $('.marker-status').textContent.includes('触发日'));
   $('[data-tool-tab="references"]').click();
   assert.equal($('#chart-reference-markers').hidden, false);
@@ -1170,6 +1180,7 @@ test('comparison index lines reuse main-chart colors and thresholds and update o
   $('.trading-all').click(); await waitFor(() => $('.trading-status').textContent.startsWith('批量回测完成'));
   const lines = () => [...window.document.querySelectorAll('[data-comparison-reference-date]')];
   assert.ok(lines().length >= 3);
+  assert.equal($('.trading-comparison-curve [data-reference-root-board="sh:000300"]').textContent, '沪深300');
   for (const line of lines()) {
     const main = $(`#app [data-reference-marker-date="${line.dataset.comparisonReferenceDate}"][data-reference-marker-type="${line.dataset.comparisonReferenceType}"]`); assert.ok(main);
     assert.equal(line.querySelector('line').getAttribute('stroke'), main.getAttribute('stroke'));

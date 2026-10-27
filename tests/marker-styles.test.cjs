@@ -10,6 +10,7 @@ test('common-index line roots identify their source and keep the trigger color a
   for (const [boardId, mark] of Object.entries(marks)) for (const change of [-7, 0, 7]) {
     const shape = indicators.referenceEventShape('line', { ...options, boardId, change, sourceType: 'index' });
     assert.equal(shape.rootMark.text, mark);
+    assert.equal(shape.labelMark.text, mark);
     assert.equal(shape.rootMark.attrs['data-reference-root-board'], boardId);
     assert.equal(shape.rootMark.attrs.fill, shape.attrs.stroke);
     assert.equal(shape.rootMark.attrs.x, shape.attrs.x1);
@@ -19,7 +20,7 @@ test('common-index line roots identify their source and keep the trigger color a
     }
   }
   const other = indicators.referenceEventShape('line', { ...options, boardId: 'sh:000300', change: 7, sourceType: 'index' });
-  assert.equal(other.rootMark.text, '000300');
+  assert.equal(other.rootMark.text, '沪000300');
   assert.equal(other.rootMark.attrs['data-reference-root-type'], 'index');
   for (const change of [-7, 7]) {
     const industry = indicators.referenceEventShape('line', { ...options, panelBottom: 80, boardId: 'sh:881001', change, sourceType: 'industry' });
@@ -31,6 +32,69 @@ test('common-index line roots identify their source and keep the trigger color a
     assert.ok(industry.attrs.y2 <= 80, 'bottom labels do not extend industry lines into subpanes');
   }
   assert.equal(indicators.referenceEventShape('line', { ...options, sourceType: 'index' }).rootMark, undefined);
+});
+
+test('other index roots show their name and retain market-qualified codes when the name is missing', () => {
+  for (const [boardId, indexName, mark] of [
+    ['sh:000300', '沪深300', '沪深300'],
+    ['sz:399005', '深证100', '深证100'],
+    ['bj:899051', '北证样本指数', '北证样本指数'],
+    ['sh:880501', '较长的概念指数名称', '较长的概念指…'],
+    ['sh:000300', undefined, '沪000300'],
+    ['sz:399005', undefined, '深399005'],
+    ['bj:899051', undefined, '北899051']
+  ]) {
+    const shape = indicators.referenceEventShape('line', { ...options, boardId, indexName, sourceType: 'index' });
+    assert.equal(shape.rootMark.text, mark);
+    assert.match(shape.rootMark.attrs['aria-label'], new RegExp(indexName || boardId));
+    assert.equal(shape.rootMark.attrs['data-reference-root-board'], boardId);
+    assert.equal(shape.rootMark.attrs.fill, shape.attrs.stroke);
+  }
+});
+
+test('index abbreviations follow the marker edge and stay within chart edges', () => {
+  for (const style of styles.filter(style => style !== 'bar')) for (const x of [20, 100, 195]) {
+    const shape = indicators.referenceEventShape(style, { ...options, x, y: 30, panelBottom: 80, change: 7,
+      boardId: 'sh:000680', indexName: '科创综指', labelLeft: 20, labelRight: 200, sourceType: 'index' });
+    assert.equal(shape.labelMark.text, '科');
+    assert.match(shape.labelMark.attrs['aria-label'], /科创综指/);
+    assert.match(shape.labelMark.attrs.title, /科创综指/);
+    assert.equal(shape.labelMark.side, 'top');
+    assert.ok(shape.labelMark.attrs.y >= options.top + 12 && shape.labelMark.attrs.y < 80);
+    assert.equal(shape.labelMark.attrs.fill, shape.attrs.stroke);
+    const labelX = shape.labelMark.attrs.x;
+    assert.equal(shape.labelMark.attrs['text-anchor'], 'middle');
+    assert.ok(labelX >= 20 + 6 && labelX <= 200 - 6);
+  }
+  const above = indicators.referenceEventShape('triangle', { ...options, y: 30, panelBottom: 80, change: 7,
+    boardId: 'sh:000680', sourceType: 'index' }).labelMark;
+  const below = indicators.referenceEventShape('triangle', { ...options, y: 70, panelBottom: 80, change: 7,
+    boardId: 'sh:000680', sourceType: 'index' }).labelMark;
+  assert.equal(above.attrs.y, 30 + 4 + 4 + 12);
+  assert.equal(below.side, 'bottom'); assert.equal(below.attrs.y, 70 - 4 - 4);
+  for (const [change, side] of [[7, 'bottom'], [-7, 'top']]) {
+    const label = indicators.referenceEventShape('bar', { ...options, panelBottom: 80, change,
+      boardId: 'sh:000680', sourceType: 'index' }).labelMark;
+    assert.equal(label.side, side);
+    assert.ok(label.attrs.y >= options.top + 12 && label.attrs.y < 80);
+  }
+  const industry = indicators.referenceEventShape('line', { ...options, change: 7, boardId: 'sh:881001', sourceType: 'industry' });
+  assert.equal(industry.labelMark, undefined);
+  assert.equal(indicators.referenceEventShape('triangle', { ...options, boardId: undefined, sourceType: 'index' }).labelMark, undefined);
+  for (const change of [0, undefined, null, NaN]) {
+    assert.equal(indicators.referenceEventShape('bar', { ...options, panelBottom: 80, change,
+      boardId: 'sh:000680', sourceType: 'index' }), null);
+  }
+});
+
+test('index abbreviation collision rows move down from top markers and up from bottom markers', () => {
+  const label = y => indicators.referenceEventShape('triangle', { ...options, x: 30, y, panelBottom: 80, change: 7,
+    boardId: 'sh:000680', sourceType: 'index' }).labelMark;
+  const [topA, topB, bottomA, bottomB] = indicators.layoutReferenceLabels([label(30), { ...label(30), attrs: { ...label(30).attrs, x: 32 } },
+    label(70), { ...label(70), attrs: { ...label(70).attrs, x: 32 } }]);
+  assert.deepEqual([topA.attrs.y, topB.attrs.y], [50, 66]);
+  assert.deepEqual([bottomA.attrs.y, bottomB.attrs.y], [62, 46]);
+  for (const item of [topA, topB, bottomA, bottomB]) assert.ok(item.attrs.y >= 32 && item.attrs.y < 80);
 });
 
 test('marker styles share one catalog and accept independent persisted styles without accepting invalid values', () => {

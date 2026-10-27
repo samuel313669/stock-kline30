@@ -171,6 +171,15 @@
     { label: "北交所", ids: ["bj:899050"], mark: "北" }
   ];
   const commonIndexMarker = boardId => commonReferenceIndices.find(index => index.ids.includes(boardId)) || null;
+  function referenceIndexMarker(boardId, name) {
+    if (!/^(sh|sz|bj):\d{6}$/.test(boardId)) return null;
+    const index = commonIndexMarker(boardId);
+    const [exchange, code] = boardId.split(":");
+    const market = { sh: "沪", sz: "深", bj: "北" }[exchange];
+    const label = name || index?.label || ({ sh: "沪市", sz: "深市", bj: "北交所" })[exchange] + "指数 " + code;
+    const letters = Array.from(label);
+    return { label, mark: index?.mark || (name ? letters.slice(0, 6).join("") + (letters.length > 6 ? "…" : "") : market + code) };
+  }
   const priceRangeDefaults = () => ({ high: { min: 3, max: 480 }, low: { min: 3, max: 480 } });
   const priceLevelTypes = { support: { label: "支撑位", color: "#45c791" }, resistance: { label: "阻力位", color: "#f16b73" },
     bottom: { label: "抄底位", color: "#548de0" }, top: { label: "逃顶位", color: "#ffd000" } };
@@ -586,16 +595,73 @@
       : paneHeight * heightRatio;
     return { top: value > 0 ? bottom - height : top, bottom: value > 0 ? bottom : top + height };
   }
-  function referenceEventShape(style, { sourceType, panelBottom, change, boardId, ...options }) {
+  function shapeVerticalBounds(shape) {
+    const attrs = shape?.attrs || {};
+    if (shape?.tag === "line") return { top: Math.min(attrs.y1, attrs.y2), bottom: Math.max(attrs.y1, attrs.y2) };
+    if (shape?.tag === "circle") return { top: attrs.cy - attrs.r, bottom: attrs.cy + attrs.r };
+    if (shape?.tag === "rect") return { top: attrs.y, bottom: attrs.y + attrs.height };
+    if (shape?.tag === "path") {
+      const numbers = String(attrs.d || "").match(/-?\d+(?:\.\d+)?/g)?.map(Number) || [];
+      const ys = numbers.filter((_, index) => index % 2 === 1);
+      if (ys.length) return { top: Math.min(...ys), bottom: Math.max(...ys) };
+    }
+    return null;
+  }
+  function clamp(value, low, high) { return Math.max(low, Math.min(high, value)); }
+  function referenceLabelMark(index, shape, style, options, panelBottom, labelLeft, labelRight) {
+    const bounds = shapeVerticalBounds(shape);
+    if (!bounds) return null;
+    const text = index.mark, width = Array.from(text).reduce((sum, letter) => sum + (letter.charCodeAt(0) < 128 ? 8 : 12), 0);
+    const top = options.top, bottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
+    const fontSize = 12, gap = 4, lineHeight = 16;
+    let x = options.x;
+    if (Number.isFinite(labelLeft)) x = Math.max(labelLeft + width / 2, x);
+    if (Number.isFinite(labelRight)) x = Math.min(labelRight - width / 2, x);
+    // A through-line has no single near edge: its index abbreviation remains at the top by design.
+    const side = style === "line" || (bounds.top + bounds.bottom) / 2 <= (top + bottom) / 2 ? "top" : "bottom";
+    const minY = top + fontSize, maxY = Math.max(minY, bottom - 1);
+    const y = side === "top" ? clamp((style === "line" ? top : bounds.bottom) + gap + fontSize, minY, maxY)
+      : clamp(bounds.top - gap, minY, maxY);
+    return { tag: "text", text, width, side, top, bottom, fontSize, lineHeight, attrs: { x, y, fill: options.color,
+      "font-size": fontSize, "font-weight": 700, "text-anchor": "middle",
+      stroke: "var(--panel)", "stroke-width": 4, "stroke-linejoin": "round", "paint-order": "stroke",
+      "pointer-events": "visiblePainted", "data-reference-index-label": options.boardId,
+      "aria-label": "代表指数：" + index.label + " " + options.boardId, title: index.label + " " + options.boardId } };
+  }
+  function layoutReferenceLabels(labels) {
+    const placed = Array(labels.length), rows = { top: [], bottom: [] };
+    for (const entry of labels.map((label, index) => ({ label, index })).sort((a, b) => a.label.attrs.x - b.label.attrs.x || a.index - b.index)) {
+      const { label } = entry, side = label.side === "bottom" ? "bottom" : "top";
+      const minY = label.top + label.fontSize, maxY = Math.max(minY, label.bottom - 1);
+      const baseY = clamp(label.attrs.y, minY, maxY), step = label.lineHeight || 16, direction = side === "top" ? 1 : -1;
+      const maxRow = Math.max(0, Math.floor((side === "top" ? maxY - baseY : baseY - minY) / step));
+      const left = label.attrs.x - label.width / 2;
+      let row = 0;
+      while (row < maxRow && rows[side][row] != null && left < rows[side][row] + 6) row++;
+      // Extremely short panes can have more overlapping labels than vertical rows.  Keep the final
+      // row inside the price pane rather than allowing text to be clipped by the SVG viewport.
+      const y = clamp(baseY + direction * row * step, minY, maxY);
+      rows[side][row] = Math.max(rows[side][row] ?? -Infinity, left + label.width);
+      placed[entry.index] = { ...label, attrs: { ...label.attrs, y } };
+    }
+    return placed;
+  }
+  function referenceEventShape(style, { sourceType, panelBottom, change, boardId, indexName, labelLeft, labelRight, ...options }) {
     const industry = sourceType === "industry";
     const rootBottom = options.bottom;
+    const index = !industry && referenceIndexMarker(boardId, indexName);
+    const withLabel = shape => {
+      if (!index) return shape;
+      shape.labelMark = referenceLabelMark(index, shape, style, { ...options, boardId }, panelBottom, labelLeft, labelRight);
+      return shape;
+    };
     if (style === "arrow" && Number.isFinite(change) && change !== 0) options = { ...options, up: change > 0 };
     if (style === "bar") {
       const bottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
       if (!Number.isFinite(change) || change === 0) return null;
       const shape = eventShape(style, { ...options, bottom, value: change, hollow: !industry });
       if (industry) { shape.attrs["fill-opacity"] = .5; shape.attrs["stroke-opacity"] = .5; }
-      return shape;
+      return withLabel(shape);
     }
     if (industry) {
       const paneBottom = Number.isFinite(panelBottom) ? panelBottom : options.bottom;
@@ -612,16 +678,15 @@
     if (style === "line") {
       shape.attrs["stroke-width"] = industry ? 2 : 1.25;
       if (industry) shape.attrs["stroke-opacity"] = .5;
-      const index = !industry && commonIndexMarker(boardId);
-      const mark = industry ? "行" : index?.mark || (/^(sh|sz|bj):\d{6}$/.test(boardId) ? boardId.split(":")[1] : null);
+      const mark = industry ? "行" : index?.mark;
       if (mark) shape.rootMark = { tag: "text", text: mark, attrs: {
         x: options.x, y: rootBottom - (industry ? 18 : 4), fill: options.color, "font-size": 11, "font-weight": 700,
         "text-anchor": "middle", stroke: "var(--panel)", "stroke-width": 3, "stroke-linejoin": "round", "paint-order": "stroke",
         "pointer-events": "none", "data-reference-root-board": boardId || "", "data-reference-root-type": industry ? "industry" : "index",
-        "aria-label": (industry ? "行业" : index?.label || boardId) + "竖线底部标识：" + mark
+        "aria-label": (industry ? "行业" : index.label + " " + boardId) + "竖线底部标识：" + mark
       } };
     }
-    return shape;
+    return withLabel(shape);
   }
   function normalizeEvents(value) {
     if (!value || typeof value.enabled !== "boolean" || typeof value.metric !== "string" || !/^[a-zA-Z]+(?::\d+)?$/.test(value.metric)
@@ -1868,7 +1933,7 @@
     priceLevelTypes, priceLevelDefaults, normalizePriceLevels, createPriceLevelCalculator, priceLevelColorModes, priceLevelColorReferences,
     subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub, normalizeChangeAmplitudePeriods, changeAmplitudePeriod, periodUnit, listPriceStatsDefaults, normalizeListPriceStats, listThresholdStatsDefaults, normalizeListThresholdStats, colorMaPeriodMax, normalizeColorRegressionPeriod, normalizeColorRegressionBasis, regressionColorBasisNames, regressionColorReferences,
     calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
-    rollingExtreme, previousPrice, sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
+    rollingExtreme, previousPrice, sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, layoutReferenceLabels, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
   Object.assign(api, { amplitudeChangeDefaults, normalizeAmplitudeChangeColor, amplitudeChangePeriod, amplitudeChangeReferences, volumePatterns, volumePatternDefaults, normalizeVolumePatternColor, volumePatternReferences, normalizeBodyChangePeriods, bodyChangePeriod, bodyChanges, compareBodyChange, bodyChangeComparison, normalizeColorBodyChangePeriods, colorBodyChangePeriod, bodyChangeColorReferences, normalizeChangeAmplitudeCompare, normalizeChangeAmplitudeRanking, passesAbsolute, amplitudeAnomaly, regressionRunStats });
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;

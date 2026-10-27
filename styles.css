@@ -321,6 +321,10 @@ body[data-workspace-view="quotes"] .workspace-grid { grid-template-columns: minm
 .comparison-legend button { font-size: 11px; }
 .comparison-legend [aria-pressed="true"] { font-weight: 700; }
 .comparison-color-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px 16px 4px; font-size: 12px; }
+.comparison-curve-controls { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.comparison-curve-controls [data-comparison-lookback-controls] { min-width: 0; }
+.comparison-curve-controls [data-comparison-curve-context], .comparison-curve-controls [data-comparison-lookback-error] { flex-basis: 100%; overflow-wrap: anywhere; }
+.comparison-curve-controls [data-comparison-curve-context]:empty, .comparison-curve-controls [data-comparison-lookback-error]:empty { display: none; }
 .comparison-color-options, .comparison-color-interval { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .comparison-color-interval { gap: 8px 14px; }
 .comparison-color-controls [hidden] { display: none; }

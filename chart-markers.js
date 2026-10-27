@@ -72,7 +72,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
       <div class="marker-conditions">${Object.entries(labels).map(([key, label]) => `<div><label><input class="marker-trigger-${key}" type="checkbox" aria-label="统一启用${label}筛选"> ${label}超过</label><input class="marker-threshold-${key}" type="number" min="0" step="any" required aria-label="统一${label}阈值百分比"><span>%</span></div>`).join("")}</div></details>
     <button class="btn marker-reset-thresholds" type="button">恢复默认阈值（5% / 5% / 7%）</button>
     <p class="marker-status section-note" role="status"></p><details class="marker-issues" hidden><summary>查看日线缺失及异常</summary><ul></ul></details>
-    <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。颜色区分触发条件：涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。常用指数竖线根部用“上、深、创、科、北”分别表示上证、深证、创业板、科创板、北交所，标记沿用竖线颜色。同日或同一周/月周期，指数和行业各保留一个代表标记，根部显示代表指数；每类优先涨跌幅达标来源，再取对应绝对幅度最大者，相同时按指数ID排序。行业在指数上叠加，悬浮K线分别查看两类依据与全部来源。触发日仍按日期计数，区间结束日包含触发日。</p></details>`;
+    <details class="marker-method section-note"><summary>事件规则与颜色说明</summary><p>涨跌幅 =（当日收盘 − 昨收）/ 昨收 × 100%；振幅 =（当日最高 − 最低）/ 昨收 × 100%。任一所选指数命中任一启用条件即标记，严格超过阈值才触发。颜色区分触发条件：涨跌幅达标时红涨绿跌；仅振幅达标时，按来源指数当日涨跌使用橙涨蓝跌，平盘紫色，颜色按振幅越大越深。价格主图顶部显示代表指数缩写（上、深、创、科、北），完整名称保留在悬停提示中；相邻日期的缩写重叠时分行显示，其他标记样式也显示来源缩写。常用指数竖线根部用“上、深、创、科、北”分别表示上证、深证、创业板、科创板、北交所，标记沿用竖线颜色。其他指数显示指数名称，长名称省略显示，完整名称可悬停K线查看；缺少名称时显示沪／深／北及六位代码。同日或同一周/月周期，指数和行业各保留一个代表标记，根部显示代表指数；每类优先涨跌幅达标来源，再取对应绝对幅度最大者，相同时按指数ID排序。行业在指数上叠加，悬浮K线分别查看两类依据与全部来源。触发日仍按日期计数，区间结束日包含触发日。</p></details>`;
   const el = name => root.querySelector(".marker-" + name);
   const normalize = SearchUtils.normalizeSearch;
   const chosen = () => new Set(settings.boardIds || []);
@@ -99,9 +99,10 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
   function publish(next) {
     if (invalidTop) next = [];
     else if (settings.top.enabled) next = window.KlineIndicators.rankReferenceMarkers(next, settings.top.percent);
-    const industries = new Set(boards.filter(board => board.category?.startsWith("行业")).map(board => board.id));
+    const catalog = new Map(boards.map(board => [board.id, board]));
     markers = next.map(marker => ({ ...marker, sources: marker.sources.map(source => ({ ...source,
-      sourceType: industries.has(source.boardId) ? "industry" : "index" }))
+      indexName: catalog.get(source.boardId)?.name || source.name,
+      sourceType: catalog.get(source.boardId)?.category?.startsWith("行业") ? "industry" : "index" }))
       .filter(source => settings.visibility[source.sourceType === "industry" ? "industries" : "indices"]) })).filter(marker => marker.sources.length);
     onChange(markers);
   }

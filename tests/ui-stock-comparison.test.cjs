@@ -518,6 +518,25 @@ test('reference markers retain independent styles and show cursor details withou
   assert.equal(requests(), before); assert.deepEqual(ui.errors, []);
 });
 
+test('comparison roots identify a named index selected from overlapping markets', async t => {
+  const ui = setup(t, req => {
+    if (req.route === '/api/board-indices/markers') return jsonResponse({ markers: [{ date: dates[2], sources: [
+      { boardId: 'sh:000300', name: '沪深300', change: 8, amplitude: 12, reasons: ['up'] },
+      { boardId: 'sz:399006', name: '创业板指', change: -6, amplitude: 15, reasons: ['down'] }
+    ] }], boards: [], issues: [] });
+    return referenceFixture(req) || comparisonFixture(req);
+  }, { enabled: true, threshold: 5, boardIds: ['sh:000300', 'sz:399006'] });
+  const { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('[data-reference-root-date]'));
+  $('[data-view="comparison"]').click();
+  await waitFor(() => $('.comparison-markers [data-reference-root-board]'));
+  const root = $('.comparison-markers [data-reference-root-board]');
+  assert.equal(root.textContent, '沪深300');
+  assert.equal(root.dataset.referenceRootBoard, 'sh:000300');
+  assert.equal(root.getAttribute('fill'), $('.comparison-markers [data-comparison-marker-kind="index"]').getAttribute('stroke'));
+  assert.deepEqual(ui.errors, []);
+});
+
 test('weekly and monthly comparison markers aggregate trigger days into the visible candle', async t => {
   const ui = setup(t, req => {
     if (req.route === '/api/stocks/000001') {

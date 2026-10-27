@@ -8,13 +8,13 @@
   const direction = value => value > 0 ? "up" : value < 0 ? "down" : "flat";
   function createTradingSystem({ settingsRoot, resultsRoot, getChartPanel, getChartSettings, getReferenceMarkers = () => [], getChartWindow = () => null, onChartWindowChange, onResult, onLocate, onReturnToChart, onEditRisk, onMarkerStyle = () => {}, request, apiBase = "" }) {
     const getMarkerStyle = kind => kind ? window.KlineIndicators.markerStyleFor(getChartSettings(), kind) : window.KlineIndicators.sharedMarkerStyle(getChartSettings());
+    const shapeMarkup = (shape, style, attributes = "", labels = []) => `<${shape.tag} data-event-style="${style}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`
+      + labels.filter(Boolean).map(label => `<${label.tag} ${Object.entries(label.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}>${esc(label.text)}</${label.tag}>`).join("");
     const eventMarkup = (options, attributes = "", reference = false) => {
       const style = getMarkerStyle(reference ? options.sourceType === "industry" ? "industry" : "index" : "trade");
       const shape = (reference ? window.KlineIndicators.referenceEventShape : window.KlineIndicators.eventShape)(style, options);
       if (!shape) return "";
-      const root = shape.rootMark;
-      return `<${shape.tag} data-event-style="${style}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`
-        + (root ? `<${root.tag} ${Object.entries(root.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}>${esc(root.text)}</${root.tag}>` : "");
+      return shapeMarkup(shape, style, attributes, [shape.rootMark, shape.labelMark]);
     };
     let draft = engine.template(), records = [], selectedId = "", ranges = {}, context = null, contextKey = "", result = null, active = false;
     let worker = null, runId = 0, running = false, timer = null, resultPage = 0, storageAvailable = true, resultStock = null, pendingSelectionRun = false, pendingBatchRun = false, marketLoading = false;
@@ -686,14 +686,25 @@
         if (!dates.has(at)) dates.set(at, i);
       });
       const markers = getReferenceMarkers(context, [...dates.keys()]);
-      return ["index", "industry"].map(sourceType => `<g data-comparison-reference-layer="${sourceType}">` + markers.filter(marker =>
-        (marker.sourceType === "industry" ? "industry" : "index") === sourceType).map(marker => {
-        const position = dates.get(marker.date); if (position === undefined) return "";
+      const shapes = markers.flatMap(marker => {
+        const position = dates.get(marker.date); if (position === undefined) return [];
         const px = x(position + 1);
-        const shape = eventMarkup({ x: px, y: 19, top: 12, bottom: height - 32, panelBottom: height - 32, boardId: marker.boardId, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.sourceType, slotWidth: Math.abs(x(2) - x(1)) },
-          marker.sourceType === "industry" && ["line", "bar"].includes(getMarkerStyle("industry")) ? "" : 'stroke-opacity=".75"', true);
-        if (!shape) return "";
-        return `<g data-comparison-reference-date="${esc(marker.date)}" data-comparison-reference-type="${esc(marker.sourceType)}">${shape}<line x1="${px}" x2="${px}" y1="12" y2="${height - 32}" stroke="transparent" stroke-width="10"><title>${esc(marker.title)}</title></line></g>`;
+        const sourceType = marker.sourceType === "industry" ? "industry" : "index";
+        const style = getMarkerStyle(sourceType);
+        const shape = window.KlineIndicators.referenceEventShape(style, { x: px, y: 19, top: 12, bottom: height - 32, panelBottom: height - 32,
+          boardId: marker.boardId, indexName: marker.indexName, labelLeft: Math.min(x(1), x(rows.length)), labelRight: Math.max(x(1), x(rows.length)),
+          change: marker.change, color: marker.color, up: marker.up, sourceType: marker.sourceType, slotWidth: Math.abs(x(2) - x(1)) });
+        return shape ? [{ marker, px, sourceType, style, shape }] : [];
+      });
+      const placedLabels = window.KlineIndicators.layoutReferenceLabels(shapes.filter(item => item.shape.labelMark).map(item => item.shape.labelMark));
+      let labelIndex = 0;
+      for (const item of shapes) if (item.shape.labelMark) item.labelMark = placedLabels[labelIndex++];
+      return ["index", "industry"].map(sourceType => `<g data-comparison-reference-layer="${sourceType}">` + shapes.filter(item => item.sourceType === sourceType).map(item => {
+        const { marker, px, style, shape, labelMark } = item;
+        const attributes = sourceType === "industry" && ["line", "bar"].includes(style) ? "" : 'stroke-opacity=".75"';
+        const label = labelMark && { ...labelMark, attrs: { ...labelMark.attrs, "data-reference-label-date": marker.date } };
+        const markup = shapeMarkup(shape, style, attributes, [shape.rootMark, label]);
+        return `<g data-comparison-reference-date="${esc(marker.date)}" data-comparison-reference-type="${esc(marker.sourceType)}">${markup}<line x1="${px}" x2="${px}" y1="12" y2="${height - 32}" stroke="transparent" stroke-width="10"><title>${esc(marker.title)}</title></line></g>`;
       }).join("") + "</g>").join("");
     }
     function renderComparisonCurve() {

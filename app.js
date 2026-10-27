@@ -116,6 +116,9 @@
   let comparisonStockKey = null;
   let comparisonSelectionCleared = false;
   let comparisonBaselineDate = "";
+  let comparisonCurve = { mode: "cumulative", lookback: 20 };
+  const validComparisonCurve = value => value && ["cumulative", "rolling"].includes(value.mode)
+    && Number.isInteger(value.lookback) && value.lookback >= 1 && value.lookback <= 3840;
   let savedComparisonStats = null;
   const comparisonBaselineValue = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && Number.isFinite(Date.parse(value + "T00:00:00Z")) && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value ? value : "";
@@ -496,6 +499,7 @@
       comparisonSelectionCleared = value.comparisonSelectionCleared === true;
       if (comparisonSelectionCleared) comparisonStockKey = null;
       comparisonBaselineDate = comparisonBaselineValue(value.comparisonBaselineDate);
+      if (validComparisonCurve(value.comparisonCurve)) comparisonCurve = { ...value.comparisonCurve };
       try { if (value.comparisonStats) savedComparisonStats = window.ComparisonStats.validate(value.comparisonStats); } catch { }
       if (Array.isArray(value.comparisonAddedStocks)) {
         for (const key of value.comparisonAddedStocks) if (typeof key === "string" && (/^\d{6}$/.test(key) || isIndexKey(key))) comparisonAddedStocks.add(key);
@@ -564,6 +568,7 @@
         comparisonStock: stockComparison ? stockComparison.getHighlighted() : comparisonStockKey,
         comparisonSelectionCleared: stockComparison?.isSelectionCleared() ?? comparisonSelectionCleared,
         comparisonBaselineDate: stockComparison?.getBaselineDate?.() ?? comparisonBaselineDate,
+        comparisonCurve: stockComparison?.getComparisonCurve() || comparisonCurve,
         comparisonPlotHeight: stockComparison?.getPlotHeight() ?? comparisonPlotHeight,
         comparisonStats: stockComparison?.getComparisonStats() || savedComparisonStats || window.ComparisonStats.defaults(),
         comparisonAddedStocks: [...comparisonAddedStocks],
@@ -787,7 +792,7 @@
   function referenceMarkersForDates(stock, period, dates) {
     return [...new Set(dates)].flatMap(date => {
       const marker = referenceMarkerForDate(date, period, stock.periodStarts, stock.cycles); if (!marker) return [];
-      return referenceMarkerLayers(marker).map(layer => ({ date, boardId: layer.source?.boardId, sourceType: layer.sourceType, change: layer.source?.change, up: layer.source?.change > 0,
+      return referenceMarkerLayers(marker).map(layer => ({ date, boardId: layer.source?.boardId, indexName: layer.source?.indexName, sourceType: layer.sourceType, change: layer.source?.change, up: layer.source?.change > 0,
         color: markerSourceColor(layer.source), title: date + " · " + marker.sources.map(markerSourceText).join("；") + " · " + referenceLayerBasis(layer) }));
     });
   }
@@ -819,7 +824,7 @@
       x: options.x + (marker.up ? -1 : 1) * Math.min(4, options.slotWidth * .2),
       y: marker.up ? options.bottom - 12 : options.top + 12, size: 6, up: marker.up, color: marker.color });
     if (["index", "industry"].includes(marker.kind)) return indicators.referenceEventShape(marker.style, { ...options,
-      boardId: marker.boardId, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.kind });
+      boardId: marker.boardId, indexName: marker.indexName, change: marker.change, color: marker.color, up: marker.up, sourceType: marker.kind });
     const layout = chartStatisticsMarkers.markerLayout(marker, marker.style, options.slotWidth);
     const x = options.x + layout.offset;
     if (marker.style === "line") {
@@ -2076,7 +2081,7 @@
       indexSymbols.innerHTML = (indexLines ? indicators.commonReferenceIndices.flatMap(index => {
         const boardId = index.ids.find(id => boardIds.includes(id));
         return boardId ? [`<span data-reference-index-symbol="${boardId}" title="${index.label}竖线根部标记；颜色表示涨跌幅或振幅触发"><b>${index.mark}</b>${index.label}</span>`] : [];
-      }).join("") + '<span title="其他指数竖线底部显示代表来源的六位指数代码">其他指数：代码</span>' : "");
+      }).join("") + '<span title="其他指数竖线底部显示代表指数名称；缺少名称时显示沪／深／北及六位代码。悬停K线查看完整来源及择优依据">其他指数：名称 / 市场代码</span>' : "");
       indexSymbols.hidden = !indexSymbols.childElementCount;
       let industrySymbol = legend.querySelector(".reference-industry-symbol");
       if (!industrySymbol) {
@@ -2906,6 +2911,7 @@
       const timeline = bars.slice(dateBounds.get(range.start).start, dateBounds.get(range.end).end).filter(bar => selected.has(bar.time)).map(bar => bar.date + " " + bar.time);
       return { stockKey: stock.key, stockName: stock.name, period, periodLabel, adjust: adjustment, baselineDate: industryBaselineDate, cycleContext: stock.cycleContext, cycles: stock.cycles, timeline, dates, periodStarts: stock.periodStarts,
         fullTimeline: bars.filter(bar => selected.has(bar.time)).map(bar => bar.date + " " + bar.time),
+        calculationTimeline: bars.map(bar => bar.date + " " + bar.time),
         statisticsTimeline: bars.slice(dateBounds.get(range.start).start, dateBounds.get(range.end).end).map(bar => bar.date + " " + bar.time) };
     };
     card.setDateWindow = (start, count) => {
@@ -3796,7 +3802,8 @@
           "text-anchor": mx > (PL + W - PR) / 2 ? "end" : "start", fill: marker.color, "font-size": 10,
           "data-custom-time-marker-label": marker.id }, (marker.label || marker.at.slice(5)).slice(0, 16), "custom-time:label:" + marker.id, customGroup);
       }
-      const referenceRootGroup = el("g", { "pointer-events": "none", "aria-label": "指数与行业竖线底部标识" }, undefined, "reference:roots");
+      const referenceRootGroup = el("g", { "aria-label": "代表指数名称与竖线底部标识" }, undefined, "reference:roots");
+      const referenceLabels = [];
       const referenceLayers = Object.fromEntries(["index", "industry"].map(sourceType => [sourceType,
         el("g", { "data-reference-marker-layer": sourceType }, undefined, "reference:layer:" + sourceType, referenceGroup)]));
       for (const day of windowDates) {
@@ -3806,14 +3813,21 @@
         for (const layer of referenceMarkerLayers(marker)) {
           const { source, sourceType } = layer;
           const markerStyle = indicators.markerStyleFor(chartSettings, sourceType);
-          const shape = indicators.referenceEventShape(markerStyle, { x: gx, y: PT + 7, top: PT, bottom: H - PB, panelBottom: PT + priceH, boardId: source?.boardId, change: source?.change, color: markerSourceColor(source), up: source?.change > 0, sourceType, slotWidth: slot });
+          const shape = indicators.referenceEventShape(markerStyle, { x: gx, y: PT + 7, top: PT, bottom: H - PB, panelBottom: PT + priceH, boardId: source?.boardId, indexName: source?.indexName, labelLeft: PL + 2, labelRight: W - PR - 2, change: source?.change, color: markerSourceColor(source), up: source?.change > 0, sourceType, slotWidth: slot });
           if (!shape) continue;
           const identity = day + ":" + sourceType + ":" + markerStyle;
           const line = el(shape.tag, { ...shape.attrs, "pointer-events": "none", "data-reference-marker-date": day, "data-reference-marker-type": sourceType, "data-event-style": markerStyle }, undefined, "reference:marker:" + identity, referenceLayers[sourceType]);
           el("title", {}, day + " · " + marker.sources.map(markerSourceText).join("；") + " · " + referenceLayerBasis(layer), "reference-marker-title:" + identity, line);
           if (shape.rootMark) el(shape.rootMark.tag, { ...shape.rootMark.attrs, "data-reference-root-date": day }, shape.rootMark.text,
             "reference:root:" + identity, referenceRootGroup);
+          if (shape.labelMark) referenceLabels.push({ day, identity, label: shape.labelMark });
         }
+      }
+      const placedReferenceLabels = indicators.layoutReferenceLabels(referenceLabels.map(entry => entry.label));
+      for (let index = 0; index < referenceLabels.length; index++) {
+        const { day, identity } = referenceLabels[index], label = placedReferenceLabels[index];
+        el(label.tag, { ...label.attrs, "data-reference-label-date": day }, label.text,
+          "reference:label:" + identity, referenceRootGroup);
       }
       const statisticsGroup = el("g", { "aria-label": "统计信息标记" }, undefined, "statistics:group");
       const visibleStatisticsBars = windowBars.filter(bar => selected.has(bar.time));
@@ -4336,7 +4350,6 @@
       svg.appendChild(statisticsGroup);
       for (const marker of svg.querySelectorAll(".trading-candle-marker")) svg.appendChild(marker);
       svg.appendChild(recordLabelGroup);
-      svg.appendChild(referenceRootGroup);
       const comparisonDate = stockComparison?.getBaselineDate?.() || "";
       if (comparisonDate) {
         const match = bar => {
@@ -4360,6 +4373,7 @@
       svg.appendChild(dateCursor);
       svg.insertBefore(closeGroup, dateCursor);
       svg.insertBefore(priceLevelGroup, dateCursor);
+      svg.insertBefore(referenceRootGroup, dateCursor);
       updateCloseLines();
       if (cursorKeyboard || cursorWasVisible) showChartCursor(bars[cursorBarIndex]);
       syncPlaybackControls();
@@ -5170,6 +5184,8 @@
     };
   const baselineStatsStore = window.createBaselineStatisticsStore({ request: requestComparison });
   stockComparison = window.createStockComparison({ baselineStatsStore, root: document.getElementById("stock-comparison"),
+    initialComparisonCurve: comparisonCurve,
+    onComparisonCurveChange: value => { comparisonCurve = value; queuePreferenceSave(); },
     initialPlotHeight: comparisonPlotHeight,
     initialComparisonStats: savedComparisonStats,
     onComparisonStatsChange: value => { savedComparisonStats = value; queuePreferenceSave(); },
@@ -6439,6 +6455,7 @@
         comparisonStock: stockComparison.getHighlighted(),
         comparisonSelectionCleared: stockComparison.isSelectionCleared(),
         comparisonBaselineDate: stockComparison.getBaselineDate(),
+        comparisonCurve: stockComparison.getComparisonCurve(),
         comparisonStats: stockComparison.getComparisonStats(),
         comparisonAddedStocks: [...comparisonAddedStocks],
         comparisonFilter: comparisonFilter.capture(),
@@ -6460,6 +6477,7 @@
       if (value.filters.otherCategory !== undefined && !isOtherCategory(value.filters.otherCategory)) throw new Error("方案其他分类设置无效。");
       const [catalog, categories] = await Promise.all([requestData("/api/stocks"), requestData("/api/groups")]);
       if (value.comparisonBaselineDate != null && value.comparisonBaselineDate !== "" && !comparisonBaselineValue(value.comparisonBaselineDate)) throw new Error("方案0轴日期无效。");
+      if (value.comparisonCurve !== undefined && !validComparisonCurve(value.comparisonCurve)) throw new Error("方案对比曲线模式或跨度无效。");
       if (value.comparisonAddedStocks !== undefined && (!Array.isArray(value.comparisonAddedStocks)
         || value.comparisonAddedStocks.some(key => typeof key !== "string" || !(/^\d{6}$/.test(key) || isIndexKey(key))))) throw new Error("方案新增对比对象设置无效。");
       if (value.comparisonFilter !== undefined) comparisonFilter.validate(value.comparisonFilter);
@@ -6519,6 +6537,8 @@
       const validInstruments = new Set([...valid, ...marketIndices.map(index => index.key), ...industryIndices.map(index => index.key), ...conceptIndices.map(index => index.key)]);
       stockComparison.setBaselineDate(value.comparisonBaselineDate || "");
       comparisonBaselineDate = stockComparison.getBaselineDate();
+      stockComparison.setComparisonCurve(value.comparisonCurve);
+      comparisonCurve = stockComparison.getComparisonCurve();
       stockComparison.setComparisonStats(value.comparisonStats, { openInformation: false });
       comparisonAddedStocks.clear();
       comparisonFilter.activate(false); comparisonFilter.restore(value.comparisonFilter);
