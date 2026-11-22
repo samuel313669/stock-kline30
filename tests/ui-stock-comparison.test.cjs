@@ -57,6 +57,11 @@ test('comparison paints a responsive time axis with ordered intermediate dates',
   assert.match(ticks.at(-1).textContent, /01-14|2026-01-14/);
   assert.equal(ticks[0].className.includes('is-first'), true);
   assert.equal(ticks.at(-1).className.includes('is-last'), true);
+  const summary = $('[data-comparison-time-axis-summary]'), summaryTicks = [...summary.querySelectorAll('[data-comparison-time-axis-summary-tick]')];
+  assert.equal(summary.hidden, false);
+  assert.equal(summaryTicks.length, ticks.length);
+  assert.deepEqual(summaryTicks.map(tick => tick.textContent), ticks.map(tick => tick.textContent));
+  assert.equal(summary.querySelector('.comparison-time-axis-summary-label').textContent, '时间轴');
 });
 
 test('comparison preserves its anchor while highlighting and opens the selected stock in analysis', async t => {

@@ -218,6 +218,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     </div>
     <div class="comparison-legend" data-comparison-legend></div>
     <div class="comparison-cap-scale section-note" data-comparison-cap-scale><span data-comparison-color-min>小市值</span><i aria-hidden="true"></i><span data-comparison-color-max>大市值</span><span data-comparison-color-zero hidden>下跌 — 0 — 上涨</span><span data-comparison-cap-status>总市值配色 · 缺失为灰色 · 指数独立配色</span></div>
+    <div class="comparison-time-axis-summary" data-comparison-time-axis-summary><span class="comparison-time-axis-summary-label">时间轴</span><span class="comparison-time-axis-summary-track" data-comparison-time-axis-summary-track></span></div>
     <p class="stats-padding section-note comparison-filter-location" data-comparison-filter-location hidden><span data-comparison-filter-visibility></span><button class="btn" type="button" data-comparison-filter-locate disabled>定位过滤区间</button></p>
     <div class="comparison-plot"><canvas class="comparison-base" aria-hidden="true"></canvas><svg class="comparison-markers" aria-hidden="true"></svg><canvas class="comparison-focus" tabindex="0" role="img" aria-label="股票累计涨跌幅对比，可按住Ctrl加滚轮或双指缩放、Shift加滚轮横移、左右拖动、双击放大或还原整个图表，左右键查看时间点，Shift加左右键平移，上下键或加减键缩放" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -"></canvas><svg class="comparison-filter-markers" aria-hidden="true"></svg></div>
     <div class="comparison-height-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="对比图高度" title="上下拖拽调整高度，双击或按 Esc 恢复自动"><span>拖拽调整高度</span></div>
@@ -255,6 +256,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   root.querySelector(".comparison-heading-return").firstChild.replaceWith(headingLabel);
   const ownerDocument = root.ownerDocument;
   const baseCanvas = root.querySelector(".comparison-base"), focusCanvas = root.querySelector(".comparison-focus");
+  const timeAxisSummary = root.querySelector("[data-comparison-time-axis-summary]");
+  const timeAxisSummaryTrack = root.querySelector("[data-comparison-time-axis-summary-track]");
   const timeAxis = document.createElement("div");
   timeAxis.className = "comparison-time-axis";
   timeAxis.dataset.comparisonTimeAxis = "";
@@ -1187,6 +1190,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     markerSvg.replaceChildren(); filterSvg.replaceChildren(); markers = []; markerDetails.clear();
     syncFilterLocation();
     timeAxis.replaceChildren(); timeAxis.hidden = true;
+    timeAxisSummaryTrack.replaceChildren(); timeAxisSummary.hidden = true;
     root.dataset.markers = 0;
     for (const canvas of [baseCanvas, focusCanvas]) {
       try { canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height); } catch { /* The textual coverage remains usable without Canvas. */ }
@@ -1203,7 +1207,11 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   }
   function renderTimeAxis(geo) {
     const timeline = context?.timeline || [];
-    if (!timeline.length) { timeAxis.replaceChildren(); timeAxis.hidden = true; return []; }
+    if (!timeline.length) {
+      timeAxis.replaceChildren(); timeAxis.hidden = true;
+      timeAxisSummaryTrack.replaceChildren(); timeAxisSummary.hidden = true;
+      return [];
+    }
     const compact = geo.width < 620, intraday = !["day", "week", "month", "cycle"].includes(context.period);
     const span = Math.max(1, geo.right - geo.left), minimumSpacing = compact ? 88 : 132;
     const fitted = Math.max(2, Math.min(7, Math.floor(span / minimumSpacing) + 1));
@@ -1211,6 +1219,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     const indices = [...new Set(Array.from({ length: count }, (_, i) =>
       Math.round(i * (timeline.length - 1) / Math.max(1, count - 1))))];
     timeAxis.hidden = false; timeAxis.replaceChildren();
+    timeAxisSummary.hidden = false; timeAxisSummaryTrack.replaceChildren();
     const ticks = indices.map((index, position) => {
       const at = timeline[index], tick = document.createElement("span"), label = document.createElement("span");
       tick.className = "comparison-time-tick" + (position === 0 ? " is-first" : position === indices.length - 1 ? " is-last" : "");
@@ -1219,6 +1228,9 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       label.className = "comparison-time-tick-label";
       label.textContent = compact ? at.slice(5, intraday ? 16 : 10) : intraday ? at.slice(0, 16) : at.slice(0, 10);
       tick.title = at; tick.append(label); timeAxis.append(tick);
+      const summaryTick = tick.cloneNode(true);
+      summaryTick.dataset.comparisonTimeAxisSummaryTick = "";
+      timeAxisSummaryTrack.append(summaryTick);
       return { index, at, x: geo.x(index) };
     });
     timeAxis.dataset.count = String(ticks.length);

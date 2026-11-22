@@ -222,18 +222,24 @@ body[data-workspace-view="quotes"] .workspace-grid { grid-template-columns: minm
 /* A bounded DOM and two Canvas layers keep the full navigation scope usable. */
 .comparison-plot { position: relative; height: var(--comparison-plot-height, clamp(340px, 52vh, 560px)); margin: 0 16px 12px; }
 .comparison-plot canvas, .comparison-markers, .comparison-filter-markers { position: absolute; inset: 0; width: 100%; height: 100%; }
+.comparison-time-axis-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 0 16px 7px; padding: 7px 10px 6px; border: 1px solid #2e435b; border-radius: 6px; background: #101b29; color: #b7cbe0; }
+.comparison-time-axis-summary[hidden] { display: none; }
+.comparison-time-axis-summary-label { align-self: start; padding-top: 5px; color: #8fa7bf; font-size: 10px; letter-spacing: .08em; white-space: nowrap; }
+.comparison-time-axis-summary-track { position: relative; height: 31px; min-width: 0; border-top: 1px solid #3a536e; }
 .comparison-time-axis { position: absolute; right: 16px; bottom: 0; left: 66px; z-index: 1; height: 42px; border-top: 1px solid #34475f; pointer-events: none; }
 .comparison-time-axis[hidden] { display: none; }
 .comparison-time-tick { position: absolute; top: 0; height: 100%; transform: translateX(-50%); }
-.comparison-time-tick::before { position: absolute; top: 0; left: 50%; width: 1px; height: 6px; background: #607993; content: ""; }
+.comparison-time-tick::before { position: absolute; top: 0; left: 50%; width: 1px; height: 6px; background: #7290ac; content: ""; }
 .comparison-time-tick.is-first { transform: none; }
 .comparison-time-tick.is-first::before { left: 0; }
 .comparison-time-tick.is-last { transform: translateX(-100%); }
 .comparison-time-tick.is-last::before { left: 100%; }
-.comparison-time-tick-label { position: absolute; bottom: 9px; color: #9eb2ca; font-size: 10px; font-variant-numeric: tabular-nums; line-height: 14px; white-space: nowrap; }
+.comparison-time-tick-label { position: absolute; bottom: 9px; color: #b7c9dc; font-size: 10.5px; font-variant-numeric: tabular-nums; line-height: 14px; white-space: nowrap; }
 .comparison-time-tick.is-first .comparison-time-tick-label { left: 0; }
 .comparison-time-tick.is-last .comparison-time-tick-label { right: 0; }
 .comparison-time-tick:not(.is-first):not(.is-last) .comparison-time-tick-label { left: 50%; transform: translateX(-50%); }
+.comparison-time-axis-summary-track .comparison-time-tick::before { height: 7px; }
+.comparison-time-axis-summary-track .comparison-time-tick .comparison-time-tick-label { top: 12px; bottom: auto; color: #a9bfd6; font-size: 10px; }
 .comparison-markers { pointer-events: none; }
 .comparison-filter-markers { z-index: 2; pointer-events: none; }
 .comparison-loading { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 12px; background: rgb(12 21 33 / 72%); pointer-events: none; }
