@@ -148,6 +148,7 @@ window.ComparisonStats = (() => {
     let readingWindow = null, legendKey = "", windowLegendKey = "", readingWindowsKey = "";
     let cursorReadoutKey = [];
     let countConflictByAt = new Map();
+    let statisticalBackgroundByAt = new Map();
     const isTransition = () => config.view === "transitionProbability";
     const isRecords = () => config.view === "records";
     const isBins = () => config.view.endsWith("Bins");
@@ -160,11 +161,11 @@ window.ComparisonStats = (() => {
     root.innerHTML = `<div class="comparison-stats-toolbar comparison-stats-heading"><h4>统计副图</h4><label class="comparison-stats-tooltip-toggle"><input type="checkbox" data-cstats-show-tooltip>悬浮读数</label><button type="button" class="btn comparison-stats-open-readout" data-cstats-open-readout hidden>查看右侧读数</button><span class="comparison-stats-scope" data-cstats-scope>全部分页</span><span class="section-note" data-cstats-context></span><span class="section-note comparison-stats-range" data-cstats-range></span></div>
       <div class="comparison-stats-plot-heading"><h5 data-cstats-plot-title></h5><div class="comparison-stats-plot-actions" data-cstats-plot-actions hidden><div class="comparison-stats-layout-controls" data-cstats-layout-controls role="group" aria-label="涨跌阈值柱形模式" hidden><button type="button" class="btn" data-cstats-threshold-layout="grouped" aria-pressed="false">周期并排</button><button type="button" class="btn" data-cstats-threshold-layout="overlay" aria-pressed="false">周期叠放</button></div><label class="comparison-stats-delta-controls">环比效果<select data-cstats-delta-style aria-label="涨跌阈值环比效果"><option value="gain-solid">增实减虚</option><option value="gain-dashed">增虚减实</option></select></label></div></div>
       <div class="comparison-stats-current" data-cstats-current hidden></div>
-      <div class="comparison-stats-plot"><canvas class="comparison-stats-base" aria-hidden="true"></canvas><canvas class="comparison-stats-canvas" tabindex="0" role="img" aria-label="对比对象统计副图，移动光标查看数值，点击固定，左右键移动，Esc取消固定"></canvas><div class="comparison-stats-tooltip" data-cstats-tooltip aria-hidden="true" hidden></div><span class="comparison-stats-cursor-date" data-cstats-cursor-date aria-hidden="true" hidden></span></div>
+      <div class="comparison-stats-plot"><svg class="comparison-stats-backgrounds" aria-hidden="true"></svg><canvas class="comparison-stats-base" aria-hidden="true"></canvas><canvas class="comparison-stats-canvas" tabindex="0" role="img" aria-label="对比对象统计副图，红色背景为可见最高值，绿色背景为可见最低值，金色背景为短长周期命中数环比冲突；移动光标查看数值，点击固定，左右键移动，Esc取消固定"></canvas><div class="comparison-stats-tooltip" data-cstats-tooltip aria-hidden="true" hidden></div><span class="comparison-stats-cursor-date" data-cstats-cursor-date aria-hidden="true" hidden></span></div>
       <div class="comparison-stats-height-resize" data-cstats-height-resize role="separator" tabindex="0" aria-orientation="horizontal" aria-label="统计副图高度" title="上下拖拽调整统计副图高度，双击或按 Esc 恢复默认"><span>拖拽调整副图高度</span></div>
       <p class="comparison-stats-count-conflict" data-cstats-count-conflict role="status" aria-live="polite" hidden></p>
       <p class="comparison-stats-change-alert" data-cstats-change-alert-summary role="status" aria-live="polite" hidden></p>
-      <div class="comparison-stats-legend"><div class="comparison-stats-legend-group" data-cstats-window-group><span class="comparison-stats-legend-label">窗口</span><div data-cstats-window-legend class="comparison-stats-legend-items" role="group" aria-label="窗口显隐"></div></div><div class="comparison-stats-legend-group comparison-stats-type-group"><span class="comparison-stats-legend-label" data-cstats-type-label>类型</span><div data-cstats-legend class="comparison-stats-legend-items" role="group" aria-label="类型显隐"></div></div><div class="comparison-stats-legend-actions"><span class="section-note">移动光标查看数值 · 点击图例切换显隐 · <i class="comparison-stats-conflict-key" aria-hidden="true"></i>金色背景＝短/长周期命中数环比反向</span><button type="button" class="btn" data-cstats-show-all>全部显示</button></div></div>
+      <div class="comparison-stats-legend"><div class="comparison-stats-legend-group" data-cstats-window-group><span class="comparison-stats-legend-label">窗口</span><div data-cstats-window-legend class="comparison-stats-legend-items" role="group" aria-label="窗口显隐"></div></div><div class="comparison-stats-legend-group comparison-stats-type-group"><span class="comparison-stats-legend-label" data-cstats-type-label>类型</span><div data-cstats-legend class="comparison-stats-legend-items" role="group" aria-label="类型显隐"></div></div><div class="comparison-stats-legend-actions"><span class="section-note">移动光标查看数值 · 点击图例切换显隐 · <i class="comparison-stats-extrema-key is-high" aria-hidden="true"></i>红背景＝最高 · <i class="comparison-stats-extrema-key is-low" aria-hidden="true"></i>绿背景＝最低 · <i class="comparison-stats-conflict-key" aria-hidden="true"></i>金背景＝短/长周期命中数环比反向</span><button type="button" class="btn" data-cstats-show-all>全部显示</button></div></div>
       <div class="comparison-stats-tabs" role="group" aria-label="统计副图视图">${Object.entries(views).map(([key, label]) => `<button type="button" class="btn" data-cstats-view="${key}" aria-pressed="false">${label}</button>`).join("")}</div>
       <div class="comparison-stats-change-settings" role="group" aria-label="环比数据变化提醒"><label><input type="checkbox" data-cstats-change-alert>大幅变化提醒</label><label>绝对变化 ≥ <input type="number" min="0.01" max="100" step="any" data-cstats-change-points aria-label="大幅变化提醒阈值（百分点）"> 个百分点</label><span class="section-note">环比＝较上一时间点的变化</span><span data-cstats-change-error role="alert"></span></div>
       <section class="comparison-stats-parameters"><div class="comparison-stats-parameters-heading"><button type="button" class="comparison-stats-edit" data-cstats-parameters aria-expanded="true">参数配置<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 10 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><span class="section-note" data-cstats-parameter-note></span></div>
@@ -178,7 +179,8 @@ window.ComparisonStats = (() => {
       <div data-cstats-reading class="comparison-stats-reading" hidden><div class="comparison-stats-reading-heading" data-cstats-reading-at aria-live="polite"></div><div class="comparison-stats-reading-picker" data-cstats-reading-windows role="group" aria-label="查看窗口读数"></div><div class="comparison-stats-reading-detail" data-cstats-reading-detail></div><div class="comparison-stats-reading-footer"><span data-cstats-reading-summary></span><button type="button" class="btn comparison-stats-all-readings" data-cstats-all-readings aria-expanded="false">全部窗口读数</button></div><div class="comparison-stats-table-scroll" tabindex="0" role="region" aria-label="全部窗口统计读数"><table data-cstats-table></table></div><p class="section-note comparison-stats-reading-note" data-cstats-reading-note></p></div>
       <p class="section-note comparison-stats-status" data-cstats-status role="status"></p>
       <details class="comparison-stats-method"><summary>统计口径与缺失说明 <span data-cstats-method-summary></span></summary><p class="section-note" data-cstats-method-text></p><p class="section-note" data-cstats-order></p><div data-cstats-reasons></div></details>`;
-    const el = name => root.querySelector(`[data-cstats-${name}]`), canvas = root.querySelector(".comparison-stats-canvas"), baseCanvas = root.querySelector(".comparison-stats-base");
+    const el = name => root.querySelector(`[data-cstats-${name}]`), canvas = root.querySelector(".comparison-stats-canvas"),
+      baseCanvas = root.querySelector(".comparison-stats-base"), backgroundSvg = root.querySelector(".comparison-stats-backgrounds");
     const loadingIndicator = createLoadingIndicator(canvas.parentElement, "统计副图");
     const statsPlot = canvas.parentElement, statsHeightHandle = el("height-resize");
     const minStatsHeight = 160, maxStatsHeight = 720, statsHeightKey = "kline30.comparison-stats-height.v1";
@@ -290,7 +292,8 @@ window.ComparisonStats = (() => {
     }
     function stop(clear = true) {
       ++generation; clearTimeout(timer); timer = null; controller?.abort(); controller = null;
-      loading = false; countConflictByAt = new Map();
+      loading = false; countConflictByAt = new Map(); statisticalBackgroundByAt = new Map();
+      backgroundSvg.replaceChildren();
       const conflict = el("count-conflict");
       if (conflict) { conflict.hidden = true; conflict.textContent = ""; }
       const previous = job; job = null; signature = "";
@@ -500,6 +503,30 @@ window.ComparisonStats = (() => {
         if (!(shortDelta > 0 && longDelta < 0 || shortDelta < 0 && longDelta > 0)) return [];
         return [{ item, short, long, shortDelta, longDelta }];
       });
+    }
+    function visibleValuesAt(point) {
+      if (!point) return [];
+      if (isTransition()) return groups().filter(item => !hidden(item))
+        .map(item => point.groups?.[item.before]?.rates?.[item.after]).filter(Number.isFinite);
+      return point.windows.filter(row => !windowHidden(windowKey(row))).flatMap(row =>
+        groups().filter(item => !hidden(item)).map(item => rateOf(row, item))).filter(Number.isFinite);
+    }
+    function visibleExtrema() {
+      const timeline = source.context?.timeline || [], columnValues = new Map();
+      let highest = -Infinity, lowest = Infinity;
+      for (const at of timeline) {
+        const values = visibleValuesAt(result?.byAt.get(at));
+        if (!values.length) continue;
+        const high = Math.max(...values), low = Math.min(...values);
+        highest = Math.max(highest, high); lowest = Math.min(lowest, low);
+        columnValues.set(at, { high, low });
+      }
+      if (!columnValues.size || !Number.isFinite(highest) || !Number.isFinite(lowest) || Math.abs(highest - lowest) < 1e-9) return [];
+      return timeline.flatMap(at => {
+        const values = columnValues.get(at);
+        if (!values) return [];
+        return [{ at, high: Math.abs(values.high - highest) < 1e-9, low: Math.abs(values.low - lowest) < 1e-9 }];
+      }).filter(item => item.high || item.low);
     }
     function updateCountConflictReadout() {
       const node = el("count-conflict");
@@ -716,7 +743,7 @@ window.ComparisonStats = (() => {
         drawing.strokeStyle = "#2b3b50"; drawing.beginPath(); drawing.moveTo(geo.left, geo.y(n)); drawing.lineTo(geo.right, geo.y(n)); drawing.stroke();
         drawing.fillStyle = "#9baec6"; drawing.textAlign = "right"; drawing.fillText(Math.abs(n) + "%", 58, geo.y(n) + 4);
       }
-      if (!timeline.length || !result) return;
+      if (!timeline.length || !result) { backgroundSvg.replaceChildren(); return; }
       const count = activeWindows().length, slot = (geo.right - geo.left) / Math.max(1, timeline.length), stride = Math.max(1, Math.ceil(timeline.length / (geo.right - geo.left)));
       const sampleCount = Math.ceil(timeline.length / stride);
       const samples = Array.from({ length: sampleCount }, (_, i) => Math.round(i * (timeline.length - 1) / Math.max(1, sampleCount - 1)));
@@ -724,6 +751,28 @@ window.ComparisonStats = (() => {
       for (const i of samples) {
         const conflicts = countConflictAt(result.byAt.get(timeline[i]));
         if (conflicts.length) countConflictByAt.set(timeline[i], conflicts);
+      }
+      const extrema = visibleExtrema();
+      statisticalBackgroundByAt = new Map();
+      for (const item of extrema) statisticalBackgroundByAt.set(item.at, item);
+      backgroundSvg.replaceChildren();
+      backgroundSvg.setAttribute("viewBox", `0 0 ${geo.width} ${geo.height}`);
+      if (extrema.length) {
+        const width = Math.max(2, slot * .72);
+        const namespace = "http://www.w3.org/2000/svg";
+        for (const kind of ["low", "high"]) for (const item of extrema.filter(current => current[kind])) {
+          const i = timeline.indexOf(item.at);
+          if (i < 0) continue;
+          const rect = document.createElementNS(namespace, "rect");
+          rect.setAttribute("x", String(geo.x(i) - width / 2));
+          rect.setAttribute("y", String(geo.top));
+          rect.setAttribute("width", String(width));
+          rect.setAttribute("height", String(geo.bottom - geo.top));
+          rect.setAttribute("fill", kind === "high" ? "#ef6573" : "#39bd8b");
+          rect.setAttribute("fill-opacity", ".14");
+          rect.dataset.cstatsExtremaBackground = kind;
+          backgroundSvg.append(rect);
+        }
       }
       drawing.save(); drawing.beginPath(); drawing.rect(geo.left, geo.top, geo.right - geo.left, geo.bottom - geo.top); drawing.clip();
       if (countConflictByAt.size) {

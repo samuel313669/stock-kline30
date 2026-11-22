@@ -1080,6 +1080,38 @@ test('statistics cursor paints and clears a horizontal dashed crosshair at point
     && stroke.path[0][1] === stroke.path[1][1]), false);
 });
 
+test('statistics chart backgrounds mark global highest and lowest visible columns', async t => {
+  let params;
+  const ui = setup(t, (path, options) => {
+    if (path.endsWith('/jobs')) {
+      params = options.body;
+      return { id: 'extrema-background', version: 'extrema-background', status: 'complete' };
+    }
+    if (path.endsWith('/query')) {
+      const data = comparisonStatsResult(params, options.body.version);
+      const samples = [{ high: 4, low: 1 }, { high: 6, low: 3 }, { high: 3, low: 0 }];
+      data.series.forEach((point, i) => point.windows.forEach(row => {
+        row.eligible = 6; row.missing = 0; row.reasons = {};
+        row.counts = { high: samples[i].high, low: samples[i].low };
+        row.rates = { high: samples[i].high / 6 * 100, low: samples[i].low / 6 * 100 };
+      }));
+      return data;
+    }
+  });
+  ui.state.stocks = Array.from({ length: 6 }, (_, i) => ({ key: String(i + 1).padStart(6, '0') }));
+  ui.state.context = { ...ui.state.context, timeline: ['2026-01-05 10:00', '2026-01-05 10:30', '2026-01-05 11:00'] };
+  ui.control.restore({ ...ui.control.capture(), view: 'records' });
+  ui.control.sync(ui.state); await tick(); await tick(); ui.resize(800); await tick();
+  const geo = ui.api.timeGeometry(800, 3);
+  const high = ui.root.querySelector('[data-cstats-extrema-background="high"]');
+  const low = ui.root.querySelector('[data-cstats-extrema-background="low"]');
+  assert.ok(high); assert.ok(low);
+  closeTo(Number(high.getAttribute('x')) + Number(high.getAttribute('width')) / 2, geo.x(1));
+  closeTo(Number(low.getAttribute('x')) + Number(low.getAttribute('width')) / 2, geo.x(2));
+  assert.match(ui.root.querySelector('.comparison-stats-legend-actions').textContent, /红背景＝最高.*绿背景＝最低.*金背景＝短\/长周期命中数环比反向/);
+  assert.match(ui.root.querySelector('.comparison-stats-canvas').getAttribute('aria-label'), /红色背景为可见最高值.*绿色背景为可见最低值/);
+});
+
 test('opposite short and long window count changes paint background bands and explain the conflict', async t => {
   let params;
   const ui = setup(t, (path, options) => {

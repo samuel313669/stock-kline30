@@ -2215,7 +2215,8 @@ body[data-workspace-view="trading"] .stock-view .analysis-section { display: non
 .comparison-stats-applied span { padding: 4px 9px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); font-size: 11px; white-space: nowrap; }
 .comparison-statistics [hidden] { display: none !important; }
 .comparison-stats-plot { position: relative; height: var(--comparison-stats-height, 220px); margin: 0 16px 2px; }
-.comparison-stats-base, .comparison-stats-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.comparison-stats-backgrounds { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
+.comparison-stats-base, .comparison-stats-canvas { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; display: block; }
 .comparison-stats-canvas { touch-action: pan-y; outline-offset: -2px; }
 .comparison-stats-height-resize { position: relative; display: flex; align-items: center; justify-content: center; height: 24px; margin: 0 16px 5px; cursor: ns-resize; touch-action: none; user-select: none; color: var(--muted); font-size: 10px; }
 .comparison-stats-height-resize::before { position: absolute; right: 0; left: 0; top: 50%; height: 1px; background: #40546d; content: ""; }
@@ -2820,6 +2821,9 @@ body:has(.workbench-header > .top-candle-metrics:not([hidden])) { padding-top: 8
 .comparison-stats-change-badge { justify-self: start; padding: 0 4px; border: 1px solid #94703c; border-radius: 3px; color: #f1cb82; background: #382d1a; font-size: 10px; font-style: normal; white-space: nowrap; }
 .comparison-stats-change-alert { margin: 7px 0; padding: 8px 10px; border: 1px solid #806134; border-radius: 6px; color: #f1cb82; background: #2a2318; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
 .comparison-stats-conflict-key { display: inline-block; width: 12px; height: 10px; margin: 0 4px; border: 1px solid #b58a38; border-radius: 2px; background: #e6b34d24; vertical-align: -1px; }
+.comparison-stats-extrema-key { display: inline-block; width: 12px; height: 10px; margin: 0 4px 0 7px; border-radius: 2px; vertical-align: -1px; }
+.comparison-stats-extrema-key.is-high { border: 1px solid #b65e6b; background: rgb(239 101 115 / 14%); }
+.comparison-stats-extrema-key.is-low { border: 1px solid #3e9f82; background: rgb(57 189 139 / 14%); }
 .comparison-stats-count-conflict { margin: -2px 16px 9px; padding: 6px 9px; border-left: 3px solid #d3a343; border-radius: 0 4px 4px 0; color: #eac77c; background: #2a2418; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .comparison-stats-count-conflict[hidden] { display: none; }
 .comparison-stats-period-base { margin: 6px 10px; color: var(--muted); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
