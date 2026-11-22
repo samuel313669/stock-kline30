@@ -152,6 +152,7 @@
   const comparisonBaselineValue = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && Number.isFinite(Date.parse(value + "T00:00:00Z")) && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value ? value : "";
   const comparisonAddedStocks = new Set();
+  let emptyComparisonListCleared = "";
   const LIST_ADDITIONS_KEY = "kline30.list-additions.v1";
   const listAdditions = new Map();
   let listAdditionsAvailable = true;
@@ -1574,8 +1575,16 @@
     setPageTitle("行情分析 · K线研究台");
   }
   function renderNavigation() {
-    const matches = filteredStocks();
     const searching = Boolean(normalizeSearch(search.value));
+    const currentId = currentListId(), baseEmpty = !searching && !baseFilteredStocks().length;
+    if (baseEmpty) {
+      if (comparisonAddedStocks.size && emptyComparisonListCleared !== currentId) {
+        comparisonAddedStocks.clear();
+        emptyComparisonListCleared = currentId;
+        queuePreferenceSave();
+      }
+    } else emptyComparisonListCleared = "";
+    const matches = filteredStocks();
     const indexList = isIndexCategory(category), universe = withListAdditions(indexList ? indexListForCategory(category) : category === "favorites" ? favoriteInstruments() : stocks);
     const mixedFavorites = category === "favorites" && [...favorites].some(isIndexKey);
     const indexLabel = CATEGORY_NAMES[category];

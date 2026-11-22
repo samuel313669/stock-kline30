@@ -87,6 +87,27 @@ test('switching comparison to an empty favorite group clears every data layer wi
   assert.deepEqual(ui.errors, []);
 });
 
+test('saved manual comparison additions cannot keep data visible in an empty list', async t => {
+  const preferences = { version: 1, year: 2026, stock: '000001', adjustment: 'qfq', period: '30', view: 'comparison',
+    comparisonStock: '000001', comparisonAddedStocks: ['000001', '000002'],
+    filters: { category: 'favorites', otherCategory: 'all', market: 'all', listSearch: '', listPage: 0,
+      groupSearch: '', favoriteGroup: 8, groups: {} } };
+  const ui = setup(t, comparisonFixture, null, { 'kline30.favorites.v1': '["000002","000001"]',
+    'kline30.page-preferences.v1': JSON.stringify(preferences) }), { $, window } = ui;
+  canvasStub(window);
+  await waitFor(() => $('#stock-comparison').dataset.empty === 'true' && $('#app').getAttribute('aria-busy') === 'false');
+  assert.equal(window.document.querySelectorAll('.stock-nav').length, 0);
+  assert.equal($('#stock-comparison').dataset.drawn, '0');
+  assert.equal($('#stock-comparison').dataset.participating, '0');
+  assert.match($('#comparison-added-count').textContent, /手动加入 0 项/);
+  assert.equal($('[data-cstats-empty]').hidden, false);
+  assert.equal($('[data-cstats-table]').children.length, 0);
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.page-preferences.v1') || '{}').comparisonAddedStocks?.length === 0);
+  const saved = JSON.parse(window.localStorage.getItem('kline30.page-preferences.v1'));
+  assert.deepEqual(saved.comparisonAddedStocks, []);
+  assert.deepEqual(ui.errors, []);
+});
+
 test('comparison preserves its anchor while highlighting and opens the selected stock in analysis', async t => {
   const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
