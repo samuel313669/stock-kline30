@@ -1058,6 +1058,28 @@ test('statistics subchart height drags, persists, and resets without new jobs', 
   assert.equal(ui.requests.length, before);
 });
 
+test('statistics cursor paints and clears a horizontal dashed crosshair at pointer height', async t => {
+  const ui = setup(t), { root, control, window } = ui;
+  control.sync(ui.state); await tick(); await tick();
+  const canvas = root.querySelector('.comparison-stats-canvas');
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 220, right: 800, bottom: 220 });
+  const x = ui.api.timeGeometry(800, 2).x(1);
+  canvas.dispatchEvent(new window.MouseEvent('pointermove', { clientX: x, clientY: 75, bubbles: true, cancelable: true }));
+  control.cursor(1, false);
+  const drawing = canvas.getContext('2d');
+  const horizontal = drawing.strokes.find(stroke => stroke.dash.length === 2 && stroke.path.length === 2
+    && stroke.path[0][1] === stroke.path[1][1]);
+  assert.ok(horizontal);
+  assert.equal(horizontal.path[0][0], 66);
+  assert.equal(horizontal.path[1][0], 784);
+  assert.equal(horizontal.path[0][1], 75);
+  assert.deepEqual(horizontal.dash, [2, 4]);
+  canvas.dispatchEvent(new window.MouseEvent('pointerleave'));
+  control.cursor(null, false);
+  assert.equal(canvas.getContext('2d').strokes.some(stroke => stroke.dash.length === 2 && stroke.path.length === 2
+    && stroke.path[0][1] === stroke.path[1][1]), false);
+});
+
 test('opposite short and long window count changes paint background bands and explain the conflict', async t => {
   let params;
   const ui = setup(t, (path, options) => {

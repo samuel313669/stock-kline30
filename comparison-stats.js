@@ -144,7 +144,7 @@ window.ComparisonStats = (() => {
     try { config = validate(initial || defaults()); } catch { config = defaults(); }
     let source = {}, result = null, signature = "", controller = null, job = null, timer = null, generation = 0;
     let loading = false;
-    let message = "等待参考行情…", cursor = null, pinned = false, geometry = null, drag = null, suppressClick = false;
+    let message = "等待参考行情…", cursor = null, cursorY = null, pinned = false, geometry = null, drag = null, suppressClick = false;
     let readingWindow = null, legendKey = "", windowLegendKey = "", readingWindowsKey = "";
     let cursorReadoutKey = [];
     let countConflictByAt = new Map();
@@ -871,6 +871,11 @@ window.ComparisonStats = (() => {
       drawing.setTransform(ratio, 0, 0, ratio, 0, 0); drawing.clearRect(0, 0, width, geometry.height);
       if (cursor !== null && source.context?.timeline?.[cursor]) {
         drawing.strokeStyle = "#e4edf9"; drawing.setLineDash([3, 3]); drawing.beginPath(); drawing.moveTo(geometry.x(cursor), 24); drawing.lineTo(geometry.x(cursor), geometry.bottom); drawing.stroke(); drawing.setLineDash([]);
+        if (Number.isFinite(cursorY)) {
+          drawing.strokeStyle = "#b8c9dc"; drawing.globalAlpha = .68; drawing.setLineDash([2, 4]);
+          drawing.beginPath(); drawing.moveTo(geometry.left, cursorY); drawing.lineTo(geometry.right, cursorY); drawing.stroke();
+          drawing.setLineDash([]); drawing.globalAlpha = 1;
+        }
         const point = result?.byAt.get(source.context.timeline[cursor]);
         if (isBins() && point) {
           const w = point.windows.findIndex(row => windowKey(row) === readingWindow), row = point.windows[w];
@@ -1076,14 +1081,25 @@ window.ComparisonStats = (() => {
       }
       try { apply(next); } catch (error) { el("error").textContent = error.message; }
     });
-    function index(event) { const bounds = canvas.getBoundingClientRect(), x = (event.clientX - bounds.left) * geometry?.width / bounds.width; return geometry?.indexAt(x) ?? null; }
+    function pointerPosition(event) {
+      if (!geometry) return { index: null, y: null };
+      const bounds = canvas.getBoundingClientRect();
+      const x = (event.clientX - bounds.left) * geometry.width / (bounds.width || geometry.width);
+      const y = (event.clientY - bounds.top) * geometry.height / (bounds.height || geometry.height);
+      return { index: geometry.indexAt(x), y: Math.max(geometry.top, Math.min(geometry.bottom, y)) };
+    }
     canvas.addEventListener("pointermove", event => {
       if (source.stale) return;
       if (drag) { drag.dx = event.clientX - drag.x; if (Math.abs(drag.dx) > 6) { drag.moved = true; event.preventDefault(); } }
-      if (!drag?.moved && !pinned) onCursor(index(event), false);
+      if (!drag?.moved && !pinned) {
+        const point = pointerPosition(event); cursorY = point.y; onCursor(point.index, false);
+      }
     });
-    canvas.addEventListener("pointerleave", () => { if (!source.stale && !pinned) onCursor(null, false); });
-    canvas.addEventListener("click", event => { if (suppressClick) { suppressClick = false; return; } if (!source.stale) { canvas.focus({ preventScroll: true }); onCursor(index(event), true); } });
+    canvas.addEventListener("pointerleave", () => { if (!source.stale && !pinned) { cursorY = null; onCursor(null, false); } });
+    canvas.addEventListener("click", event => {
+      if (suppressClick) { suppressClick = false; return; }
+      if (!source.stale) { const point = pointerPosition(event); cursorY = point.y; canvas.focus({ preventScroll: true }); onCursor(point.index, true); }
+    });
     canvas.addEventListener("keydown", event => { if (!source.stale) onKey?.(event); });
     canvas.addEventListener("wheel", event => { if (!source.stale) onWheel?.(event); }, { passive: false });
     canvas.addEventListener("pointerdown", event => { if (event.button !== 0 || source.stale) return; drag = { x: event.clientX, dx: 0, moved: false }; try { canvas.setPointerCapture?.(event.pointerId); } catch { } });
@@ -1170,7 +1186,11 @@ window.ComparisonStats = (() => {
       apply(value || defaults(), openInformation);
       if (openInformation && wasEnabled && config.enabled && !config.showTooltip && source.active) onOpenInformation?.();
     },
-      cursor(index, fixed) { if (cursor === index && pinned === fixed) return; cursor = index; pinned = fixed; drawCursor(); readings(); },
+      cursor(index, fixed) {
+        if (index === null && !fixed) cursorY = null;
+        if (cursor === index && pinned === fixed) return;
+        cursor = index; pinned = fixed; drawCursor(); readings();
+      },
       dispose() {
         stop(); sideWindow?.removeEventListener("change", changeSideWindow); resize.disconnect();
         window.removeEventListener("pagehide", pageHide); window.removeEventListener("pageshow", pageShow);
