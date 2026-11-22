@@ -1558,6 +1558,21 @@
     } finally { if (version === industryIndicesVersion) { renderNavigation(); renderComparisonPicker(); favoriteManager?.sync(); } }
   }
 
+  function clearChartForEmptyList() {
+    if (activeView !== "chart" || !app.querySelector(".stock-view") && !activeKey) return;
+    ++selectionVersion; selectionRequest?.abort(); selectionRequest = null;
+    activeKey = null; displayedSelection = null;
+    app.setAttribute("aria-busy", "false"); stockLoadToast.hidden = true;
+    app.innerHTML = '<section class="state-panel empty-list-panel" role="status"><h2>当前列表为空</h2><p>请选择包含股票或指数的自选组、分类或市场范围后继续分析。</p></section>';
+    mountLayoutControls();
+    window.KlineDataStatus?.setContext({ stock: null });
+    stockEventMarkers?.contextChanged();
+    chartStatisticsMarkers?.contextChanged();
+    stockComparison?.waitForContext();
+    const statusSummary = document.getElementById("data-status")?.querySelector("summary");
+    if (statusSummary) statusSummary.textContent = "数据状态 · 当前列表为空";
+    setPageTitle("行情分析 · K线研究台");
+  }
   function renderNavigation() {
     const matches = filteredStocks();
     const searching = Boolean(normalizeSearch(search.value));
@@ -1652,6 +1667,10 @@
     chartStatisticsMarkers?.contextChanged();
     syncListBreadthScope();
     if (activeView === "quotes") quoteTable?.syncScope();
+    if (activeView === "chart" && stocks.length && !searching && !loading) {
+      if (!matches.length) clearChartForEmptyList();
+      else if (!activeKey && !loading) void selectStock(matches[0].key, false, false);
+    }
   }
 
   function filterNavigation() {

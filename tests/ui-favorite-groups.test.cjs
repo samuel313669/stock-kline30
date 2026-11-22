@@ -38,6 +38,22 @@ test('legacy favorites migrate to group one and group nine is independent, persi
   assert.deepEqual([...ui.errors, ...restored.errors], []);
 });
 
+test('an empty favorite group clears the chart and switching back reloads the first list stock', async t => {
+  const ui = setup(t, allTimeframesFixture, null, { 'kline30.favorites.v1': '["000002","000001"]' });
+  const { $, window } = ui; await ready(ui);
+  $('[data-navigation-tab="favorites"]').click();
+  choose(ui, 8);
+  await waitFor(() => !$('.stock-view') && $('.empty-list-panel'));
+  assert.match($('.empty-list-panel').textContent, /当前列表为空/);
+  assert.equal($('.chart-svg'), null);
+  assert.equal(window.document.querySelectorAll('.stock-nav').length, 0);
+  choose(ui, 0);
+  await waitFor(() => $('.stock-view') && $('#app').getAttribute('aria-busy') === 'false');
+  assert.equal($('.stock-view').stockData.key, '000002');
+  assert.equal($('.stock-nav[data-key="000002"]').getAttribute('aria-current'), 'true');
+  assert.deepEqual(ui.errors, []);
+});
+
 test('bulk names and codes preview without changes, deduplicate on add, and report unresolved entries without requests', async t => {
   const ui = setup(t, allTimeframesFixture, null), { $, window } = ui; await ready(ui);
   choose(ui, 8); await open(ui);
