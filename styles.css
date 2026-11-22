@@ -225,7 +225,14 @@ body[data-workspace-view="quotes"] .workspace-grid { grid-template-columns: minm
 .comparison-time-axis-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 0 16px 7px; padding: 7px 10px 6px; border: 1px solid #2e435b; border-radius: 6px; background: #101b29; color: #b7cbe0; }
 .comparison-time-axis-summary[hidden] { display: none; }
 .comparison-time-axis-summary-label { align-self: start; padding-top: 5px; color: #8fa7bf; font-size: 10px; letter-spacing: .08em; white-space: nowrap; }
-.comparison-time-axis-summary-track { position: relative; height: 31px; min-width: 0; border-top: 1px solid #3a536e; }
+.comparison-time-axis-summary-label small { display: block; margin-top: 4px; color: #657f99; font-size: 9px; font-weight: 400; letter-spacing: 0; }
+.comparison-time-axis-summary-track { position: relative; height: 31px; min-width: 0; border-top: 1px solid #3a536e; cursor: grab; touch-action: none; user-select: none; }
+.comparison-time-axis-summary-track.is-draggable::after { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; border-radius: 2px; background: linear-gradient(90deg, #355571, #52789b, #355571); content: ""; opacity: .7; }
+.comparison-time-axis-summary-track.is-dragging { cursor: grabbing; background: #17273a; }
+.comparison-time-axis-summary-track.is-dragging::after { background: #78a9d4; opacity: 1; }
+.comparison-time-axis-summary-track:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.comparison-time-axis-summary-track[aria-disabled="true"] { cursor: default; opacity: .72; }
+.comparison-time-axis-summary-track[aria-disabled="true"]::after { display: none; }
 .comparison-time-axis { position: absolute; right: 16px; bottom: 0; left: 66px; z-index: 1; height: 42px; border-top: 1px solid #34475f; pointer-events: none; }
 .comparison-time-axis[hidden] { display: none; }
 .comparison-time-tick { position: absolute; top: 0; height: 100%; transform: translateX(-50%); }

@@ -61,7 +61,7 @@ test('comparison paints a responsive time axis with ordered intermediate dates',
   assert.equal(summary.hidden, false);
   assert.equal(summaryTicks.length, ticks.length);
   assert.deepEqual(summaryTicks.map(tick => tick.textContent), ticks.map(tick => tick.textContent));
-  assert.equal(summary.querySelector('.comparison-time-axis-summary-label').textContent, '时间轴');
+  assert.match(summary.querySelector('.comparison-time-axis-summary-label').textContent, /^时间轴/);
 });
 
 test('comparison preserves its anchor while highlighting and opens the selected stock in analysis', async t => {
@@ -762,6 +762,30 @@ test('range presets, navigation and date slider share the chart window and do no
   $('[data-view="chart"]').click();
   assert.equal($('.stock-view'), anchor); assert.equal($('.date-slider').value, $('[data-comparison-slider]').value);
   assert.equal($('#chart-information .comparison-information'), null); assert.deepEqual(ui.errors, []);
+});
+
+test('comparison summary timeline drags and keyboard-pans the shared date window', async t => {
+  const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  $('[data-view="comparison"]').click(); await waitFor(() => $('#stock-comparison').dataset.drawn === '2');
+  $('[data-comparison-days="5"]').click(); await waitFor(() => $('[data-comparison-baseline]').textContent.includes(dates[5]));
+  $('[data-comparison-earliest]').click(); await waitFor(() => $('[data-comparison-baseline]').textContent.includes(dates[0]));
+  const track = $('[data-comparison-time-axis-summary-track]');
+  track.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 31, right: 500, bottom: 31 });
+  assert.equal(track.getAttribute('aria-disabled'), 'false');
+  assert.equal(track.getAttribute('aria-valuenow'), '0');
+  pointer(window, track, 'pointerdown', 250, 12);
+  pointer(window, track, 'pointermove', 150, 12);
+  assert.match($('[data-comparison-time-axis-drag]').textContent, /后移 1 个时点/);
+  pointer(window, track, 'pointerup', 150, 12);
+  await waitFor(() => $('[data-comparison-baseline]').textContent.includes(dates[1]) && $('#stock-comparison').dataset.drawn === '2');
+  assert.equal($('[data-comparison-slider]').value, '1');
+  assert.match($('[data-comparison-dates]').textContent, new RegExp(dates[1] + ' — ' + dates[5]));
+  track.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  await waitFor(() => $('[data-comparison-baseline]').textContent.includes(dates[2]) && $('#stock-comparison').dataset.drawn === '2');
+  assert.match($('[data-comparison-time-axis-drag]').textContent, /拖动平移/);
+  assert.equal(window.document.activeElement, track);
+  assert.deepEqual(ui.errors, []);
 });
 
 test('comparison extended history presets preserve requested size, clamp data and use week/month units', async t => {

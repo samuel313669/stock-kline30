@@ -218,7 +218,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     </div>
     <div class="comparison-legend" data-comparison-legend></div>
     <div class="comparison-cap-scale section-note" data-comparison-cap-scale><span data-comparison-color-min>小市值</span><i aria-hidden="true"></i><span data-comparison-color-max>大市值</span><span data-comparison-color-zero hidden>下跌 — 0 — 上涨</span><span data-comparison-cap-status>总市值配色 · 缺失为灰色 · 指数独立配色</span></div>
-    <div class="comparison-time-axis-summary" data-comparison-time-axis-summary><span class="comparison-time-axis-summary-label">时间轴</span><span class="comparison-time-axis-summary-track" data-comparison-time-axis-summary-track></span></div>
+    <div class="comparison-time-axis-summary" data-comparison-time-axis-summary><span class="comparison-time-axis-summary-label">时间轴<small data-comparison-time-axis-drag>拖动平移</small></span><span class="comparison-time-axis-summary-track" data-comparison-time-axis-summary-track role="slider" tabindex="-1" aria-disabled="true" aria-orientation="horizontal" aria-label="股票对比时间轴，左右拖动或使用左右键平移当前日期窗口"></span></div>
     <p class="stats-padding section-note comparison-filter-location" data-comparison-filter-location hidden><span data-comparison-filter-visibility></span><button class="btn" type="button" data-comparison-filter-locate disabled>定位过滤区间</button></p>
     <div class="comparison-plot"><canvas class="comparison-base" aria-hidden="true"></canvas><svg class="comparison-markers" aria-hidden="true"></svg><canvas class="comparison-focus" tabindex="0" role="img" aria-label="股票累计涨跌幅对比，可按住Ctrl加滚轮或双指缩放、Shift加滚轮横移、左右拖动、双击放大或还原整个图表，左右键查看时间点，Shift加左右键平移，上下键或加减键缩放" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -"></canvas><svg class="comparison-filter-markers" aria-hidden="true"></svg></div>
     <div class="comparison-height-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="对比图高度" title="上下拖拽调整高度，双击或按 Esc 恢复自动"><span>拖拽调整高度</span></div>
@@ -283,7 +283,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   let selectionCleared = initialSelectionCleared === true;
   let highlighted = selectionCleared ? null : initialKey, exact = null, exactKey = null, focusPending = null, focusError = "", cursorIndex = null;
   let geometry = null, extent = [0, 0];
-  let drag = null, suppressClick = false, markers = [], markerFrame = null;
+  let drag = null, timeAxisDrag = null, suppressClick = false, markers = [], markerFrame = null;
   let zoom = null, zoomTimer = null, touchBlocked = false;
   let controlsKey = "", stale = false, cursorPinned = false, informationController = null, informationData = null, informationKey = null, informationPending = null, informationError = "", informationRefresh = false;
   let queuedSignature = null, refreshGeneration = 0;
@@ -1513,6 +1513,15 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     el("slider").value = range?.startIndex || 0;
     el("slider").disabled = !range || controls.loading || range.count >= range.total;
     el("slider").setAttribute("aria-valuetext", el("dates").textContent);
+    const timelineDraggable = Boolean(range && !controls.loading && range.total > range.count);
+    timeAxisSummaryTrack.tabIndex = timelineDraggable ? 0 : -1;
+    timeAxisSummaryTrack.classList.toggle("is-draggable", timelineDraggable);
+    timeAxisSummaryTrack.setAttribute("aria-disabled", String(!timelineDraggable));
+    timeAxisSummaryTrack.setAttribute("aria-valuemin", "0");
+    timeAxisSummaryTrack.setAttribute("aria-valuemax", String(Math.max(0, (range?.total || 0) - (range?.count || 0))));
+    timeAxisSummaryTrack.setAttribute("aria-valuenow", String(range?.startIndex || 0));
+    timeAxisSummaryTrack.setAttribute("aria-valuetext", range ? el("dates").textContent : "当前窗口暂无行情");
+    el("time-axis-drag").textContent = !range ? "等待行情" : timelineDraggable ? "拖动平移" : "全区间";
     el("first-date").textContent = controls.firstDate || ""; el("last-date").textContent = controls.lastDate || "";
     el("earliest").disabled = el("backward").disabled = !range || controls.loading || range.startIndex === 0;
     el("forward").disabled = !range || controls.loading || range.startIndex + range.count >= range.total;
@@ -1802,6 +1811,56 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   });
   function moveWindow(start) { endZoom(false); endDrag(null, false); const range = getChartWindow(); if (range) changeWindow(start, range.count); }
   el("slider").addEventListener("input", () => moveWindow(Number(el("slider").value)));
+  function timelineTarget() {
+    const range = getChartWindow();
+    if (!range || getControls().loading || range.total <= range.count) return null;
+    const width = timeAxisSummaryTrack.getBoundingClientRect().width || 1;
+    return { range, width, next: Math.max(0, Math.min(range.total - range.count,
+      timeAxisDrag.start + Math.round(-(timeAxisDrag.currentX - timeAxisDrag.startX) / width * range.count))) };
+  }
+  function finishTimelineDrag(commit) {
+    if (!timeAxisDrag) return;
+    const drag = timeAxisDrag; timeAxisDrag = null;
+    timeAxisSummaryTrack.classList.remove("is-dragging");
+    const range = getChartWindow();
+    el("time-axis-drag").textContent = range && range.total > range.count ? "拖动平移" : "全区间";
+    if (commit && drag.moved) moveWindow(drag.next);
+    timeAxisSummaryTrack.focus({ preventScroll: true });
+  }
+  timeAxisSummaryTrack.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || timeAxisSummaryTrack.getAttribute("aria-disabled") === "true") return;
+    const range = getChartWindow();
+    if (!range) return;
+    timeAxisDrag = { pointerId: event.pointerId ?? 0, startX: event.clientX, currentX: event.clientX,
+      start: range.startIndex || 0, next: range.startIndex || 0, moved: false };
+    timeAxisSummaryTrack.classList.add("is-dragging");
+    if (event.pointerId !== undefined) timeAxisSummaryTrack.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  });
+  timeAxisSummaryTrack.addEventListener("pointermove", event => {
+    if (!timeAxisDrag || (event.pointerId ?? 0) !== timeAxisDrag.pointerId) return;
+    timeAxisDrag.currentX = event.clientX;
+    timeAxisDrag.moved = Math.abs(event.clientX - timeAxisDrag.startX) >= 3;
+    const target = timelineTarget();
+    if (!target) return;
+    timeAxisDrag.next = target.next;
+    const shift = target.next - timeAxisDrag.start;
+    el("time-axis-drag").textContent = shift ? `松开后${shift > 0 ? "后移" : "前移"} ${Math.abs(shift)} 个时点` : "拖动平移";
+  });
+  timeAxisSummaryTrack.addEventListener("pointerup", event => {
+    if (!timeAxisDrag || (event.pointerId ?? 0) !== timeAxisDrag.pointerId) return;
+    finishTimelineDrag(true);
+  });
+  timeAxisSummaryTrack.addEventListener("pointercancel", () => finishTimelineDrag(false));
+  timeAxisSummaryTrack.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const range = getChartWindow();
+    if (!range || timeAxisSummaryTrack.getAttribute("aria-disabled") === "true") return;
+    event.preventDefault(); event.stopPropagation();
+    const step = Math.max(1, Math.round(range.count * .1));
+    moveWindow(event.key === "Home" ? 0 : event.key === "End" ? range.total - range.count
+      : (range.startIndex || 0) + (event.key === "ArrowLeft" ? -step : step));
+  });
   el("earliest").addEventListener("click", () => moveWindow(0));
   el("backward").addEventListener("click", () => moveWindow((getChartWindow()?.startIndex || 0) - 10));
   el("forward").addEventListener("click", () => moveWindow((getChartWindow()?.startIndex || 0) + 10));
