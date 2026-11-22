@@ -67,3 +67,20 @@ test('range signals union independent series once per candle, including hidden h
   assert.equal(annotated.signalAnnotations.filter(Boolean).length, 3);
   assert.deepEqual(raw.histograms[0].values, [0, 0, 7, 7, -7, 7, null, 0]);
 });
+
+test('independent amplitude Top annotates retained signals and carries forward daily endpoints', () => {
+  const values = [1, 2, 7, 8, 9, 10, 11, 12];
+  const raw = { id: 'changeAmplitude', rawValues: { change: values, amplitude: values }, histogram: values,
+    lines: [{ values }] };
+  const filtered = indicators.filterChangeAmplitudeTop(raw, { mode: 'off', percent: 50 }, [0, 1, 2, 3], {
+    change: { enabled: false, percent: 50, rank: 'max', group: 'separate' },
+    amplitude: { enabled: true, percent: 50, rank: 'min' }
+  });
+  const forward = { 1: { days: 1, targetDate: '2025-12-31', returnPct: -3, reason: null } };
+  const annotated = indicators.annotateTopSignals(bars, raw, filtered, ['10:00', '10:30'], {
+    ...context, forwardReturns: { [dates[0]]: forward }
+  });
+  assert.deepEqual(annotated.signalAnnotations.flatMap((signal, i) => signal ? [i] : []), [0, 1]);
+  assert.deepEqual(annotated.signalAnnotations[0].forwardReturns, forward);
+  assert.deepEqual(annotated.signalAnnotations[1].forwardReturns, {});
+});

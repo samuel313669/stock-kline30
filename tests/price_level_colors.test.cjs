@@ -11,7 +11,7 @@ const history = () => [10, 9, 7, 9, 11, 10, 9].map((c, i) => bar(c, i));
 
 test('four independent modes preserve defaults, migrate, validate and name every period', () => {
   assert.deepEqual(modes, ['supportBreakdown', 'bottomBreakdown', 'resistanceBreakout', 'topBreakout']);
-  assert.deepEqual(indicators.colorModes.slice(-4), modes);
+  assert.deepEqual(indicators.colorModes.slice(-20, -16), modes);
   assert.equal(indicators.defaults().colorMode, 'previousClose');
   for (const mode of modes) {
     const legacy = { ...indicators.defaults(), colorMode: mode }; delete legacy.priceLevels;

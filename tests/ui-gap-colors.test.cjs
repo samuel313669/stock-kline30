@@ -101,7 +101,7 @@ test('gap details, hidden slots, span edits and independent switches reuse cache
   assert.equal(JSON.stringify($('.stock-view').captureState()), state);
   const narrowColors = snapshot();
   window.innerWidth = 390; window.dispatchEvent(new window.Event('resize')); await frame(ui);
-  $('.chart-fullscreen').click(); await waitFor(() => currentFullscreen === $('.chart-panel')); await frame(ui);
+  $('.chart-fullscreen').click(); await waitFor(() => currentFullscreen === $('#chart-fullscreen-root')); await frame(ui);
   assert.deepEqual(snapshot(), narrowColors);
   await window.document.exitFullscreen(); await frame(ui); assert.deepEqual(snapshot(), narrowColors);
   assert.deepEqual({ main: calls.main, sub: calls.sub }, { main: 0, sub: 0 }); assert.equal(ui.requests.length, before);

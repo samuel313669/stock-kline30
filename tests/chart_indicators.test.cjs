@@ -140,7 +140,7 @@ test('legacy opening trend modes migrate to one selected category and keep direc
 test('opening trend settings save a unique fixed order, support empty selections and reject invalid arrays', () => {
   assert.equal(indicators.defaults().colorMode, 'previousClose');
   assert.deepEqual(indicators.defaults().openingTrends, []);
-  assert.equal(indicators.colorModes.length, 28);
+  assert.equal(indicators.colorModes.length, 44);
   assert.ok(indicators.colorModes.includes('bodyChangeVsChange'));
   assert.equal(indicators.colorModes[14], 'regression');
   assert.equal(indicators.colorModes[15], 'openingTrend');
@@ -567,7 +567,7 @@ test('CCI keeps flat decimal windows at zero without suppressing small real pric
   assert.equal(indicators.cci(flatTypical)[19], 0);
 });
 
-test('all plotted values are causal and GMMA has six short and six long EMAs', () => {
+test('causal indicators preserve history and retrospective ZigZag is explicitly marked', () => {
   const history = Array.from({ length: 80 }, (_, i) => ({ ...candle(10 + Math.sin(i / 3), 100 + i),
     h: 12 + Math.sin(i / 3), l: 8 + Math.sin(i / 3), date: '2026-01-05', time: i ? '10:30' : '10:00', previousClose: 10 }));
   for (const subIndicator of Object.keys(indicators.subNames)) {
@@ -575,7 +575,10 @@ test('all plotted values are causal and GMMA has six short and six long EMAs', (
     const prefix = indicators.calculate(history.slice(0, 65), settings, { period: 'day' }), full = indicators.calculate(history, settings, { period: 'day' });
     assert.equal(full.overlays.filter(line => line.key.startsWith('gmmaShort')).length, 6);
     assert.equal(full.overlays.filter(line => line.key.startsWith('gmmaLong')).length, 6);
-    full.overlays.forEach((line, i) => assert.deepEqual(line.values.slice(0, 65), prefix.overlays[i].values));
+    full.overlays.forEach((line, i) => {
+      if (line.repaints) assert.ok(['zigzag', 'zigzagPending'].includes(line.key));
+      else assert.deepEqual(line.values.slice(0, 65), prefix.overlays[i].values);
+    });
     full.sub.lines.forEach((line, i) => assert.deepEqual(line.values.slice(0, 65), prefix.sub.lines[i].values));
     full.sub.histograms.forEach((series, i) => assert.deepEqual(series.values.slice(0, 65), prefix.sub.histograms[i].values));
     if (full.sub.dailyHistogram) assert.deepEqual(full.sub.dailyHistogram.values.slice(0, 65), prefix.sub.dailyHistogram.values);

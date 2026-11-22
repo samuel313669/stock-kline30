@@ -18,7 +18,10 @@ function fixture(req) {
   return (async () => {
     const value = await (await response).json();
     const daily = value.bars.filter(bar => bar[1] === '15:00');
-    value.signalContext = { dates: daily.map(bar => bar[0]), priorFiveReturns: Object.fromEntries(daily.map((bar, i) => [bar[0], {
+    value.signalContext = { dates: daily.map(bar => bar[0]), forwardReturns: Object.fromEntries(daily.map((bar, i) => [bar[0],
+      Object.fromEntries([1, 3, 5, 10, 20].map(days => [days, { days, targetDate: daily[i + days]?.[0] || null,
+        returnPct: daily[i + days] ? (daily[i + days][5] / bar[5] - 1) * 100 : null,
+        reason: daily[i + days] ? null : '后续交易日尚未到期' }]))])), priorFiveReturns: Object.fromEntries(daily.map((bar, i) => [bar[0], {
       returnPct: i >= 6 ? (daily[i - 1][5] / daily[i - 6][5] - 1) * 100 : null,
       reason: i < 6 ? '历史样本不足' : null }])) };
     return new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
@@ -47,6 +50,33 @@ test('right sidebar groups existing readings and states by stable pane numbers, 
   assert.deepEqual(groups().map(node => node.dataset.tooltipSubPane), ['2', '4']);
   ui.$('.stock-view [data-toggle-sub-pane="3"]').click(); await frame(ui);
   assert.deepEqual(groups().map(node => node.dataset.tooltipSubPane), ['2', '3', '4']);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('Top thresholds and five forward returns follow selected signals without extra requests', async t => {
+  const ui = setup(t, fixture, null, storage(config()));
+  await waitFor(() => ready(ui));
+  const reads = ui.requests.length;
+  await mode(ui, '.range-return-top-mode', 'both');
+  await mode(ui, '.range-return-top-percent', '100');
+  const first = signals(ui, 3).map(node => Number(node.dataset.subSignalIndex)).sort((a, b) => a - b)[0];
+  pin(ui, first);
+  const legend = ui.$('.sub-indicator-legend[data-sub-pane="3"]');
+  assert.match(legend.querySelector('[data-sub-top-thresholds]').textContent, /实际阈值.*≥.*%/);
+  for (const days of [1, 3, 5, 10, 20]) {
+    const reading = legend.querySelector(`[data-sub-reading="forwardReturn${days}"]`);
+    assert.ok(reading);
+    assert.match(reading.textContent, /[+-]?\d+\.\d{2}%/);
+    assert.match(reading.title, /收盘.*同复权/);
+  }
+  assert.match(ui.$('[data-tooltip-sub-pane="3"]').textContent, /次日涨跌幅.*后3日区间涨跌幅.*后20日区间涨跌幅/s);
+  const last = signals(ui, 3).map(node => Number(node.dataset.subSignalIndex)).sort((a, b) => a - b).at(-1);
+  pin(ui, last);
+  assert.match(legend.querySelector('[data-sub-reading="forwardReturn20"]').textContent, /—（未到期）/);
+  await mode(ui, '.range-return-top-mode', 'off');
+  assert.equal(legend.querySelector('[data-sub-reading="forwardReturn1"]'), null);
+  assert.equal(legend.querySelector('[data-sub-top-thresholds]'), null);
+  assert.equal(ui.requests.length, reads);
   assert.deepEqual(ui.errors, []);
 });
 

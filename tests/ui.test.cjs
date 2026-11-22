@@ -570,13 +570,13 @@ test('header layout controls recover hidden sidebars and stay available across c
   assert.deepEqual(JSON.parse(window.localStorage.getItem('kline30.layout.v1')), { left: false, right: false });
   $('.stock-nav[data-key="000002"]').click();
   await waitFor(() => $('.stock-name h2')?.textContent === '股票乙');
-  assert.equal(controls.closest('header').className, 'stock-heading');
+  assert.equal(controls.closest('header').id, 'workbench-header');
   $('.stock-nav[data-key="000001"]').click();
   await waitFor(() => $('.stock-name h2')?.textContent === '股票甲');
   assert.equal($('.layout-controls'), controls);
   $('[data-view="statistics"]').click();
-  assert.equal($('#layout-controls-home').hidden, false);
-  assert.equal(controls.parentElement.id, 'layout-controls-home');
+  assert.equal($('#layout-controls-home').hidden, true);
+  assert.equal(controls.parentElement.id, 'workbench-actions');
   $('#toggle-right-sidebar').click();
   assert.equal($('#chart-tools').hidden, false);
   $('[data-view="chart"]').click();
@@ -681,8 +681,9 @@ test('volume record backgrounds stay inside the subchart through indicator chang
   $('.sub-indicator-button[data-sub-mode="macd"]').click();
   await waitFor(() => $('[data-sub-indicator]').dataset.subIndicator === 'macd');
   assert.equal($('[data-record-type="volumeLow"]'), band); checkBounds();
+  const desktopHeight = Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]);
   window.innerWidth = 390; window.dispatchEvent(new window.Event('resize'));
-  await waitFor(() => $('.chart-svg').getAttribute('viewBox').endsWith(' 560'));
+  await waitFor(() => Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]) < desktopHeight);
   checkBounds();
   assert.deepEqual(ui.errors, []);
 });

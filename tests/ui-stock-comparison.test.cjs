@@ -39,6 +39,26 @@ test('comparison click loads a reference chart when none is open and starts the 
   assert.deepEqual(ui.errors, []);
 });
 
+test('comparison paints a responsive time axis with ordered intermediate dates', async t => {
+  const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  $('[data-view="comparison"]').click();
+  await waitFor(() => $('#stock-comparison').dataset.drawn === '2');
+  const axis = $('[data-comparison-time-axis]'), ticks = [...axis.querySelectorAll('[data-comparison-time-tick]')];
+  assert.equal(axis.hidden, false);
+  assert.ok(ticks.length >= 3 && ticks.length <= 7);
+  assert.equal(ticks[0].dataset.at.slice(0, 10), dates[0]);
+  assert.equal(ticks.at(-1).dataset.at.slice(0, 10), dates.at(-1));
+  assert.ok(ticks.some(tick => !tick.dataset.at.startsWith(dates[0]) && !tick.dataset.at.startsWith(dates.at(-1))));
+  const lefts = ticks.map(tick => Number.parseFloat(tick.style.left));
+  assert.deepEqual(lefts, [...lefts].sort((a, b) => a - b));
+  assert.equal(new Set(lefts).size, lefts.length);
+  assert.match(ticks[0].textContent, /01-05|2026-01-05/);
+  assert.match(ticks.at(-1).textContent, /01-14|2026-01-14/);
+  assert.equal(ticks[0].className.includes('is-first'), true);
+  assert.equal(ticks.at(-1).className.includes('is-last'), true);
+});
+
 test('comparison preserves its anchor while highlighting and opens the selected stock in analysis', async t => {
   const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
@@ -169,6 +189,37 @@ function isolated(t, count, intercept, options = {}) {
   t.after(() => module.dispose());
   return { window, root, sortRoot, informationRoot, module, requests, setScope: value => { rows = value; }, context };
 }
+
+test('comparison loading shows batch progress and clears after completion or an empty scope', async t => {
+  const held = [];
+  const ui = isolated(t, 9, options => options.body.maxPoints === 800
+    ? new Promise(resolve => held.push({ resolve, body: options.body })) : comparisonResult(options.body));
+  const indicator = ui.root.querySelector('.comparison-plot .comparison-loading'), progress = indicator.querySelector('progress');
+  ui.module.activate(true); assert.equal(indicator.hidden, false);
+  assert.equal(progress.max, 9); assert.equal(progress.value, 0); assert.match(indicator.textContent, /正在载入对比数据/);
+  assert.equal(held.length, 2);
+  held[0].resolve(comparisonResult(held[0].body)); await waitFor(() => progress.value === 8);
+  assert.equal(indicator.hidden, false); assert.match(indicator.textContent, /已处理 8 \/ 9 项/);
+  held[1].resolve(comparisonResult(held[1].body)); await waitFor(() => ui.root.getAttribute('aria-busy') === 'false');
+  assert.equal(indicator.hidden, true); assert.equal(ui.root.classList.contains('is-loading'), false);
+  ui.setScope([]); ui.module.contextChanged(); assert.equal(indicator.hidden, false);
+  assert.equal(progress.hasAttribute('value'), false);
+  await waitFor(() => ui.root.dataset.processed === '0' && ui.root.getAttribute('aria-busy') === 'false');
+  assert.equal(indicator.hidden, true);
+});
+
+test('comparison loading clears on reference errors, failed refreshes, filtering cancellation and view exit', async t => {
+  let rejectRefresh = true;
+  const ui = isolated(t, 1, null, { onRefreshReference: async () => { if (rejectRefresh) throw new Error('测试行情失败'); return false; } });
+  const indicator = ui.root.querySelector('.comparison-plot .comparison-loading');
+  ui.module.activate(true); await waitFor(() => ui.root.getAttribute('aria-busy') === 'false');
+  ui.module.waitForContext(); assert.equal(indicator.hidden, false); assert.match(indicator.textContent, /正在更新参考行情/);
+  await ui.module.refresh(); assert.equal(indicator.hidden, true); assert.match(ui.root.querySelector('[data-comparison-status]').textContent, /测试行情失败/);
+  rejectRefresh = false; ui.module.waitForContext(); await ui.module.refresh();
+  assert.equal(indicator.hidden, true); assert.equal(ui.root.getAttribute('aria-busy'), 'false');
+  ui.module.setFiltering(true); assert.equal(indicator.hidden, false); assert.match(indicator.textContent, /正在筛选对比对象/);
+  ui.module.activate(false); assert.equal(indicator.hidden, true); assert.equal(ui.root.getAttribute('aria-busy'), 'false');
+});
 
 function pointer(window, canvas, type, x, y = 100, id = 1) {
   const event = new window.MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true });
@@ -933,7 +984,7 @@ test('comparison header and chart information follow selected stock prices acros
   assert.equal($('[data-comparison-info-change]').textContent, '+4.76%');
   assert.equal($('[data-comparison-name]').textContent, '股票乙');
   assert.equal($('[data-comparison-price]').textContent, '22.00');
-  assert.equal($('#stock-comparison .view-switch').parentElement.className, 'view-switch-mount');
+  assert.equal($('.view-switch').parentElement.id, 'workbench-navigation');
   assert.equal($('#chart-information').hidden, false); assert.equal($('#tool-tab-information').disabled, false);
   assert.equal($('.stock-view'), anchor); assert.equal($('.stock-view').stockData.key, '000001');
   $('[data-comparison-period="day"]').click();

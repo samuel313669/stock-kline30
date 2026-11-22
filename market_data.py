@@ -236,8 +236,12 @@ class MarketData:
                 cached = {}
             raw_factors = cached.get("factors")
             factors = {day: value for day, value in raw_factors.items() if valid_factor(day, value)} if isinstance(raw_factors, dict) else {}
-            valid = (isinstance(raw_factors, dict) and len(factors) == len(raw_factors)
-                     and set(dates) <= factors.keys())
+            required_dates = set(dates)
+            missing_dates = required_dates - factors.keys()
+            if fill_missing and not required_dates:
+                return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+            valid = (isinstance(raw_factors, dict) and not missing_dates
+                     and (fill_missing or len(factors) == len(raw_factors)))
             # Old files used fetchedAt for the evening update. Backfills have
             # their own timestamps and must not consume that daily update.
             evening_stamp = cached.get("eveningFetchedAt", cached.get("fetchedAt"))
@@ -277,9 +281,13 @@ class MarketData:
             else:
                 try:
                     import tushare as ts
-                    # Include the prior-year close used by the first daily return.
-                    start_date = min([f"{year}-01-01", *dates, *factors])
-                    end_date = clock.date().isoformat()
+                    # Backfills need only the missing endpoints/range. Required
+                    # prior-year closes are already included by each caller.
+                    # The separate evening update still refreshes cached history.
+                    start_date = min(missing_dates) if backfill else min([f"{year}-01-01", *required_dates, *factors])
+                    end_date = min(max(missing_dates), clock.date().isoformat()) if backfill else clock.date().isoformat()
+                    if start_date > end_date:
+                        raise DataError("所需复权因子日期尚未到期，不能补齐。")
                     client = ts.pro_api(token, timeout=20)
                     downloaded = {}
                     while True:
@@ -293,7 +301,7 @@ class MarketData:
                             day, value = str(row["trade_date"]), row["adj_factor"]
                             date = f"{day[:4]}-{day[4:6]}-{day[6:]}"
                             if (row.get("ts_code") != code or not re.fullmatch(r"\d{8}", day)
-                                    or not valid_factor(date, value) or date > end_date
+                                    or not valid_factor(date, value) or not start_date <= date <= end_date
                                     or (date in downloaded and downloaded[date] != value)):
                                 raise DataError("Tushare 返回了无效的复权因子。")
                             downloaded[date] = float(value)
@@ -303,12 +311,15 @@ class MarketData:
                         # A capped response omits older records. Move the upper
                         # bound strictly backwards, independent of response order.
                         end_date = (dt.date.fromisoformat(min(page_dates)) - dt.timedelta(days=1)).isoformat()
-                    missing = sorted(set(dates) - downloaded.keys())
+                    missing = sorted((missing_dates if backfill else required_dates) - downloaded.keys())
                     if missing:
                         sample = "、".join(missing[:3])
                         raise DataError(f"Tushare 返回的复权因子未覆盖全部行情日期：{code} 缺少 {len(missing)} 个交易日（{sample}"
                                         + ("等" if len(missing) > 3 else "") + "）；可切换不复权查看。")
-                    factors = {**factors, **downloaded}
+                    # Filling gaps must not replace already valid cached values.
+                    # Evening updates retain their existing replacement behavior.
+                    factors = {**factors, **{day: value for day, value in downloaded.items()
+                                            if not backfill or day in missing_dates}}
                     stamp = local_time(as_of or now()).isoformat(timespec="seconds")
                     payload.update(fetchedAt=stamp, fetchedDate=stamp[:10], factors=factors)
                     payload.pop("backfillFailedAt", None)
@@ -491,9 +502,9 @@ class MarketData:
         return adjust_bars(bars, factors, adjustment), {**factor_meta, "factorAnchorDate": bars[-1][0]}
 
     def _signal_context(self, stock, bars, year, adjustment, *, daily=None, factors=None, fill_missing=False):
-        """Completed daily returns before each signal; auxiliary failures keep candles usable."""
+        """Daily returns around signals; auxiliary failures keep candles usable."""
         if not bars:
-            return {"dates": [], "priorFiveReturns": {}}
+            return {"dates": [], "priorFiveReturns": {}, "forwardReturns": {}}
         signal_dates = {bar[0] for bar in bars}
         issue = None
         if daily is None:
@@ -503,8 +514,7 @@ class MarketData:
                 daily = []
                 issue = redact(str(exc)) if isinstance(exc, DataError) else "缺少通达信个股日线，无法计算前5日累计涨跌幅。"
         # Six earlier closes are needed: five completed returns plus their baseline.
-        start, last = min(signal_dates), max(signal_dates)
-        daily = [row for row in daily if row["date"] <= last]
+        start = min(signal_dates)
         first = next((i for i, row in enumerate(daily) if row["date"] >= start), len(daily))
         daily = daily[max(0, first - 6):]
         dates = sorted(signal_dates | {row["date"] for row in daily})
@@ -513,6 +523,29 @@ class MarketData:
         pairs = {day: (dates[positions[day] - 6], dates[positions[day] - 1])
                  for day in signal_dates if positions[day] >= 6}
         needed = {date for pair in pairs.values() for date in pair if date in closes}
+        # Use the common calendar so a suspended target session stays missing instead of
+        # silently moving the endpoint to the stock's next observed close.
+        horizons = (1, 3, 5, 10, 20)
+        calendar_issue = None
+        try:
+            from comparison_baseline_stats import calendar_dates
+            clock = now()
+            cutoff = clock.date() - dt.timedelta(days=clock.hour < 15)
+            calendar = calendar_dates(self.home / "vipdoc/sh/lday/sh000001.day", cutoff)
+        except (OSError, DataError):
+            calendar = []
+            calendar_issue = "缺少或无法读取共同已收盘交易日历。"
+        calendar_positions = {day: i for i, day in enumerate(calendar)}
+        forward = {}
+        for day in sorted(signal_dates):
+            position = calendar_positions.get(day)
+            forward[day] = {}
+            for days in horizons:
+                target = calendar[position + days] if position is not None and position + days < len(calendar) else None
+                forward[day][str(days)] = {"days": days, "targetDate": target, "returnPct": None,
+                                          "reason": calendar_issue}
+                if target is not None:
+                    needed.update(date for date in (day, target) if date in closes)
         factors = dict(factors or {})
         factor_issue = None
         if adjustment != "none" and any(not valid_factor(day, factors.get(day)) for day in needed):
@@ -541,7 +574,26 @@ class MarketData:
                 if not math.isfinite(value):
                     value, reason = None, "前5日累计涨跌幅计算结果无效。"
             returns[day] = {"returnPct": value, "reason": reason}
-        return {"dates": dates, "priorFiveReturns": returns}
+            for item in forward[day].values():
+                target = item["targetDate"]
+                reason = issue or item["reason"]
+                if not reason and day not in calendar_positions:
+                    reason = "信号日期尚未收盘或不在共同交易日历中。"
+                elif not reason and target is None:
+                    reason = f"后{item['days']}个交易日尚未到期或共同交易日历不足。"
+                elif not reason and any(date not in closes for date in (day, target)):
+                    reason = "信号当日或目标交易日收盘缺失／停牌，不顺延端点。"
+                elif not reason and adjustment != "none" and any(not valid_factor(date, factors.get(date)) for date in (day, target)):
+                    reason = "后续区间涨跌幅所需复权因子缺失。" + (factor_issue or "")
+                if not reason:
+                    before, after = (closes[date] * (factors[date] if adjustment != "none" else 1) for date in (day, target))
+                    value = (after / before - 1) * 100
+                    if math.isfinite(value):
+                        item["returnPct"] = value
+                    else:
+                        reason = "后续区间涨跌幅计算结果无效。"
+                item["reason"] = reason
+        return {"dates": dates, "priorFiveReturns": returns, "forwardReturns": forward}
 
     def _daily_stock(self, stock, year, adjustment, refresh, period, meta, *, fill_missing=False, history_days=480):
         try:

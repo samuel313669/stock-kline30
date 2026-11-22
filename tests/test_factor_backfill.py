@@ -81,17 +81,17 @@ class FactorBackfillTests(BackfillFixture):
         self.assertEqual(self.factors(self.new_provider(), dates=set(dates), refresh=True)[0], result)
         self.assertEqual(self.fetch.call_count, 3)
 
-    def test_exact_page_limit_and_empty_tail_preserve_older_cached_factors(self):
+    def test_exact_page_limit_stops_at_missing_start_and_preserves_older_cache(self):
         self.seed({'1990-01-02': 2.})
         records = [{'ts_code': self.code, 'trade_date': (self.clock.date() - dt.timedelta(days=i)).strftime('%Y%m%d'),
                     'adj_factor': 4.} for i in range(FACTOR_PAGE_SIZE)]
         self.fetch.side_effect = [types.SimpleNamespace(to_dict=lambda _: records),
                                  types.SimpleNamespace(to_dict=lambda _: [])]
-        result, _ = self.factors()
+        result, _ = self.factors(dates={f"{row['trade_date'][:4]}-{row['trade_date'][4:6]}-{row['trade_date'][6:]}" for row in records})
         self.assertEqual(len(result), FACTOR_PAGE_SIZE + 1)
         self.assertEqual(result['1990-01-02'], 2.)
         self.assertEqual(result[self.day], 4.)
-        self.assertEqual(self.fetch.call_count, 2)
+        self.assertEqual(self.fetch.call_count, 1)
 
     def test_later_page_failure_keeps_cache_atomic_and_failure_cooldown(self):
         self.seed({'2024-12-31': 1.})
@@ -128,7 +128,8 @@ class FactorBackfillTests(BackfillFixture):
         result, meta = self.factors()
         self.assertEqual(result, {self.day: 4.})
         self.assertFalse(meta['factorCache'])
-        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20260101')
+        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20260106')
+        self.assertEqual(self.fetch.call_args.kwargs['end_date'], '20260106')
         self.assertTrue(self.factors(refresh=True)[1]['factorCache'])
         self.assertTrue(self.factors(self.new_provider())[1]['factorCache'])
         self.assertEqual(self.fetch.call_count, 1)
@@ -158,7 +159,7 @@ class FactorBackfillTests(BackfillFixture):
                    '2025-12-28': -1., '2025-12-27': float('inf'), '2025-12-26': 10 ** 1000})
         result, _ = self.factors()
         self.assertEqual(result, {'2024-12-31': 1., self.day: 4.})
-        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20241231')
+        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20260106')
         self.assertEqual(self.payload()['factors'], result)
 
     def test_failed_backfill_cools_down_survives_restart_and_retries_at_five_minutes(self):
@@ -244,10 +245,69 @@ class FactorBackfillTests(BackfillFixture):
 
     def test_incomplete_response_keeps_history_and_cannot_satisfy_required_dates(self):
         self.seed({'2024-12-31': 1., self.day: 2.})
+        self.records = []
         with self.assertRaisesRegex(DataError, '未覆盖全部行情日期：600900.SH 缺少 1 个交易日（2025-12-31）'):
             self.factors(dates={self.day, '2025-12-31'})
         self.assertEqual(self.payload()['factors'], {'2024-12-31': 1., self.day: 2.})
         self.assertNotIn('attemptedAt', self.payload())
+
+    def test_one_missing_date_never_redownloads_existing_history(self):
+        self.seed({'1990-01-02': 1., '2025-12-31': 2.})
+        result, _ = self.factors(dates={'1990-01-02', '2025-12-31', self.day})
+        self.assertEqual(result, {'1990-01-02': 1., '2025-12-31': 2., self.day: 4.})
+        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20260106')
+        self.assertEqual(self.fetch.call_args.kwargs['end_date'], '20260106')
+        self.factors(self.new_provider(), dates=set(result), refresh=True)
+        self.assertEqual(self.fetch.call_count, 1)
+
+    def test_internal_gaps_use_their_bounds_and_preserve_valid_values_inside(self):
+        self.seed({'1990-01-02': 1., '2026-01-05': 2.})
+        self.records = [dict(ts_code=self.code, trade_date=day, adj_factor=value)
+                        for day, value in (('20260102', 3.), ('20260105', 99.), ('20260106', 4.))]
+        result, _ = self.factors(dates={'2026-01-02', '2026-01-05', self.day})
+        self.assertEqual(result, {'1990-01-02': 1., '2026-01-02': 3., '2026-01-05': 2., self.day: 4.})
+        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20260102')
+        self.assertEqual(self.fetch.call_args.kwargs['end_date'], '20260106')
+        self.assertNotIn('attemptedAt', self.payload())
+        self.assertEqual(self.payload()['eveningFetchedAt'], '2026-01-05T18:00:00+08:00')
+
+    def test_extending_history_only_fetches_the_missing_older_endpoint(self):
+        self.seed({self.day: 4.})
+        self.records = [dict(ts_code=self.code, trade_date='20251231', adj_factor=2.)]
+        result, _ = self.factors(dates={'2025-12-31', self.day})
+        self.assertEqual(result, {'2025-12-31': 2., self.day: 4.})
+        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20251231')
+        self.assertEqual(self.fetch.call_args.kwargs['end_date'], '20251231')
+
+    def test_unrelated_corrupt_entries_do_not_force_an_unneeded_backfill(self):
+        self.seed({self.day: 2., 'bad': float('nan')})
+        result, meta = self.factors()
+        self.assertEqual(result, {self.day: 2.})
+        self.assertTrue(meta['factorCache'])
+        self.fetch.assert_not_called()
+
+    def test_no_required_dates_never_fetch_or_create_cache_even_after_18(self):
+        for hour in (16, 18):
+            result, meta = self.provider.factors(self.code, 2026, set(), as_of=self.clock.replace(hour=hour), fill_missing=True)
+            self.assertEqual(result, {})
+            self.assertTrue(meta['factorCache'])
+        self.fetch.assert_not_called()
+        self.assertFalse(self.cache.exists())
+
+    def test_out_of_requested_range_response_does_not_pollute_the_cache(self):
+        self.seed({'1990-01-02': 1.})
+        self.records = [dict(ts_code=self.code, trade_date='19900102', adj_factor=99.), *self.records]
+        with self.assertRaisesRegex(DataError, '无效的复权因子'):
+            self.factors()
+        self.assertEqual(self.payload()['factors'], {'1990-01-02': 1.})
+
+    def test_future_missing_date_cannot_download_or_publish_future_factors(self):
+        self.seed({self.day: 2.})
+        self.records = [dict(ts_code=self.code, trade_date='20260107', adj_factor=4.)]
+        with self.assertRaisesRegex(DataError, '尚未到期'):
+            self.factors(dates={'2026-01-07'})
+        self.fetch.assert_not_called()
+        self.assertEqual(self.payload()['factors'], {self.day: 2.})
 
     def test_backfill_and_evening_update_have_separate_records_and_keep_history(self):
         self.seed({'2024-12-31': 1.})
@@ -374,6 +434,8 @@ class StockBackfillTests(BackfillFixture):
         self.all_records = [{'ts_code': self.code, 'trade_date': day.replace('-', ''), 'adj_factor': value}
                             for day, value in (('2024-12-31', 1.), ('2025-12-31', 2.), ('2026-01-05', 2.), (self.day, 4.))]
         self.records = self.all_records
+        self.fetch.side_effect = lambda **kwargs: types.SimpleNamespace(to_dict=lambda _: [row for row in self.records
+            if kwargs['start_date'] <= row['trade_date'] <= kwargs['end_date']])
 
     def stock_data(self, **kwargs):
         return self.provider.stock('600900', fill_missing=True, **kwargs)
@@ -396,8 +458,7 @@ class StockBackfillTests(BackfillFixture):
                     if period in ('day', 'week', 'month'):
                         self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20241231')
                     else:
-                        expected_start = '20260101' if period.isdigit() else '20251231'
-                        self.assertEqual(self.fetch.call_args.kwargs['start_date'], expected_start)
+                        self.assertEqual(self.fetch.call_args.kwargs['start_date'], '20260105')
 
     def test_week_and_month_charts_use_complete_paged_history_and_adjusted_baselines(self):
         def download(**kwargs):

@@ -94,3 +94,39 @@ class SignalContextTests(unittest.TestCase):
         self.assertEqual(len(value["bars"]), 2)
         self.assertIsNone(value["signalContext"]["priorFiveReturns"][self.dates[-1]]["returnPct"])
         self.assertIn("无效价格", value["signalContext"]["priorFiveReturns"][self.dates[-1]]["reason"])
+
+    def test_forward_returns_use_common_trading_dates_without_shifting_suspended_endpoints(self):
+        calendar = sorted([*self.dates, "2026-01-07"])
+        (self.daily_path.parent / "sh000001.day").write_bytes(b"".join(daily(day, 300000) for day in calendar))
+        value = self.provider.stock("600900", adjustment="none", period="day")
+        forward = value["signalContext"]["forwardReturns"]
+        first = forward["2026-01-05"]
+        self.assertEqual(first["1"]["targetDate"], "2026-01-06")
+        self.assertAlmostEqual(first["1"]["returnPct"], (1700 / 1600 - 1) * 100)
+        self.assertEqual(first["3"]["targetDate"], "2026-01-08")
+        self.assertAlmostEqual(first["3"]["returnPct"], (1800 / 1600 - 1) * 100)
+        suspended = forward["2026-01-06"]["1"]
+        self.assertEqual(suspended["targetDate"], "2026-01-07")
+        self.assertIsNone(suspended["returnPct"])
+        self.assertIn("不顺延", suspended["reason"])
+        self.assertIsNone(first["5"]["returnPct"])
+        self.assertIn("未到期", first["5"]["reason"])
+
+    def test_all_five_forward_horizons_use_adjusted_endpoint_ratios_and_full_daily_history(self):
+        calendar = [(dt.date(2025, 12, 1) + dt.timedelta(days=i)).isoformat() for i in range(40)
+                    if (dt.date(2025, 12, 1) + dt.timedelta(days=i)).weekday() < 5]
+        (self.daily_path.parent / "sh000001.day").write_bytes(b"".join(daily(day, 300000) for day in calendar))
+        rows = [{"date": day, "close": 1000 + i * 25} for i, day in enumerate(calendar)]
+        factors = {day: 1 if i < 3 else 2 for i, day in enumerate(calendar)}
+        value = self.provider._signal_context(self.stock, [[calendar[1], "15:00"]], 2026, "qfq", daily=rows, factors=factors)
+        for days in (1, 3, 5, 10, 20):
+            item = value["forwardReturns"][calendar[1]][str(days)]
+            self.assertEqual(item["targetDate"], calendar[1 + days])
+            expected = ((1000 + (1 + days) * 25) * factors[calendar[1 + days]] / 1025 - 1) * 100
+            self.assertAlmostEqual(item["returnPct"], expected)
+            self.assertIsNone(item["reason"])
+        factors.pop(calendar[4])
+        with patch.object(self.provider, "factors", side_effect=DataError("因子不足")):
+            missing = self.provider._signal_context(self.stock, [[calendar[1], "15:00"]], 2026, "qfq", daily=rows, factors=factors)
+        self.assertIsNone(missing["forwardReturns"][calendar[1]]["3"]["returnPct"])
+        self.assertIn("复权因子缺失", missing["forwardReturns"][calendar[1]]["3"]["reason"])

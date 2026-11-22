@@ -3,15 +3,20 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import copy
 import datetime as dt
 from decimal import Decimal
 import json
+import logging
 import math
+from pathlib import Path
 import threading
+import time
 import uuid
 
 from comparison_baseline_stats import calendar_dates
+from comparison_inputs import ComparisonInputCache, LoadedComparisonInput
 from comparison_filter import daily_records, period_start
 from factor_cache import historical_factor_fingerprints
 from list_breadth import PriceRanges, price_chart_rows
@@ -23,6 +28,7 @@ from stock_comparison import StockComparison
 ALGORITHM_VERSION = 3
 DEFAULT_BINS = {"change": [-10, -5, -3, 0, 3, 5, 10], "amplitude": [3, 5, 7, 10, 15]}
 DEFAULT_THRESHOLDS = {"change": {"greater": 5, "less": -5}, "amplitude": {"greater": 7, "less": 7}}
+DISTRIBUTION_WORKERS = 4
 
 
 def finite(value):
@@ -344,23 +350,33 @@ class ComparisonStats:
             owner.provider.home, clock=owner.clock, industry=owner.industry_indices, provider=owner.provider))
         self.snapshots = OrderedDict()
         self.build_lock = threading.Lock()
+        self.input_cache = ComparisonInputCache()
+        self.timings = OrderedDict()
 
-    def dependencies(self, config, catalog, clock):
-        from indicator_stats import digest
+    def dependency_state(self, config, catalog, clock):
         paths = [self.manager._path(stock) for stock in catalog.values() if not stock.get("synthetic")]
         if config["basePeriod"].isdigit():
             paths.extend(self.manager._path(stock, "fzline", "lc5") for stock in catalog.values() if not stock.get("synthetic"))
         paths.append(config["calendarPath"])
         codes = [stock["code"] for stock in catalog.values() if not stock.get("instrumentType")]
         factors = historical_factor_fingerprints(getattr(self.owner.provider, "cache_dir", self.owner.path.parent / "factors"), codes)
-        synthetic = []
+        synthetic = {}
         if any(stock.get("synthetic") for stock in catalog.values()):
-            reader = self.manager.boards.synthetic_reader()
             for stock in catalog.values():
                 if stock.get("synthetic"):
-                    spec, groups = reader._config({"industryIds": ["industry:" + stock["key"].rsplit("-", 1)[1]], "baselineDate": stock.get("baselineDate")})
-                    synthetic.append(reader._dependencies(spec, groups)[0])
-        return digest([ALGORITHM_VERSION, file_fingerprints(paths), factors, synthetic, clock.date().isoformat(), clock.hour < 15, clock.hour >= 18])
+                    synthetic[stock["key"]] = self.synthetic_dependency(stock)
+        return dict(prices=file_fingerprints(paths), factors=factors, synthetic=synthetic,
+                    clock=(clock.date().isoformat(), clock.hour < 15, clock.hour >= 18))
+
+    def synthetic_dependency(self, stock):
+        reader = self.manager.boards.synthetic_reader()
+        spec, groups = reader._config({"industryIds": ["industry:" + stock["key"].rsplit("-", 1)[1]],
+                                       "baselineDate": stock.get("baselineDate")})
+        return reader._dependencies(spec, groups)[0]
+
+    def dependencies(self, config, catalog, clock, state=None):
+        from indicator_stats import digest
+        return digest([ALGORITHM_VERSION, state if state is not None else self.dependency_state(config, catalog, clock)])
 
     def price_files(self, config, catalog):
         paths = [config["calendarPath"]]
@@ -439,7 +455,8 @@ class ComparisonStats:
         from indicator_stats import digest
         config, catalog, calendar, clock = self.prepare(payload)
         identity = digest([str(self.owner.provider.home.resolve()), config, ALGORITHM_VERSION])
-        signature = self.dependencies(config, catalog, clock)
+        sources = self.dependency_state(config, catalog, clock)
+        signature = self.dependencies(config, catalog, clock, sources)
         owner = self.owner
         with owner.lock:
             old = owner.jobs.get(owner.latest.get(identity))
@@ -456,7 +473,8 @@ class ComparisonStats:
             worker.start()
         return owner.status(job_id)
 
-    def load(self, stock, config, calendar, clock, refresh):
+    @staticmethod
+    def load_range(config):
         records_analysis = config["analysis"] == "records"
         stamps = config["stamps"] if config["analysis"] == "transition" else config["timeline"] if records_analysis else config["timeline"] + [at for values in config["baselines"].values() for at in values if at]
         first, last = min(stamps), max(stamps)
@@ -467,8 +485,56 @@ class ComparisonStats:
         if config["period"] == "cycle":
             since = min(since, dt.date.fromisoformat(config["cycleRanges"][0].get("labelStart", config["cycleRanges"][0]["start"])[:10]) - dt.timedelta(days=70))
         end = dt.date.fromisoformat(last[:10]) - dt.timedelta(days=last[11:] < "15:00")
+        return dict(stamps=stamps, since=since, last=last, end=end,
+                    endpointDays={at[:10] for at in stamps})
+
+    def distribution_context(self, job_id, config, catalog, calendar, clock, sources):
+        from indicator_stats import digest
+        files = {}
+        directory = getattr(self.owner.provider, "cache_dir", self.owner.path.parent / "factors")
+        for path, fingerprint in sources["factors"].items():
+            files.setdefault(Path(path).name.split("-", 1)[0], {})[path] = fingerprint
+        for stock in catalog.values():
+            if not stock.get("instrumentType"):
+                path = str(directory / f"{stock['code']}-{clock.year}.json")
+                files.setdefault(stock["code"], {}).setdefault(path, None)
+        scope = self.load_range(config)
+        instrument_key = digest([scope["since"].isoformat(), scope["last"], config["basePeriod"],
+            config.get("cycleRanges"), config["metric"] == "amplitude" and config["amplitudeAlgorithm"] != "span",
+            sorted(scope["endpointDays"]) if config["metric"] == "change" else "all"])
+        input_calendar = calendar[bisect_left(calendar, scope["since"].isoformat()):bisect_right(calendar, scope["last"][:10])]
+        return dict(**scope, sources=sources, factorFiles=files, instrumentKey=instrument_key, inputCalendar=input_calendar,
+                    common=digest([calendar, sources["prices"].get(config["calendarPath"]), sources["clock"]]),
+                    jobId=job_id, activeFactors=0)
+
+    def input_identity(self, stock, config, context, factors=None, synthetic=None):
+        from indicator_stats import digest
+        minute = config["basePeriod"].isdigit()
+        adjust = "none" if stock.get("instrumentType") else config["adjust"]
+        paths = [] if stock.get("synthetic") else [str(self.manager._path(stock))]
+        if minute and paths:
+            paths.append(str(self.manager._path(stock, "fzline", "lc5")))
+        signature = digest([context["common"], {path: context["sources"]["prices"].get(path) for path in paths},
+            context["factorFiles"].get(stock["code"], {}) if factors is None else factors,
+            context["sources"]["synthetic"].get(stock["key"]) if synthetic is None else synthetic])
+        return (stock["key"], stock["code"], adjust, minute, stock.get("baselineDate")), signature
+
+    def loading_phase(self, context, delta):
+        with self.owner.lock:
+            if self.owner.jobs[context["jobId"]]["status"] == "cancelled":
+                return
+            context["activeFactors"] += delta
+            self.owner._progress(context["jobId"], phase="准备复权因子" if context["activeFactors"] else "准备对比行情")
+
+    def load(self, stock, config, calendar, clock, refresh, prepared=None):
+        records_analysis = config["analysis"] == "records"
+        scope = prepared if prepared is not None else self.load_range(config)
+        since, last, end = (scope[key] for key in ("since", "last", "end"))
         base = config["basePeriod"]
-        if stock.get("synthetic"):
+        saved = prepared.get("saved") if prepared else None
+        if saved is not None:
+            daily = [row for row in saved["daily"] if since.isoformat() <= row[0] <= end.isoformat()]
+        elif stock.get("synthetic"):
             if base.isdigit():
                 raise DataError("合成指数不支持分钟统计。")
             _, records, _, _ = self.manager.boards.synthetic_reader().read(stock["key"], stock.get("baselineDate"), refresh=refresh, end=end.isoformat())
@@ -483,32 +549,48 @@ class ComparisonStats:
             daily = [[day, "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row.get("volume")] for day, row in records.items() if row]
         rows = daily
         if base.isdigit():
-            rows = []
-            path = self.manager._path(stock, "fzline", "lc5")
-            before = file_fingerprints([path])
-            for year in ([None] if records_analysis else range(since.year, int(last[:4]) + 1)):
-                rows.extend(read_minute_bars(path, year, min(clock, dt.datetime.fromisoformat(last).replace(tzinfo=TZ)), minutes=5, start_date=since)[0])
-            if before != file_fingerprints([path]):
-                raise DataError("分钟行情读取期间更新，请刷新统计。")
+            if saved is not None:
+                rows = [row for row in saved["rows"] if row[0] >= since.isoformat() and row[0] + " " + row[1] <= last]
+            else:
+                rows = []
+                path = self.manager._path(stock, "fzline", "lc5")
+                before = file_fingerprints([path])
+                for year in ([None] if records_analysis else range(since.year, int(last[:4]) + 1)):
+                    rows.extend(read_minute_bars(path, year, min(clock, dt.datetime.fromisoformat(last).replace(tzinfo=TZ)), minutes=5, start_date=since)[0])
+                if before != file_fingerprints([path]):
+                    raise DataError("分钟行情读取期间更新，请刷新统计。")
         adjust = "none" if stock.get("instrumentType") else config["adjust"]
         factors = {}
+        cacheable = True
         if adjust != "none":
             needed = {row[0] for row in rows + daily}
             if config["metric"] == "change" and not records_analysis:
-                needed &= {at[:10] for at in stamps}
+                needed &= scope["endpointDays"]
+            factor_started = time.perf_counter()
+            if prepared is not None:
+                self.owner._check(prepared["jobId"])
+                self.loading_phase(prepared["shared"], 1)
             try:
-                factors = self.owner.provider.factors(stock["code"], clock.year, needed, refresh, as_of=clock, fill_missing=True)[0]
+                if saved is not None and all(valid_factor(day, saved["factors"].get(day)) for day in needed):
+                    factors = saved["factors"]
+                else:
+                    factors = self.owner.provider.factors(stock["code"], clock.year, needed, refresh, as_of=clock, fill_missing=True)[0]
+                cacheable = all(valid_factor(day, factors.get(day)) for day in needed)
             except (DataError, OSError):
+                cacheable = False
                 # Partial factor coverage must not invalidate independently valid endpoints.
-                files = historical_factor_fingerprints(getattr(self.owner.provider, "cache_dir", self.owner.path.parent / "factors"), [stock["code"]])
+                files = prepared["factorFiles"].get(stock["code"], {}) if prepared else historical_factor_fingerprints(getattr(self.owner.provider, "cache_dir", self.owner.path.parent / "factors"), [stock["code"]])
                 for path in sorted(files, key=lambda name: files[name][1] if files[name] else 0):
                     try:
-                        from pathlib import Path
                         cached = json.loads(Path(path).read_text(encoding="utf-8"))
                         if cached.get("source") == "Tushare" and cached.get("code") == stock["code"]:
                             factors.update({day: value for day, value in cached.get("factors", {}).items() if day in needed and valid_factor(day, value)})
                     except (OSError, ValueError, TypeError, AttributeError):
                         pass
+            finally:
+                if prepared is not None:
+                    prepared["factorSeconds"] = time.perf_counter() - factor_started
+                    self.loading_phase(prepared["shared"], -1)
         if records_analysis:
             # A fallback reference calendar can be shorter than this object's
             # history. Retain observed older candles rather than truncating N.
@@ -516,8 +598,25 @@ class ComparisonStats:
             spans = config["recordSpans"] if config["period"] == "cycle" or history_calendar == calendar else record_spans(config, history_calendar)
             return RecordInstrument(rows, factors, adjust, history_calendar, base.isdigit(), spans)
         period = base if config["period"] != "cycle" else ("5" if base.isdigit() else "day")
-        return Instrument(rows, daily, factors, adjust, calendar, period, config.get("cycleRanges"),
-                          single=config["metric"] == "amplitude" and config["amplitudeAlgorithm"] != "span")
+        instrument_calendar = prepared["inputCalendar"] if prepared is not None else calendar
+        instrument = Instrument(rows, daily, factors, adjust, instrument_calendar, period, config.get("cycleRanges"),
+                                single=config["metric"] == "amplitude" and config["amplitudeAlgorithm"] != "span")
+        if prepared is not None:
+            synthetic = self.synthetic_dependency(stock) if stock.get("synthetic") else None
+            factor_files = {}
+            for path in prepared["factorFiles"].get(stock["code"], {}):
+                try:
+                    stat = Path(path).stat()
+                    factor_files[path] = [stat.st_size, stat.st_mtime_ns]
+                except FileNotFoundError:
+                    factor_files[path] = None
+            retained_dates = {row[0] for row in rows + daily}
+            retained_factors = {day: factors[day] for day in retained_dates if day in factors}
+            prepared["loaded"] = dict(rows=rows, daily=daily, factors=retained_factors, since=since, last=last,
+                signature=self.input_identity(stock, config, prepared, factor_files, synthetic)[1], instruments={}) if cacheable else None
+            prepared["loadedFactorFiles"] = factor_files
+            prepared["loadedSynthetic"] = synthetic
+        return instrument
 
     def build(self, job_id, config, catalog, calendar, clock, refresh):
         from indicator_stats import Cancelled
@@ -526,16 +625,31 @@ class ComparisonStats:
             with self.build_lock:
                 owner._check(job_id)
                 prices = self.price_files(config, catalog)
-                owner._progress(job_id, status="running", phase={"transition": "计算0轴前后概率", "records": "计算新高新低"}.get(config["analysis"], "计算对比对象分布"))
+                if refresh:
+                    self.input_cache.invalidate(set(config["codes"]))
+                with owner.lock:
+                    owner._check(job_id)
+                    owner._progress(job_id, status="running", phase={"transition": "计算0轴前后概率", "records": "计算新高新低"}.get(config["analysis"], "计算对比对象分布"))
                 if config["analysis"] == "transition":
                     result = self.build_transition(job_id, config, catalog, calendar, clock, refresh)
                 elif config["analysis"] == "records":
                     result = self.build_records(job_id, config, catalog, calendar, clock, refresh)
                 else:
-                    result = self.build_distribution(job_id, config, catalog, calendar, clock, refresh)
-                signature = self.dependencies(config, catalog, clock)
+                    # A queued job must validate inputs again after the previous
+                    # build (which may have backfilled factors) has drained.
+                    sources = self.dependency_state(config, catalog, clock)
+                    context = self.distribution_context(job_id, config, catalog, calendar, clock,
+                        sources)
+                    result = self.build_distribution(job_id, config, catalog, calendar, clock, refresh, context)
+                final_sources = self.dependency_state(config, catalog, clock)
+                signature = self.dependencies(config, catalog, clock, final_sources)
                 if prices != self.price_files(config, catalog):
                     raise DataError("行情或共同日历在统计期间更新，请刷新重试。")
+                if config["analysis"] == "distribution":
+                    expected_factors = {path: value for files in context["factorFiles"].values()
+                                        for path, value in files.items() if value is not None}
+                    if final_sources["factors"] != expected_factors or final_sources["synthetic"] != sources["synthetic"]:
+                        raise DataError("复权因子或合成指数依赖在统计期间更新，请刷新重试。")
                 with owner.lock:
                     owner._check(job_id)
                     self.snapshots[job_id] = {"result": result, "config": config, "signature": signature}
@@ -543,27 +657,69 @@ class ComparisonStats:
                         self.snapshots.popitem(last=False)
                     owner._progress(job_id, status="complete", phase="对比统计完成", version=job_id, sourceSignature=signature)
         except Cancelled:
-            pass
+            self.input_cache.invalidate(set(config["codes"]))
         except Exception as exc:
+            self.input_cache.invalidate(set(config["codes"]))
             with owner.lock:
                 if owner.jobs[job_id]["status"] != "cancelled":
                     owner._progress(job_id, status="failed", phase="对比统计失败", error=redact(str(exc)))
 
-    def build_distribution(self, job_id, config, catalog, calendar, clock, refresh):
+    def load_distribution(self, stock, config, calendar, clock, refresh, context):
+        self.owner._check(context["jobId"])
+        started = time.perf_counter()
+        key, signature = self.input_identity(stock, config, context)
+        saved = None if refresh else self.input_cache.get(key, signature)
+        covered = saved is not None and saved["since"] <= context["since"] and saved["last"] >= context["last"]
+        instrument_key = context["instrumentKey"]
+        if covered and instrument_key in saved["instruments"]:
+            return LoadedComparisonInput(key, saved["instruments"][instrument_key], "", None, True,
+                time.perf_counter() - started, 0., context["factorFiles"].get(stock["code"], {}),
+                context["sources"]["synthetic"].get(stock["key"]))
+        prepared = dict(context, shared=context, saved=saved if covered else None)
+        try:
+            instrument = self.load(stock, config, calendar, clock, refresh, prepared)
+            entry = prepared["loaded"]
+            if entry is not None:
+                if covered:
+                    # Keep the wider raw coverage; instruments use clipped input.
+                    retained_factors = {**saved["factors"], **entry["factors"]}
+                    entry = {**saved, "factors": retained_factors, "signature": entry["signature"],
+                             "instruments": dict(saved["instruments"]) if saved["signature"] == entry["signature"] and saved["factors"] == retained_factors else {}}
+                entry["instruments"][instrument_key] = instrument
+            error = ""
+        except (DataError, OSError) as exc:
+            instrument, error, entry = None, redact(str(exc)), None
+        factor_files = prepared.get("loadedFactorFiles")
+        if factor_files is None:
+            factor_files = {}
+            for path in context["factorFiles"].get(stock["code"], {}):
+                try:
+                    stat = Path(path).stat()
+                    factor_files[path] = [stat.st_size, stat.st_mtime_ns]
+                except FileNotFoundError:
+                    factor_files[path] = None
+        return LoadedComparisonInput(key, instrument, error, entry, covered, time.perf_counter() - started,
+            prepared.get("factorSeconds", 0.), factor_files, prepared.get("loadedSynthetic"))
+
+    def build_distribution(self, job_id, config, catalog, calendar, clock, refresh, context=None):
         owner = self.owner
+        if context is None:
+            context = self.distribution_context(job_id, config, catalog, calendar, clock,
+                self.dependency_state(config, catalog, clock))
         series = [{"at": at, "windows": [dict(window=n, baselineAt=baseline, eligible=0, missing=0, flat=0,
             direction=dict(up=0, down=0, flat=0), thresholds=dict(greater=0, less=0), bins=[0] * (len(config["bins"]) + 1), reasons={})
             for n, baseline in zip(config["windows"] or [None], config["baselines"][at])]} for at in config["timeline"]]
         bins = [Decimal(str(n)) for n in config["bins"]]
         thresholds = {key: Decimal(str(n)) for key, n in config["thresholds"].items()}
-        success = 0
-        for i, key in enumerate(config["codes"]):
+        success, processed, cached = 0, 0, 0
+        timing = dict(loadSeconds=0., factorSeconds=0., aggregateSeconds=0., cached=0)
+        started = time.perf_counter()
+        with owner.lock:
             owner._check(job_id)
+            owner._progress(job_id, phase="准备对比行情")
+
+        def aggregate(instrument, error):
             participated = False
-            try:
-                instrument, error = self.load(catalog[key], config, calendar, clock, refresh), ""
-            except (DataError, OSError) as exc:
-                instrument, error = None, redact(str(exc))
             for point in series:
                 owner._check(job_id)
                 for row in point["windows"]:
@@ -579,8 +735,57 @@ class ComparisonStats:
                     row["thresholds"]["greater"] += value > thresholds["greater"]
                     row["thresholds"]["less"] += value < thresholds["less"]
                     row["bins"][bisect_right(bins, value)] += 1
-            success += participated
-            owner._progress(job_id, processed=i + 1, success=success, excluded=i + 1 - success)
+            return participated
+
+        pending = {}
+        keys = iter(config["codes"])
+        pool = ThreadPoolExecutor(max_workers=DISTRIBUTION_WORKERS, thread_name_prefix="comparison-load")
+        try:
+            while True:
+                while len(pending) < DISTRIBUTION_WORKERS:
+                    with owner.lock:
+                        owner._check(job_id)
+                        key = next(keys, None)
+                        if key is None:
+                            break
+                        pending[pool.submit(self.load_distribution, catalog[key], config, calendar, clock, refresh, context)] = key
+                if not pending:
+                    break
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    stock = catalog[pending.pop(future)]
+                    owner._check(job_id)
+                    loaded = future.result()
+                    timing["loadSeconds"] += loaded.load_seconds
+                    timing["factorSeconds"] += loaded.factor_seconds
+                    aggregate_started = time.perf_counter()
+                    success += aggregate(loaded.instrument, loaded.error)
+                    timing["aggregateSeconds"] += time.perf_counter() - aggregate_started
+                    with owner.lock:
+                        owner._check(job_id)
+                        context["factorFiles"][stock["code"]] = loaded.factor_files
+                        if loaded.synthetic_signature is not None:
+                            context["sources"]["synthetic"][stock["key"]] = loaded.synthetic_signature
+                        if loaded.entry is not None:
+                            # Raw input reuse may have added a period index.
+                            self.input_cache.put(loaded.key, loaded.entry)
+                        processed += 1
+                        cached += loaded.cached
+                        owner._progress(job_id, processed=processed, success=success, excluded=processed - success,
+                            cached=cached, phase="准备复权因子" if context["activeFactors"] else "汇总对比分布")
+                    del loaded
+                del done, future
+        finally:
+            for future in pending:
+                future.cancel()
+            pool.shutdown(wait=True, cancel_futures=True)
+            timing.update(wallSeconds=time.perf_counter() - started, cached=cached)
+            self.timings[job_id] = timing
+            while len(self.timings) > 8:
+                self.timings.popitem(last=False)
+            logging.getLogger("kline30").info("comparison distribution job=%s workers=%d load=%.4fs factor_wait=%.4fs aggregate=%.4fs wall=%.4fs cached=%d/%d",
+                job_id, DISTRIBUTION_WORKERS, timing["loadSeconds"], timing["factorSeconds"], timing["aggregateSeconds"],
+                timing["wallSeconds"], cached, len(config["codes"]))
         for point in series:
             for row in point["windows"]:
                 row["rates"] = {field: ({key: count / row["eligible"] * 100 if row["eligible"] else None for key, count in row[field].items()}

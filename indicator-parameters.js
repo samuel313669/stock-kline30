@@ -12,7 +12,11 @@
     gmma: { label: "顾比 GMMA", fields: { short: field("短期周期（6组）", [3, 5, 8, 10, 12, 15], { count: 6 }), long: field("长期周期（6组）", [30, 35, 40, 45, 50, 60], { count: 6 }) } },
     bbi: { label: "BBI", fields: { periods: field("周期（4组）", [3, 6, 12, 24], { count: 4 }) } },
     boll: { label: "BOLL", fields: { period: field("周期", 20) } },
+    fearGreedAtr: { label: "恐贪 ATR", barPeriods: true, note: "恐慌线＝EMA−倍数×ATR，贪婪线＝EMA＋倍数×ATR（推荐初始方案）。周期按当前图表K线根数，不按日线时长换算；仅EMA跟随价格来源，ATR始终使用真实高低价和前收。参数为可修改初始值，未经优化。", fields: { period: field("EMA周期（根）", 20), atrPeriod: field("ATR周期（根）", 14), multiplier: numberField("ATR倍数", 2) } },
+    fearGreedBoll: { label: "恐贪布林", barPeriods: true, note: "恐慌线＝MA−倍数×总体标准差，贪婪线＝MA＋倍数×总体标准差。均线和标准差使用同一周期及价格来源；周期按当前图表K线根数，不按日线时长换算。参数为可修改初始值，未经优化。", fields: { period: field("MA及标准差周期（根）", 20), multiplier: numberField("标准差倍数", 2) } },
+    fearGreedPercent: { label: "恐贪百分比", barPeriods: true, note: "恐慌线＝EMA×（1−偏离幅度%），贪婪线＝EMA×（1＋偏离幅度%）。周期按当前图表K线根数，不按日线时长换算。参数为可修改初始值，未经优化。", fields: { period: field("EMA周期（根）", 20), percent: numberField("偏离幅度（%）", 10, 0, 1000) } },
     donchian: { label: "唐奇安 DC", fields: { period: field("周期", 20) } },
+    zigzag: { label: "ZigZag转向线", note: "按所选价格相对最近极值的反向变化确认转折；默认收盘价、5%。达到阈值时回补此前转折点，实线为已确认段，虚线为待确认末段；末段随新行情重绘，仅用于走势复盘。百分比不随K线周期换算。", fields: { deviation: numberField("转向幅度（%）", 5, .01, 99.99) } },
     macd: { label: "MACD", fields: { fast: field("快周期", 12), slow: field("慢周期", 26, { minimum: 2 }), signal: field("信号周期", 9) } },
     kdj: { label: "KDJ", fields: { period: field("RSV周期", 9), k: field("K平滑周期", 3), d: field("D平滑周期", 3) } },
     volume: { label: "成交量均线", fields: { periods: field("均量周期", [5, 10, 20], { maxItems: 4 }) } },
@@ -125,7 +129,7 @@
       if (override) { result[group] = { ...override }; continue; }
       const base = settings.dailyParameters[group];
       result[group] = Object.fromEntries(Object.entries(definition.fields).map(([key, info]) => {
-        const convert = n => info.type === "number" ? n : Math.max(info.minimum, Math.round(n * ratios[period]));
+        const convert = n => info.type === "number" || definition.barPeriods ? n : Math.max(info.minimum, Math.round(n * ratios[period]));
         return [key, Array.isArray(base[key]) ? base[key].map(convert) : convert(base[key])];
       }));
       if (["macd", "indexTrend", "frameTrend"].includes(group)) result[group].slow = Math.max(result[group].slow, result[group].fast + 1);
@@ -136,16 +140,27 @@
   function applyParameters(settings, period, groups) {
     if (!Object.hasOwn(ratios, period)) throw new Error("指标K线周期无效。");
     const validated = Object.fromEntries(Object.entries(groups).map(([group, value]) => [group, normalizeGroup(group, value, period === "day" ? 250 : 12000)]));
-    return period === "day" ? { ...settings, dailyParameters: { ...settings.dailyParameters, ...validated }, periodOverrides: {} }
-      : { ...settings, periodOverrides: { ...settings.periodOverrides, [period]: { ...settings.periodOverrides[period], ...validated } } };
+    if (period !== "day") return { ...settings, periodOverrides: { ...settings.periodOverrides, [period]: { ...settings.periodOverrides[period], ...validated } } };
+    // Bar-count channels keep independent timeframe overrides even when a daily
+    // duration baseline is edited. Existing duration-based groups still reset.
+    const resetConverted = Object.keys(validated).some(group => !definitions[group].barPeriods);
+    const periodOverrides = resetConverted ? Object.fromEntries(Object.entries(settings.periodOverrides).flatMap(([frame, groups]) => {
+      const retained = Object.fromEntries(Object.entries(groups).filter(([group]) => definitions[group].barPeriods));
+      return Object.keys(retained).length ? [[frame, retained]] : [];
+    })) : settings.periodOverrides;
+    return { ...settings, dailyParameters: { ...settings.dailyParameters, ...validated }, periodOverrides };
   }
-  function clearOverrides(settings, period) {
+  function clearOverrides(settings, period, groups = null) {
     const overrides = { ...settings.periodOverrides };
-    delete overrides[period];
+    if (groups) overrides[period] = Object.fromEntries(Object.entries(overrides[period] || {}).filter(([group]) => !groups.includes(group)));
+    if (!groups || !Object.keys(overrides[period]).length) delete overrides[period];
     return { ...settings, periodOverrides: overrides };
   }
-  const summary = (group, values) => Object.keys(definitions[group].fields).map(key => Array.isArray(values[key])
-    ? (group === "bbi" ? values[key] : [...new Set(values[key])]).join("/") : values[key]).join(" · ");
+  const summary = (group, values) => group === "fearGreedAtr" ? `EMA${values.period} ± ${values.multiplier}×ATR${values.atrPeriod}`
+    : group === "fearGreedBoll" ? `MA${values.period} ± ${values.multiplier}×标准差${values.period}`
+      : group === "fearGreedPercent" ? `EMA${values.period} ± ${values.percent}%`
+        : Object.keys(definitions[group].fields).map(key => Array.isArray(values[key])
+          ? (group === "bbi" ? values[key] : [...new Set(values[key])]).join("/") : values[key]).join(" · ");
   function name(kind, names, parameters) {
     const group = groupFor(kind);
     return names[kind] + (group ? " (" + summary(group, parameters[group]) + ")" : "");
@@ -156,6 +171,8 @@
   const roleNames = { price: "当前价格", price2: "第二条回归价格", high: "高价输入", low: "低价输入" };
   const priceRoles = Object.fromEntries(["sma", "ema", "wma", "hma", "dema", "tema", "gmma", "vwma", "bbi", "boll", "macd", "rsi", "roc", "mtm", "trix", "psy", "obv", "bias", "rangeReturn", "pullback", "squeeze", "indexTrend", "frameTrend", "selectedPrice", "color"].map(kind => [kind, { price: "close" }]));
   priceRoles.regression = { price: "close", price2: "close" };
+  priceRoles.zigzag = { price: "close" };
+  for (const kind of ["fearGreedAtr", "fearGreedBoll", "fearGreedPercent"]) priceRoles[kind] = { price: "close" };
   for (const kind of ["kdj", "wr", "atr", "dmi", "cci", "mfi", "cmf", "donchian", "supertrend", "chandelier", "stall"]) priceRoles[kind] = { price: "close", high: "high", low: "low" };
   priceRoles.recordHigh = { price: "high" }; priceRoles.recordLow = { price: "low" };
   const defaultPriceSources = () => ({ default: "original", overrides: {} });

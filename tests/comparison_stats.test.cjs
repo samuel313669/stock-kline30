@@ -15,15 +15,15 @@ function setup(t, override, initial) {
   const contexts = new WeakMap();
   window.HTMLCanvasElement.prototype.getContext = function () {
     if (!contexts.has(this)) {
-      const drawing = { fills: [], strokes: [], labels: [], arcs: [] };
+      const drawing = { fills: [], strokes: [], labels: [], arcs: [], paints: [] };
       let path = [];
       Object.assign(drawing, Object.fromEntries(['setTransform', 'save', 'clip', 'restore', 'setLineDash'].map(key => [key, () => {}])), {
-        clearRect() { drawing.fills = []; drawing.strokes = []; drawing.labels = []; drawing.arcs = []; },
+        clearRect() { drawing.fills = []; drawing.strokes = []; drawing.labels = []; drawing.arcs = []; drawing.paints = []; },
         beginPath() { path = []; }, rect(...args) { path.push(args); },
         moveTo(...args) { path.push(args); }, lineTo(...args) { path.push(args); },
         arc(...args) { drawing.arcs.push(args); path.push(args); },
-        fill() { drawing.fills.push({ color: drawing.fillStyle, path: [...path] }); },
-        stroke() { drawing.strokes.push({ color: drawing.strokeStyle, path: [...path], dash: [...(drawing.dash || [])] }); },
+        fill() { const paint = { color: drawing.fillStyle, path: [...path] }; drawing.fills.push(paint); drawing.paints.push({ kind: 'fill', ...paint }); },
+        stroke() { const paint = { color: drawing.strokeStyle, path: [...path], dash: [...(drawing.dash || [])] }; drawing.strokes.push(paint); drawing.paints.push({ kind: 'stroke', ...paint }); },
         setLineDash(dash) { drawing.dash = dash; },
         fillText(...args) { drawing.labels.push(args); }
       });
@@ -55,6 +55,35 @@ function setup(t, override, initial) {
   const resize = width => { root.getBoundingClientRect = () => ({ width }); resized(); };
   return { root, toggle, control, api, requests, state, change, changes, cursors, pans, window, drawing, resize, readout, opened };
 }
+
+test('statistics loading stays visible through preparation, real progress and result retrieval', async t => {
+  let params, createJob, query, poll;
+  const ui = setup(t, (path, options) => {
+    if (path.endsWith('/jobs')) { params = options.body; return new Promise(resolve => { createJob = resolve; }); }
+    if (path.endsWith('/loading')) return polls++ === 0
+      ? { id: 'loading', status: 'running', phase: '准备复权因子', processed: 1, total: 2, cached: 1 }
+      : { id: 'loading', version: 'loading', status: 'complete' };
+    if (path.endsWith('/query')) return new Promise(resolve => { query = resolve; });
+  });
+  let polls = 0;
+  ui.window.setTimeout = callback => { poll = callback; return 0; };
+  const indicator = ui.root.querySelector('.comparison-loading'), progress = indicator.querySelector('progress');
+  assert.equal(indicator.hidden, true);
+  ui.control.sync(ui.state);
+  assert.equal(indicator.hidden, false); assert.equal(ui.root.getAttribute('aria-busy'), 'true');
+  assert.match(indicator.textContent, /正在载入统计数据/); assert.equal(progress.hasAttribute('value'), false);
+  createJob({ id: 'loading', status: 'running', phase: '准备对比行情', processed: 0, total: 2 }); await tick();
+  assert.equal(progress.value, 0); assert.match(indicator.textContent, /准备对比行情.*已处理 0 \/ 2 项/);
+  poll(); await tick();
+  assert.equal(progress.value, 1); assert.equal(progress.max, 2); assert.match(indicator.textContent, /已处理 1 \/ 2 项/);
+  assert.match(indicator.textContent, /准备复权因子/);
+  poll(); await tick();
+  assert.equal(indicator.hidden, false); assert.match(indicator.textContent, /正在载入统计结果/);
+  assert.equal(progress.hasAttribute('value'), false);
+  query(comparisonStatsResult(params, 'loading')); await tick();
+  assert.equal(indicator.hidden, true); assert.equal(ui.root.getAttribute('aria-busy'), 'false');
+  assert.equal(ui.root.classList.contains('is-loading'), false);
+});
 
 test('tooltip preference migrates, applies immediately without resetting drafts and opens information once per entry or restore', async t => {
   const ui = setup(t), { root, readout, control, opened, requests, window } = ui;
@@ -151,22 +180,26 @@ test('right readouts clear old values while paused, loading or failed and retain
     }
   });
   ui.control.sync(ui.state);
+  const indicator = ui.root.querySelector('.comparison-loading'); assert.equal(indicator.hidden, false);
   assert.match(ui.readout.textContent, /正在准备/);
   // Hiding a tooltip during a pending creation neither cancels it nor adds another request.
   const before = ui.requests.length;
   ui.root.querySelector('[data-cstats-show-tooltip]').click();
   assert.equal(ui.requests.length, before);
   held({ id: 'zero', status: 'complete' }); await tick(); await tick();
+  assert.equal(indicator.hidden, true);
   assert.match(ui.readout.textContent, /有效 0 · 缺失 2/);
   assert.match(ui.readout.textContent, /缺少因子 2项/);
   assert.ok([...ui.readout.querySelectorAll('.comparison-stats-value b')].every(value => value.textContent === '—'));
   ui.control.sync({ ...ui.state, stale: true });
+  assert.equal(indicator.hidden, true);
   assert.match(ui.readout.textContent, /暂停统计/);
   assert.equal(ui.readout.querySelector('[data-cstats-side-detail]').textContent, '');
   ui.control.sync(ui.state);
   assert.match(ui.readout.textContent, /正在准备/);
   assert.equal(ui.readout.querySelector('[data-cstats-side-window]').disabled, true);
   fail = true; ui.control.sync(ui.state, true); await tick(); await tick();
+  assert.equal(indicator.hidden, true); assert.equal(ui.root.getAttribute('aria-busy'), 'false');
   assert.match(ui.readout.textContent, /测试加载失败/);
   assert.equal(ui.readout.textContent.includes('缺少因子'), false);
 });
@@ -185,7 +218,7 @@ test('defaults, validation, sorting and invalid values preserve applied settings
   const before = JSON.stringify(control.capture());
   root.querySelector('[data-cstats-change-bins]').value = '5,3';
   root.querySelector('form').dispatchEvent(new ui.window.Event('submit', { cancelable: true }));
-  assert.match(root.querySelector('[role="alert"]').textContent, /严格递增/);
+  assert.match(root.querySelector('[data-cstats-error]').textContent, /严格递增/);
   assert.equal(JSON.stringify(control.capture()), before);
 });
 
@@ -913,4 +946,595 @@ test('threshold views open inline controls, apply only valid drafts and retain e
   assert.equal(root.querySelector('[data-cstats-custom]').value, '7');
   const restore = control.capture(); control.restore(restore); await tick(); await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(control.capture())), JSON.parse(JSON.stringify(restore)));
+});
+
+test('each window color applies to threshold bars, legends and readings without recalculating or losing data and cursor', async t => {
+  const ui = setup(t), { root, readout, control, window, requests } = ui;
+  control.restore({ ...control.capture(), view: 'changeThreshold', comparisonMode: 'relative', windows: [10, 20] });
+  control.sync(ui.state); await tick(); await tick(); control.cursor(0, true);
+  const before = requests.length, saved = control.capture(), paths = solidBoxes(ui).map(item => item.path);
+  const table = root.querySelector('[data-cstats-table]').textContent;
+  const input10 = root.querySelector('[data-cstats-window-color="10"]'), input20 = root.querySelector('[data-cstats-window-color="20"]');
+  input10.focus(); input10.value = '#ffbb22'; input10.dispatchEvent(new window.Event('input', { bubbles: true }));
+  input20.value = '#8899ff'; input20.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(window.document.activeElement, input10);
+  root.querySelector('[data-cstats-series="greater"]').click();
+  ui.change('view', 'changeThreshold');
+  assert.equal(input10.value, '#ffbb22'); assert.equal(control.capture().windowColors['10'], saved.windowColors['10']);
+  const submit = () => root.querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  root.querySelector('[data-cstats-change-greater]').value = ''; submit();
+  assert.match(root.querySelector('[data-cstats-error]').textContent, /阈值/);
+  assert.equal(control.capture().windowColors['10'], saved.windowColors['10']);
+  assert.equal(input10.value, '#ffbb22'); assert.equal(requests.length, before);
+  root.querySelector('[data-cstats-change-greater]').value = saved.change.thresholds.greater;
+  root.querySelector('[data-cstats-show-all]').click(); submit();
+  assert.equal(requests.length, before);
+  assert.deepEqual({ ...control.capture().windowColors }, { ...saved.windowColors, 10: '#ffbb22', 20: '#8899ff' });
+  assert.deepEqual(solidBoxes(ui).map(item => item.path), paths);
+  assert.deepEqual(solidBoxes(ui).map(item => item.color), timeline.flatMap(() => ['#ffbb22', '#ffbb22', '#8899ff', '#8899ff']));
+  assert.deepEqual(ui.drawing().fills.map(item => item.color), timeline.flatMap(() => ['#ef657326', '#39bd8b26', '#ef657326', '#39bd8b26']));
+  assert.equal(root.querySelector('[data-cstats-table]').textContent, table);
+  assert.match(readout.querySelector('[data-cstats-side-at]').textContent, /2026-01-05 10:00.*已固定/);
+  for (const container of [root.querySelector('[data-cstats-reading-detail]'), readout.querySelector('[data-cstats-side-detail]')]) {
+    assert.ok([...container.querySelectorAll('.comparison-stats-value')].every(node => node.style.color === 'rgb(255, 187, 34)'));
+  }
+  assert.deepEqual([...root.querySelectorAll('[data-cstats-window-series] i')].map(node => node.getAttribute('style')), ['background:#ffbb22', 'background:#8899ff']);
+  assert.deepEqual([...root.querySelectorAll('[data-cstats-table] tbody tr')].map(row => [...row.querySelectorAll('.comparison-stats-value')].map(node => node.style.color)),
+    [['rgb(255, 187, 34)', 'rgb(255, 187, 34)'], ['rgb(136, 153, 255)', 'rgb(136, 153, 255)']]);
+  assert.deepEqual([...new Set([...root.querySelectorAll('[data-cstats-tooltip] .comparison-stats-cursor-value')].map(node => node.style.getPropertyValue('--series-color')))], ['#ffbb22', '#8899ff']);
+  root.querySelector('[data-cstats-reading-window="20"]').click();
+  assert.ok([...readout.querySelectorAll('[data-cstats-side-detail] .comparison-stats-value')].every(node => node.style.color === 'rgb(136, 153, 255)'));
+  assert.equal(requests.length, before);
+});
+
+function thresholdSeriesUi(t, samples, initial = {}) {
+  let params;
+  const ui = setup(t, (path, options) => {
+    if (path.endsWith('/jobs')) { params = options.body; return { id: 'threshold-series', status: 'complete' }; }
+    if (path.endsWith('/query')) {
+      const data = comparisonStatsResult(params);
+      data.series.forEach((point, i) => point.windows.forEach((row, w) => {
+        const sample = samples[i][w], eligible = sample === null ? 0 : sample.eligible ?? params.codes.length;
+        const direction = { up: eligible, down: 0, flat: 0 };
+        const thresholds = { greater: sample?.greater ?? 0, less: sample?.less ?? 0 };
+        const bins = row.bins.map((_, index) => index ? 0 : eligible);
+        const rates = counts => Object.fromEntries(Object.entries(counts).map(([key, n]) => [key, eligible ? n / eligible * 100 : null]));
+        Object.assign(row, { eligible, missing: params.codes.length - eligible, flat: 0, direction, thresholds, bins,
+          reasons: eligible ? {} : { '行情缺失': params.codes.length },
+          rates: { direction: rates(direction), thresholds: rates(thresholds), bins: Object.values(rates(bins)) } });
+      }));
+      return data;
+    }
+  });
+  ui.state.stocks = Array.from({ length: 10 }, (_, i) => ({ key: String(i + 1).padStart(6, '0') }));
+  ui.state.context = { ...ui.state.context, timeline: samples.map((_, i) => new Date(Date.UTC(2026, 0, 5, 10, i)).toISOString().slice(0, 16).replace('T', ' ')) };
+  ui.state.baselineAt = ui.state.context.timeline[0];
+  ui.control.restore({ ...ui.control.capture(), view: 'changeThreshold', ...initial });
+  return ui;
+}
+const dashedBoxes = ui => ui.drawing().strokes.filter(line => line.dash.length && line.path.length === 1 && line.path[0].length === 4);
+const solidBoxes = ui => ui.drawing().strokes.filter(line => !line.dash.length && line.path.length === 1 && line.path[0].length === 4);
+const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} != ${expected}`);
+
+test('comparison time slots reserve both endpoints and share pointer and zoom coordinates', t => {
+  const { api } = setup(t);
+  for (const width of [280, 390, 800, 1440]) for (const length of [1, 2, 10, 800, 12000]) {
+    const geo = api.timeGeometry(width, length);
+    assert.ok(geo.x(0) > geo.left); assert.ok(geo.x(length - 1) < geo.right);
+    for (const i of [0, Math.floor(length / 2), length - 1]) {
+      assert.equal(geo.indexAt(geo.x(i)), i); closeTo(geo.fractionAt(geo.x(i)), (i + .5) / length);
+    }
+    assert.equal(geo.indexAt(geo.left), 0); assert.equal(geo.indexAt(geo.right), length - 1);
+    assert.equal(geo.indexAt(geo.left - 1), null); assert.equal(geo.indexAt(geo.right + 1), null);
+    assert.equal(geo.fractionAt(NaN), null);
+  }
+  assert.equal(api.timeGeometry(800, 0).indexAt(100), null);
+});
+
+test('opposite short and long window count changes paint background bands and explain the conflict', async t => {
+  let params;
+  const ui = setup(t, (path, options) => {
+    if (path.endsWith('/jobs')) {
+      params = options.body;
+      return { id: 'count-conflict', version: 'count-conflict', status: 'complete' };
+    }
+    if (path.endsWith('/query')) {
+      const data = comparisonStatsResult(params, options.body.version);
+      const direction = (up, down) => ({ up, down, flat: 0 });
+      const set = (point, window, up, down) => {
+        const row = point.windows.find(item => item.window === window);
+        row.eligible = 2; row.missing = 0; row.direction = direction(up, down); row.flat = 0;
+        row.rates.direction = { up: up * 50, down: down * 50, flat: 0 };
+      };
+      set(data.series[0], 5, 1, 1); set(data.series[0], 20, 1, 1);
+      set(data.series[1], 5, 2, 0); set(data.series[1], 20, 0, 2);
+      return data;
+    }
+  });
+  ui.control.restore({ ...ui.control.capture(), view: 'direction', comparisonMode: 'relative', windows: [5, 20] });
+  ui.control.sync(ui.state);
+  await tick(); await tick();
+  ui.resize(800); await tick();
+  const conflictFill = ui.drawing().fills.find(fill => fill.color === '#e6b34d24'
+    && fill.path.some(path => path.length === 4 && path[1] === 22 && path[3] === 164));
+  assert.ok(conflictFill, 'the conflicting time slot has a chart background band');
+  const conflict = ui.root.querySelector('[data-cstats-count-conflict]');
+  assert.equal(conflict.hidden, false);
+  assert.match(conflict.textContent, /金色背景.*2026-01-05 10:30.*短5日与长20日.*上涨.*短\+1 \/ 长−1/);
+  assert.match(ui.root.querySelector('.comparison-stats-legend-actions').textContent, /短\/长周期命中数环比反向/);
+});
+
+test('both threshold layouts paint complete first and last columns even in dense narrow charts', async t => {
+  const scenarios = [{ length: 1, width: 280, windows: [1, 3, 5, 10, 20, 30, 60, 120] },
+    { length: 2, width: 800, windows: [10, 20] }, { length: 10, width: 280, windows: [1, 3, 5, 10, 20, 30, 60, 120] },
+    { length: 800, width: 280, windows: [1, 3, 5, 10, 20, 30, 60, 120] }, { length: 800, width: 800, windows: [10, 20] }];
+  for (const changeThresholdLayout of ['grouped', 'overlay']) for (const { length, width, windows } of scenarios) {
+    const samples = Array.from({ length }, () => windows.map(() => ({ greater: 3, less: 2 })));
+    const ui = thresholdSeriesUi(t, samples, { comparisonMode: 'relative', windows, changeThresholdLayout });
+    const canvas = ui.root.querySelector('.comparison-stats-canvas'); canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width, height: 220 });
+    ui.control.sync(ui.state); await tick(); await tick(); ui.resize(width);
+    const geo = ui.api.timeGeometry(width, length), outlines = solidBoxes(ui);
+    assert.ok(outlines.length > 0);
+    for (const box of outlines) {
+      const rect = box.path[0];
+      assert.ok(rect[0] - .5 >= geo.left - 1e-8, `left clipping: ${changeThresholdLayout}, ${length}, ${width}`);
+      assert.ok(rect[0] + rect[2] + .5 <= geo.right + 1e-8, `right clipping: ${changeThresholdLayout}, ${length}, ${width}`);
+    }
+    const center = boxes => boxes.reduce((sum, box) => sum + box.path[0][0] + box.path[0][2] / 2, 0) / boxes.length;
+    closeTo(center(outlines.slice(0, windows.length * 2)), geo.x(0));
+    closeTo(center(outlines.slice(-windows.length * 2)), geo.x(length - 1));
+    canvas.dispatchEvent(new ui.window.MouseEvent('pointermove', { clientX: geo.right - 1 }));
+    assert.equal(ui.cursors.at(-1)[0], length - 1);
+    canvas.dispatchEvent(new ui.window.MouseEvent('pointermove', { clientX: geo.left + 1 }));
+    assert.equal(ui.cursors.at(-1)[0], 0);
+  }
+});
+
+test('threshold layout migrates to grouped and validates saved overlay choices', t => {
+  const { api } = setup(t), legacy = api.defaults();
+  assert.equal(legacy.changeThresholdLayout, 'grouped'); delete legacy.changeThresholdLayout;
+  assert.equal(api.validate(legacy).changeThresholdLayout, 'grouped');
+  assert.equal(api.validate({ ...legacy, changeThresholdLayout: 'overlay' }).changeThresholdLayout, 'overlay');
+  for (const changeThresholdLayout of [null, '', 'stacked', 1, false]) {
+    assert.throws(() => api.validate({ ...legacy, changeThresholdLayout }), /涨跌阈值柱形模式无效/);
+  }
+});
+
+test('threshold delta effects migrate to the original style and validate both choices', t => {
+  const { api } = setup(t), legacy = api.defaults();
+  assert.equal(legacy.changeThresholdDeltaStyle, 'gain-solid'); delete legacy.changeThresholdDeltaStyle;
+  assert.equal(api.validate(legacy).changeThresholdDeltaStyle, 'gain-solid');
+  assert.equal(api.validate({ ...legacy, changeThresholdDeltaStyle: 'gain-dashed' }).changeThresholdDeltaStyle, 'gain-dashed');
+  for (const changeThresholdDeltaStyle of [null, '', 'off', true, 1]) {
+    assert.throws(() => api.validate({ ...legacy, changeThresholdDeltaStyle }), /涨跌阈值环比效果无效/);
+  }
+});
+
+test('reversed threshold effects dash only the gains and fill the losses in both layouts', async t => {
+  for (const changeThresholdLayout of ['grouped', 'overlay']) {
+    const ui = thresholdSeriesUi(t, [
+      [{ greater: 2, less: 4 }, { greater: 4, less: 2 }], [{ greater: 4, less: 2 }, { greater: 2, less: 4 }]
+    ], { comparisonMode: 'relative', windows: [10, 20], changeThresholdLayout, changeThresholdDeltaStyle: 'gain-dashed', windowColors: { 10: '#ffbb22', 20: '#8899ff' } });
+    ui.control.sync(ui.state); await tick(); await tick();
+    const gains = dashedBoxes(ui), losses = ui.drawing().fills.filter(fill => fill.color.length === 7);
+    assert.equal(gains.length, 2); assert.equal(losses.length, 2);
+    const up = gains.find(box => box.color === '#ffbb22'), down = gains.find(box => box.color === '#8899ff');
+    closeTo(up.path[0][1], 77.6); closeTo(up.path[0][3], 15.2);
+    closeTo(down.path[0][1], 123.2); closeTo(down.path[0][3], 15.2);
+    const upLoss = losses.find(fill => fill.color === '#8899ff'), downLoss = losses.find(fill => fill.color === '#ffbb22');
+    closeTo(upLoss.path[0][1], 77.6); closeTo(upLoss.path[0][3], 15.2);
+    closeTo(downLoss.path[0][1], 123.2); closeTo(downLoss.path[0][3], 15.2);
+    const retained = solidBoxes(ui).filter(box => box.color === up.color && box.path[0][0] === up.path[0][0] && box.path[0][1] < 108);
+    assert.equal(retained.length, 1); closeTo(retained[0].path[0][1], 92.8); closeTo(retained[0].path[0][3], 15.2);
+    assert.ok(solidBoxes(ui).some(box => box.color === upLoss.color && box.path[0][0] === upLoss.path[0][0] && Math.abs(box.path[0][1] - upLoss.path[0][1]) < 1e-8));
+    if (changeThresholdLayout === 'overlay') {
+      const paints = ui.drawing().paints.filter(paint => paint.path.length === 1 && paint.path[0].length === 4 && paint.path[0][0] === up.path[0][0]);
+      const firstOutline = paints.findIndex(paint => paint.kind === 'stroke');
+      assert.ok(firstOutline > 0); assert.ok(paints.slice(firstOutline).every(paint => paint.kind === 'stroke'));
+    }
+    assert.equal(ui.drawing().dash.length, 0);
+  }
+});
+
+test('delta effect switching preserves drafts, pinned readings, window choices and statistics jobs', async t => {
+  const ui = thresholdSeriesUi(t, [[{ greater: 2, less: 4 }, { greater: 4, less: 2 }], [{ greater: 4, less: 2 }, { greater: 2, less: 4 }]], {
+    comparisonMode: 'relative', windows: [10, 20], changeThresholdLayout: 'overlay'
+  });
+  const { root, control, window } = ui;
+  control.sync(ui.state); await tick(); await tick(); control.cursor(1, true);
+  root.querySelector('[data-cstats-reading-window="20"]').click(); root.querySelector('[data-cstats-window-series="10"]').click();
+  root.querySelector('[data-cstats-change-greater]').value = ''; root.querySelector('[data-cstats-custom]').value = '13';
+  const color = root.querySelector('[data-cstats-window-color="10"]'); color.value = '#abcdef'; color.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const before = ui.requests.length, original = JSON.stringify(ui.drawing().paints), reading = root.querySelector('[data-cstats-reading-detail]').innerHTML;
+  const select = root.querySelector('[data-cstats-delta-style]'); select.focus();
+  const choose = value => { select.value = value; select.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  choose('gain-dashed');
+  assert.equal(window.document.activeElement, select); assert.equal(control.capture().changeThresholdDeltaStyle, 'gain-dashed');
+  assert.equal(control.capture().changeThresholdLayout, 'overlay'); assert.deepEqual(Array.from(control.capture().hiddenWindows.changeThreshold), ['10']);
+  assert.equal(root.querySelector('[data-cstats-change-greater]').value, ''); assert.equal(root.querySelector('[data-cstats-custom]').value, '13');
+  assert.equal(color.value, '#abcdef'); assert.equal(root.querySelector('[data-cstats-reading-detail]').innerHTML, reading);
+  assert.match(ui.readout.textContent, /已固定/); assert.equal(ui.requests.length, before);
+  choose('gain-solid'); assert.equal(JSON.stringify(ui.drawing().paints), original); assert.equal(ui.requests.length, before);
+  choose('gain-dashed'); const saved = control.capture(); control.restore(saved); await tick(); await tick();
+  assert.equal(select.value, 'gain-dashed'); assert.equal(ui.requests.length, before);
+  control.sync({ ...ui.state, stale: true }); choose('gain-solid'); assert.equal(control.capture().changeThresholdDeltaStyle, 'gain-dashed');
+  control.sync(ui.state); await tick(); await tick(); ui.change('view', 'direction');
+  assert.equal(root.querySelector('[data-cstats-plot-actions]').hidden, true);
+  choose('gain-solid'); assert.equal(control.capture().changeThresholdDeltaStyle, 'gain-dashed');
+});
+
+test('reversed effects handle zero, missing and equal shares without invented deltas', async t => {
+  for (const changeThresholdLayout of ['grouped', 'overlay']) {
+    const ui = thresholdSeriesUi(t, [[null, { greater: 2, less: 3 }], [{ greater: 0, less: 0 }, { greater: 0, less: 0 }],
+      [{ greater: 2, less: 3 }, { greater: 2, less: 3 }], [{ greater: 2, less: 3 }, { greater: 2, less: 3 }]], {
+      comparisonMode: 'relative', windows: [10, 20], changeThresholdLayout, changeThresholdDeltaStyle: 'gain-dashed'
+    });
+    ui.control.sync(ui.state); await tick(); await tick();
+    const gains = dashedBoxes(ui), losses = ui.drawing().fills.filter(fill => fill.color.length === 7);
+    assert.equal(gains.length, 4); assert.equal(losses.length, 2);
+    assert.ok(gains.every(box => box.path[0][3] > 0)); assert.ok(losses.every(fill => fill.path[0][3] > 0));
+    const before = ui.requests.length;
+    for (const button of ui.root.querySelectorAll('[data-cstats-window-series]')) button.click();
+    assert.equal(ui.drawing().fills.length, 0); assert.equal(dashedBoxes(ui).length, 0); assert.equal(solidBoxes(ui).length, 0);
+    ui.root.querySelector('[data-cstats-show-all]').click(); assert.equal(dashedBoxes(ui).length, 4); assert.equal(ui.requests.length, before);
+  }
+});
+
+test('overlay periods keep all four true endpoints in equal-width columns with one tint per side', async t => {
+  const ui = thresholdSeriesUi(t, [[{ greater: 3, less: 2 }, { greater: 4, less: 1 }]], {
+    comparisonMode: 'relative', windows: [10, 20], changeThresholdLayout: 'overlay', windowColors: { 10: '#ffbb22', 20: '#8899ff' }
+  });
+  ui.control.sync(ui.state); await tick(); await tick();
+  const outlines = solidBoxes(ui), fills = ui.drawing().fills;
+  assert.equal(outlines.length, 4); assert.equal(fills.length, 2);
+  assert.deepEqual(outlines.map(box => box.color), ['#8899ff', '#8899ff', '#ffbb22', '#ffbb22']);
+  assert.equal(new Set(outlines.map(box => box.path[0][0])).size, 1);
+  assert.equal(new Set(outlines.map(box => box.path[0][2])).size, 1);
+  [[77.6, 30.4], [108, 7.6], [85.2, 22.8], [108, 15.2]].forEach(([y, height], i) => {
+    closeTo(outlines[i].path[0][1], y); closeTo(outlines[i].path[0][3], height);
+  });
+  assert.deepEqual(fills.map(fill => fill.color), ['#ef657326', '#39bd8b26']);
+  closeTo(fills[0].path[0][3], 30.4); closeTo(fills[1].path[0][3], 15.2);
+  assert.deepEqual([...ui.root.querySelectorAll('[data-cstats-table] .comparison-stats-value b')].map(node => node.textContent), ['30.00%', '20.00%', '40.00%', '10.00%']);
+  assert.match(ui.root.querySelector('[data-cstats-order]').textContent, /同中心等宽/);
+  const before = ui.requests.length;
+  ui.root.querySelector('[data-cstats-window-series="20"]').click();
+  assert.equal(solidBoxes(ui).length, 2); closeTo(ui.drawing().fills[0].path[0][3], 22.8);
+  assert.equal(ui.requests.length, before);
+});
+
+test('overlay fills precede all period outlines while gains and losses stay independent', async t => {
+  const ui = thresholdSeriesUi(t, [
+    [{ greater: 1, less: 4 }, { greater: 2, less: 1 }],
+    [{ greater: 4, less: 2 }, { greater: 3, less: 0 }]
+  ], { comparisonMode: 'relative', windows: [10, 20], changeThresholdLayout: 'overlay', windowColors: { 10: '#ffbb22', 20: '#8899ff' } });
+  ui.control.sync(ui.state); await tick(); await tick();
+  const gains = ui.drawing().fills.filter(fill => fill.color.length === 7), losses = dashedBoxes(ui);
+  assert.deepEqual(gains.map(fill => fill.color), ['#8899ff', '#ffbb22']);
+  closeTo(gains[0].path[0][1], 85.2); closeTo(gains[0].path[0][3], 7.6);
+  closeTo(gains[1].path[0][1], 77.6); closeTo(gains[1].path[0][3], 22.8);
+  assert.equal(losses.length, 2);
+  closeTo(losses[0].path[0][1], 108); closeTo(losses[0].path[0][3], 7.6);
+  closeTo(losses[1].path[0][1], 123.2); closeTo(losses[1].path[0][3], 15.2);
+  const paints = ui.drawing().paints.filter(paint => paint.path.length === 1 && paint.path[0].length === 4 && paint.path[0][0] === gains[0].path[0][0]);
+  const firstOutline = paints.findIndex(paint => paint.kind === 'stroke');
+  assert.ok(firstOutline > 0); assert.ok(paints.slice(firstOutline).every(paint => paint.kind === 'stroke'));
+  assert.equal(ui.drawing().dash.length, 0);
+});
+
+test('threshold layout switching preserves drafts, selection, pin, focus and jobs and restores grouped geometry', async t => {
+  const ui = thresholdSeriesUi(t, [[{ greater: 3, less: 2 }, { greater: 4, less: 1 }]], { comparisonMode: 'relative', windows: [10, 20] });
+  const { root, control, window, requests } = ui;
+  control.sync(ui.state); await tick(); await tick(); control.cursor(0, true);
+  root.querySelector('[data-cstats-reading-window="20"]').click();
+  root.querySelector('[data-cstats-series="less"]').click();
+  root.querySelector('[data-cstats-change-greater]').value = '';
+  root.querySelector('[data-cstats-custom]').value = '13';
+  const color = root.querySelector('[data-cstats-window-color="10"]'); color.value = '#abcdef'; color.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const before = requests.length, grouped = JSON.stringify(ui.drawing().strokes), reading = ui.readout.textContent;
+  const overlay = root.querySelector('[data-cstats-threshold-layout="overlay"]'); overlay.focus(); overlay.click();
+  assert.equal(window.document.activeElement, overlay); assert.equal(overlay.getAttribute('aria-pressed'), 'true');
+  assert.equal(control.capture().changeThresholdLayout, 'overlay');
+  assert.equal(root.querySelector('[data-cstats-change-greater]').value, ''); assert.equal(root.querySelector('[data-cstats-custom]').value, '13');
+  assert.equal(color.value, '#abcdef'); assert.deepEqual(Array.from(control.capture().hiddenSeries.changeThreshold), ['less']);
+  assert.equal(ui.readout.textContent, reading); assert.match(ui.readout.textContent, /已固定/);
+  root.querySelector('[data-cstats-threshold-layout="grouped"]').click();
+  assert.equal(JSON.stringify(ui.drawing().strokes), grouped); assert.equal(requests.length, before);
+  overlay.click(); const saved = control.capture(); control.restore(saved); await tick(); await tick();
+  assert.equal(overlay.getAttribute('aria-pressed'), 'true'); assert.equal(requests.length, before);
+  control.sync({ ...ui.state, stale: true }); root.querySelector('[data-cstats-threshold-layout="grouped"]').click();
+  assert.equal(control.capture().changeThresholdLayout, 'overlay');
+  control.sync(ui.state); await tick(); await tick();
+  ui.change('view', 'direction'); assert.equal(root.querySelector('[data-cstats-layout-controls]').hidden, true);
+  root.querySelector('[data-cstats-threshold-layout="grouped"]').click(); assert.equal(control.capture().changeThresholdLayout, 'overlay');
+});
+
+test('overlay periods retain missing gaps, zero values and independent legend visibility', async t => {
+  const ui = thresholdSeriesUi(t, [
+    [{ greater: 4, less: 2 }, null], [null, { greater: 0, less: 0 }], [{ greater: 1, less: 3 }, { greater: 1, less: 3 }]
+  ], { comparisonMode: 'relative', windows: [10, 20], changeThresholdLayout: 'overlay' });
+  ui.control.sync(ui.state); await tick(); await tick();
+  assert.equal(solidBoxes(ui).length, 6); assert.equal(dashedBoxes(ui).length, 0);
+  assert.equal(ui.drawing().fills.filter(fill => fill.color.length === 9).length, 4);
+  assert.equal(ui.drawing().fills.filter(fill => fill.color.length === 7).length, 2);
+  const before = ui.requests.length;
+  for (const button of ui.root.querySelectorAll('[data-cstats-window-series]')) button.click();
+  assert.equal(ui.drawing().fills.length, 0); assert.equal(solidBoxes(ui).length, 0); assert.equal(ui.drawing().strokes.length, 5);
+  ui.root.querySelector('[data-cstats-show-all]').click(); assert.equal(solidBoxes(ui).length, 6); assert.equal(ui.requests.length, before);
+});
+
+test('fixed and single-period threshold charts keep their geometry when switching layout', async t => {
+  for (const comparisonMode of ['fixed', 'relative']) {
+    const ui = thresholdSeriesUi(t, [[{ greater: 2, less: 3 }], [{ greater: 4, less: 1 }]], { comparisonMode, windows: [10] });
+    ui.control.sync(ui.state); await tick(); await tick();
+    const before = ui.requests.length, fills = JSON.stringify(ui.drawing().fills), outlines = JSON.stringify(solidBoxes(ui));
+    ui.root.querySelector('[data-cstats-threshold-layout="overlay"]').click();
+    assert.equal(JSON.stringify(ui.drawing().fills), fills); assert.equal(JSON.stringify(solidBoxes(ui)), outlines);
+    assert.equal(ui.requests.length, before);
+  }
+});
+
+test('overlay dense sampling still compares each period with its preceding original point', async t => {
+  const samples = Array.from({ length: 800 }, () => [{ greater: 5, less: 0 }, { greater: 2, less: 0 }]);
+  [8, 6, 7, 9].forEach((greater, i) => { samples[i][0] = { greater, less: 0 }; });
+  const ui = thresholdSeriesUi(t, samples, { comparisonMode: 'relative', windows: [10, 20], changeThresholdLayout: 'overlay' });
+  ui.control.sync(ui.state); await tick(); await tick();
+  const fills = ui.drawing().fills.filter(fill => fill.color.length === 7), losses = dashedBoxes(ui), outlines = solidBoxes(ui);
+  assert.equal(outlines.length, 800); assert.equal(fills.length, 1); assert.equal(losses.length, 1);
+  closeTo(fills[0].path[0][1], 54.8); closeTo(fills[0].path[0][3], 7.6);
+  closeTo(losses[0].path[0][1], 39.6); closeTo(losses[0].path[0][3], 30.4);
+  assert.equal(losses[0].path[0][0], outlines[4].path[0][0]); assert.equal(outlines[4].path[0][0], outlines[5].path[0][0]);
+});
+
+test('threshold bars default to hollow solid outlines, fill only gains and outline losses with dashes', async t => {
+  const ui = thresholdSeriesUi(t, [
+    [{ greater: 4, less: 6 }, { greater: 7, less: 1 }],
+    [{ greater: 6, less: 4 }, { greater: 5, less: 3 }],
+    [{ greater: 6, less: 4 }, { greater: 5, less: 3 }],
+    [{ greater: 0, less: 0 }, { greater: 0, less: 0 }]
+  ], { comparisonMode: 'relative', windows: [10, 20], windowColors: { 10: '#ffbb22', 20: '#8899ff' } });
+  const { root, control, requests } = ui;
+  control.sync(ui.state); await tick(); await tick();
+  const fills = ui.drawing().fills.filter(fill => fill.color.length === 7), boxes = dashedBoxes(ui), outlines = solidBoxes(ui);
+  assert.equal(outlines.length, 12); assert.equal(fills.length, 2); assert.equal(boxes.length, 6);
+  assert.deepEqual(ui.drawing().fills.filter(fill => fill.color.length === 9 && fill.color !== '#e6b34d24').map(fill => fill.color),
+    Array.from({ length: 6 }, () => ['#ef657326', '#39bd8b26']).flat());
+  for (let i = 0; i < outlines.length; i += 2) {
+    const up = outlines[i].path[0], down = outlines[i + 1].path[0];
+    assert.equal(up[0], down[0]); assert.equal(up[2], down[2]);
+    closeTo(up[1] + up[3], 108); assert.equal(down[1], 108);
+  }
+  assert.ok(outlines[0].path[0][0] + outlines[0].path[0][2] < outlines[2].path[0][0]);
+  // First points and unchanged shares remain hollow; only the two increases receive a fill.
+  assert.deepEqual(fills.map(fill => fill.color), ['#ffbb22', '#8899ff']);
+  closeTo(fills[0].path[0][1], 62.4); closeTo(fills[0].path[0][3], 15.2);
+  closeTo(fills[1].path[0][1], 115.6); closeTo(fills[1].path[0][3], 15.2);
+  assert.equal(fills[0].path[0][0], outlines[4].path[0][0]);
+  assert.equal(fills[1].path[0][0], outlines[7].path[0][0]);
+  [[77.6, 30.4], [108, 45.6], [54.8, 53.2], [108, 7.6]].forEach(([y, height], i) => {
+    closeTo(outlines[i].path[0][1], y); closeTo(outlines[i].path[0][3], height);
+  });
+  // Decreases extend only from the current share to the preceding share, including drops to zero.
+  const expected = [
+    [1, 0, '#ffbb22', 138.4, 15.2], [1, 1, '#8899ff', 54.8, 15.2],
+    [3, 0, '#ffbb22', 62.4, 45.6], [3, 0, '#ffbb22', 108, 30.4],
+    [3, 1, '#8899ff', 70, 38], [3, 1, '#8899ff', 108, 22.8]
+  ];
+  const geo = ui.api.timeGeometry(800, 4), step = (geo.right - geo.left) / 4 * .85 / 2, bw = step * .8;
+  boxes.forEach((box, i) => {
+    const [point, window, color, y, height] = expected[i], rect = box.path[0];
+    assert.equal(box.color, color); assert.deepEqual(box.dash, [3, 3]);
+    closeTo(rect[0], geo.x(point) + (window - .5) * step - bw / 2); closeTo(rect[2], bw);
+    closeTo(rect[1], y); closeTo(rect[3], height);
+  });
+  assert.equal(ui.drawing().dash.length, 0);
+  control.cursor(1, true);
+  const before = requests.length;
+  const currentValues = [...root.querySelectorAll('[data-cstats-reading-detail] .comparison-stats-value b')].map(node => node.textContent);
+  assert.deepEqual(currentValues, ['60.00%', '40.00%']);
+  assert.match(root.querySelector('[data-cstats-method-text]').textContent, /默认柱体为空心实线/);
+  assert.match(root.querySelector('[data-cstats-method-text]').textContent, /空心虚线/);
+  root.querySelector('[data-cstats-series="greater"]').click(); assert.equal(dashedBoxes(ui).length, 3);
+  root.querySelector('[data-cstats-window-series="10"]').click(); assert.equal(dashedBoxes(ui).length, 1);
+  root.querySelector('[data-cstats-series="less"]').click(); assert.equal(dashedBoxes(ui).length, 0);
+  root.querySelector('[data-cstats-show-all]').click(); assert.equal(dashedBoxes(ui).length, 6);
+  assert.equal(requests.length, before);
+  ui.change('view', 'direction'); assert.equal(dashedBoxes(ui).length, 0);
+  assert.ok(ui.drawing().strokes.slice(0, 5).every(line => line.dash.length === 0));
+  ui.change('view', 'amplitudeThreshold'); await tick(); await tick();
+  assert.equal(dashedBoxes(ui).length, 0);
+});
+
+test('fixed threshold bars stop comparisons at missing points and compare rates rather than counts', async t => {
+  const ui = thresholdSeriesUi(t, [
+    [{ greater: 4, less: 6 }], [null], [{ greater: 2, less: 3 }],
+    [{ greater: 0, less: 0 }], [{ greater: 2, less: 3 }], [{ greater: 2, less: 3, eligible: 5 }]
+  ]);
+  ui.control.sync(ui.state); await tick(); await tick();
+  const boxes = dashedBoxes(ui), fills = ui.drawing().fills.filter(fill => fill.color.length === 7);
+  assert.equal(solidBoxes(ui).length, 8); assert.equal(fills.length, 4); assert.equal(boxes.length, 2);
+  // No comparison to the first point across the gap; the only losses are the later drop to zero.
+  closeTo(boxes[0].path[0][1], 92.8); closeTo(boxes[0].path[0][3], 15.2);
+  closeTo(boxes[1].path[0][1], 108); closeTo(boxes[1].path[0][3], 22.8);
+  const geo = ui.api.timeGeometry(800, 6), bw = (geo.right - geo.left) / 6 * .85 * .8;
+  closeTo(boxes[0].path[0][0], geo.x(3) - bw / 2); closeTo(boxes[1].path[0][0], geo.x(3) - bw / 2);
+  closeTo(fills[2].path[0][1], 77.6); closeTo(fills[2].path[0][3], 15.2);
+  closeTo(fills[3].path[0][1], 130.8); closeTo(fills[3].path[0][3], 22.8);
+  ui.control.cursor(1, true);
+  assert.ok([...ui.root.querySelectorAll('[data-cstats-reading-detail] .comparison-stats-value b')].every(node => node.textContent === '—'));
+  ui.control.cursor(5, true);
+  assert.deepEqual([...ui.root.querySelectorAll('[data-cstats-reading-detail] .comparison-stats-value b')].map(node => node.textContent), ['40.00%', '60.00%']);
+});
+
+test('dense threshold charts compare with the preceding original point instead of the preceding sampled bar', async t => {
+  const samples = Array.from({ length: 800 }, () => [{ greater: 5, less: 0 }]);
+  [8, 6, 7, 9].forEach((greater, i) => { samples[i] = [{ greater, less: 0 }]; });
+  const ui = thresholdSeriesUi(t, samples);
+  ui.control.sync(ui.state); await tick(); await tick();
+  assert.equal(solidBoxes(ui).length, 400); // Every other point is drawn at the default 800px width.
+  const fills = ui.drawing().fills.filter(fill => fill.color.length === 7);
+  assert.equal(fills.length, 1);
+  closeTo(fills[0].path[0][1], 54.8); closeTo(fills[0].path[0][3], 7.6);
+  const boxes = dashedBoxes(ui);
+  assert.equal(boxes.length, 1);
+  assert.equal(boxes[0].path[0][0], solidBoxes(ui)[2].path[0][0]);
+  closeTo(boxes[0].path[0][1], 39.6); closeTo(boxes[0].path[0][3], 30.4);
+});
+
+test('window color drafts survive adding, removing and sorting windows and stay independent of the fixed color', async t => {
+  const ui = setup(t), { root, control, window } = ui;
+  control.restore({ ...control.capture(), view: 'changeThreshold', comparisonMode: 'relative', windows: [10, 20] });
+  const edit = (n, value) => { const input = root.querySelector(`[data-cstats-window-color="${n}"]`); input.value = value; input.dispatchEvent(new window.Event('input', { bubbles: true })); };
+  edit(10, '#ffbb22'); edit(20, '#8899ff');
+  root.querySelector('[data-cstats-custom]').value = '7'; root.querySelector('[data-cstats-add]').click();
+  root.querySelector('[data-cstats-remove="10"]').click(); root.querySelector('[data-cstats-window="10"]').click();
+  assert.deepEqual([...root.querySelectorAll('[data-cstats-window-color]')].map(input => input.dataset.cstatsWindowColor), ['7', '10', '20']);
+  assert.equal(root.querySelector('[data-cstats-window-color="10"]').value, '#ffbb22');
+  const submit = () => root.querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  submit(); control.sync(ui.state); await tick(); await tick();
+  const saved = control.capture();
+  assert.equal(saved.windowColors['20'], '#8899ff');
+  const mode = root.querySelector('[data-cstats-mode]'); mode.value = 'fixed'; mode.dispatchEvent(new window.Event('change'));
+  assert.equal(root.querySelector('[data-cstats-fixed-color]').disabled, false);
+  assert.ok([...root.querySelectorAll('[data-cstats-window-color]')].every(input => input.disabled));
+  const fixed = root.querySelector('[data-cstats-fixed-color]'); fixed.value = '#33bb88'; fixed.dispatchEvent(new window.Event('input', { bubbles: true }));
+  submit(); await tick(); await tick();
+  assert.equal(control.capture().windowColors.fixed, '#33bb88'); assert.equal(control.capture().windowColors['10'], '#ffbb22');
+  control.restore(saved); await tick(); await tick();
+  assert.equal(root.querySelector('[data-cstats-window-color="10"]').value, '#ffbb22');
+  assert.equal(root.querySelector('[data-cstats-window-color="20"]').value, '#8899ff');
+  assert.equal(root.querySelector('[data-cstats-fixed-color]').disabled, true);
+});
+
+function changingUi(t, values, initial = {}, total = 20) {
+  const jobs = new Map();
+  const ui = setup(t, (path, options) => {
+    if (path.endsWith('/jobs')) {
+      const id = 'changes-' + jobs.size; jobs.set(id, options.body);
+      return { id, version: id, status: 'complete' };
+    }
+    if (!path.endsWith('/query')) return;
+    const body = jobs.get(options.body.version), data = comparisonStatsResult(body, options.body.version);
+    const fill = (row, spec, transition = false) => {
+      const eligible = spec.eligible ?? (transition ? row.cohortTotal : total);
+      const up = eligible ? spec.up : 0, down = eligible ? spec.down || 0 : 0, flat = eligible - up - down;
+      row.eligible = eligible; row.missing = (transition ? row.cohortTotal : total) - eligible;
+      row.reasons = row.missing ? { '测试缺失': row.missing } : {};
+      const rate = counts => Object.fromEntries(Object.entries(counts).map(([key, count]) => [key, eligible ? count / eligible * 100 : null]));
+      if (transition) { row.counts = { up, down, flat }; row.rates = rate(row.counts); return; }
+      if (body.analysis === 'records') { row.counts = { high: up, low: down }; row.rates = rate(row.counts); return; }
+      row.flat = flat; row.direction = { up, down, flat }; row.thresholds = { greater: up, less: down };
+      row.bins = Array(body.bins.length + 1).fill(0); row.bins[0] = up; row.bins[1] = down; row.bins[2] = flat;
+      row.rates = { direction: rate(row.direction), thresholds: rate(row.thresholds), bins: row.bins.map(count => eligible ? count / eligible * 100 : null) };
+    };
+    data.series.forEach((point, i) => {
+      if (body.analysis === 'transition') Object.values(point.groups || {}).forEach(row => fill(row, values[i], true));
+      else point.windows.forEach(row => fill(row, values[i]));
+    });
+    return data;
+  });
+  const times = values.map((_, i) => `2026-01-05 ${String(10 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+  ui.state.context = { ...ui.state.context, timeline: times };
+  ui.state.baselineAt = times[0];
+  ui.state.stocks = Array.from({ length: total }, (_, i) => ({ key: String(i + 1).padStart(6, '0') }));
+  ui.control.restore({ ...ui.control.capture(), ...initial });
+  return ui;
+}
+
+test('change alerts migrate defaults and reject invalid units and limits', t => {
+  const { api } = setup(t), legacy = api.defaults(); delete legacy.changeAlert;
+  assert.deepEqual(JSON.parse(JSON.stringify(api.validate(legacy).changeAlert)), { enabled: true, points: 5 });
+  for (const changeAlert of [null, false, {}, { enabled: 1, points: 5 }, ...[0, -.1, .001, 101, NaN, Infinity, '5'].map(points => ({ enabled: true, points }))]) {
+    assert.throws(() => api.validate({ ...legacy, changeAlert }), /0.01—100个百分点/);
+  }
+});
+
+test('period changes use percentage points and counts, support zero and preserve missing endpoints', t => {
+  const { api } = setup(t), previous = { value: 0, count: 0, eligible: 10 };
+  const delta = api.periodChange({ value: 50, count: 10, eligible: 20 }, previous, '2026-01-05 10:00');
+  assert.equal(delta.points, 50); assert.equal(delta.count, 10); assert.equal(delta.eligible, 10);
+  assert.equal(api.periodChange(previous, previous, 'previous').points, 0);
+  assert.equal(api.periodChange(previous, previous).reason, '无上一时点');
+  assert.equal(api.periodChange(previous, { value: null, count: 0, eligible: 0 }, 'previous').reason, '上期无有效数据');
+  assert.equal(api.periodChange({ value: null, count: 0, eligible: 0 }, previous, 'previous').reason, '本期无有效数据');
+});
+
+test('all seven views show adjacent changes, counts and large warnings in readouts and tooltips', async t => {
+  for (const view of ['direction', 'changeThreshold', 'changeBins', 'amplitudeThreshold', 'amplitudeBins', 'records', 'transitionProbability']) {
+    const ui = changingUi(t, [{ up: 5, down: 5 }, { up: 6, down: 4 }, { up: 9, down: 1 }], { view });
+    ui.control.sync(ui.state); await tick(); await tick(); ui.control.cursor(2, true);
+    const delta = view === 'transitionProbability' ? 30 : 15;
+    for (const area of [ui.root.querySelector(view === 'transitionProbability' ? '[data-cstats-transition-cursor]' : '[data-cstats-reading]'), ui.readout, ui.root.querySelector('[data-cstats-tooltip]')]) {
+      assert.ok(area.querySelector(`[data-change-points="${delta}"]`), `${view}: missing ${delta} pp`);
+      assert.match(area.textContent, /命中 \+3项/);
+      assert.match(area.textContent, /大幅变化/);
+    }
+    assert.equal(ui.root.querySelector('[data-cstats-change-alert-summary]').hidden, false);
+    if (view === 'transitionProbability') assert.equal(ui.root.querySelector('[data-cstats-reading-detail] [data-cstats-change]'), null, 'fixed horizons have no time-to-time comparison');
+  }
+});
+
+test('first points and gaps cannot invent changes or skip an unavailable previous point', async t => {
+  const ui = changingUi(t, [{ up: 5 }, { up: 0, eligible: 0 }, { up: 15 }]);
+  ui.control.sync(ui.state); await tick(); await tick();
+  for (const [index, reason] of [[0, '无上一时点'], [1, '本期无有效数据'], [2, '上期无有效数据']]) {
+    ui.control.cursor(index, true);
+    assert.match(ui.root.querySelector('[data-cstats-reading-detail]').textContent, new RegExp(reason));
+    assert.equal(ui.root.querySelector('[data-cstats-change-alert-summary]').hidden, true);
+    assert.equal(ui.root.querySelector('[data-cstats-reading-detail] [data-change-points]'), null);
+  }
+});
+
+test('a visible first candle compares with its preceding full-time-axis point', async t => {
+  const ui = changingUi(t, [{ up: 1 }, { up: 6 }, { up: 9 }], { view: 'changeThreshold' });
+  ui.state.context.statisticsTimeline = [...ui.state.context.timeline];
+  ui.state.context.timeline = ui.state.context.timeline.slice(-1);
+  ui.control.sync(ui.state); await tick(); await tick(); ui.control.cursor(0, true);
+  assert.ok(ui.root.querySelector('[data-cstats-reading-detail] [data-change-points="15"]'));
+  assert.match(ui.root.querySelector('[data-cstats-reading-note]').textContent, /2026-01-05 10:30/);
+});
+
+test('changed denominators explain count and eligibility deltas and equal shares are not a large move', async t => {
+  for (const up of [5, 10]) {
+    const ui = changingUi(t, [{ up: 5, eligible: 10 }, { up, eligible: 20 }]);
+    ui.control.sync(ui.state); await tick(); await tick();
+    const change = ui.root.querySelector(`[data-cstats-reading-detail] [data-change-points="${up === 5 ? -25 : 0}"]`);
+    assert.ok(change); assert.match(change.textContent, /有效 \+10项/);
+    assert.match(change.textContent, up === 5 ? /命中 0项/ : /命中 \+5项/);
+    assert.equal(ui.root.querySelector('[data-cstats-change-alert-summary]').hidden, up === 10);
+  }
+});
+
+test('alert thresholds use unrounded changes, include equality and can be disabled without requests or lost drafts', async t => {
+  const ui = changingUi(t, [{ up: 10000 }, { up: 10999 }], {}, 20000), { root, control, window } = ui;
+  control.sync(ui.state); await tick(); await tick(); control.cursor(1, true);
+  assert.equal(root.querySelector('[data-cstats-change-alert-summary]').hidden, true, '4.995 pp rounds to 5 but is below the 5 pp threshold');
+  const raw = root.querySelector('[data-cstats-reading-detail] [data-change-points]').getAttribute('data-change-points');
+  const input = root.querySelector('[data-cstats-change-points]'); input.value = raw;
+  root.querySelector('[data-cstats-custom]').value = '13'; root.querySelector('[data-cstats-change-bins]').value = 'unfinished';
+  const before = ui.requests.length;
+  input.dispatchEvent(new window.Event('change'));
+  assert.equal(root.querySelector('[data-cstats-change-alert-summary]').hidden, false);
+  assert.equal(root.querySelector('[data-cstats-custom]').value, '13'); assert.equal(root.querySelector('[data-cstats-change-bins]').value, 'unfinished');
+  assert.match(ui.readout.textContent, /已固定/);
+  input.value = '0'; input.dispatchEvent(new window.Event('change'));
+  assert.equal(control.capture().changeAlert.points, Number(raw));
+  assert.match(root.querySelector('[data-cstats-change-error]').textContent, /0.01—100/);
+  root.querySelector('[data-cstats-change-alert]').click();
+  assert.equal(root.querySelector('[data-cstats-change-alert-summary]').hidden, true);
+  assert.ok(root.querySelector('[data-cstats-reading-detail] [data-cstats-change]'));
+  assert.equal(control.capture().changeAlert.enabled, false); assert.equal(ui.requests.length, before);
+});
+
+test('hidden series retain their changes and warnings clear while paused or leaving the pane', async t => {
+  const ui = changingUi(t, [{ up: 1 }, { up: 10 }]);
+  ui.control.sync(ui.state); await tick(); await tick();
+  ui.root.querySelector('[data-cstats-series="up"]').click();
+  assert.match(ui.root.querySelector('[data-cstats-change-alert-summary]').textContent, /已隐藏/);
+  ui.control.sync({ ...ui.state, stale: true });
+  assert.equal(ui.root.querySelector('[data-cstats-change-alert-summary]').hidden, true);
+  assert.equal(ui.readout.querySelector('[data-cstats-side-change-alert]').hidden, true);
+  ui.control.sync(ui.state); await tick(); await tick();
+  ui.control.sync({ ...ui.state, active: false });
+  assert.equal(ui.root.querySelector('[data-cstats-change-alert-summary]').hidden, true);
 });

@@ -31,6 +31,80 @@ function canvasStub(window) {
   window.HTMLCanvasElement.prototype.getContext = () => drawing;
 }
 
+test('change alert edits avoid statistics jobs and persist through preferences, reload and research schemes', async t => {
+  const ui = setup(t, fixture()), { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  $('[data-view="comparison"]').click(); await waitFor(() => !$('[data-cstats-reading]').hidden);
+  const statsRequests = () => ui.requests.filter(req => req.route.startsWith('/api/indicator-stats/')).length;
+  const before = statsRequests(), input = $('[data-cstats-change-points]');
+  input.focus(); input.value = '12.5'; input.dispatchEvent(new window.Event('change'));
+  assert.equal(window.document.activeElement, input);
+  $('[data-cstats-change-alert]').click();
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.page-preferences.v1') || '{}').comparisonStats?.changeAlert?.points === 12.5);
+  assert.equal(statsRequests(), before);
+  $('.scheme-name').value = '环比提醒'; $('.scheme-save').click();
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.research-schemes.v1') || '[]').length === 1);
+  const saved = JSON.parse(window.localStorage.getItem('kline30.research-schemes.v1'))[0].settings.comparisonStats.changeAlert;
+  assert.deepEqual(saved, { enabled: false, points: 12.5 });
+  const reloaded = setup(t, fixture(), null, savedPreferences(ui)); canvasStub(reloaded.window);
+  await waitFor(() => reloaded.$('[data-cstats-reading]')?.hidden === false);
+  assert.equal(reloaded.$('[data-cstats-change-alert]').checked, false);
+  assert.equal(reloaded.$('[data-cstats-change-points]').value, '12.5');
+  assert.equal(reloaded.$('[data-cstats-change-points]').disabled, true);
+  const beforeEditing = statsRequests();
+  $('[data-cstats-change-alert]').click(); input.value = '3'; input.dispatchEvent(new window.Event('change'));
+  assert.equal(statsRequests(), beforeEditing);
+  $('.scheme-restore').click(); await waitFor(() => $('.scheme-status').textContent.includes('已恢复'));
+  assert.equal($('[data-cstats-change-alert]').checked, false);
+  assert.equal(input.value, '12.5');
+  assert.deepEqual(ui.errors, []); assert.deepEqual(reloaded.errors, []);
+});
+
+test('independent 10-day and 20-day window colors persist through page reloads and research schemes without new statistics jobs', async t => {
+  const ui = setup(t, fixture()), { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  $('[data-view="comparison"]').click();
+  await waitFor(() => !$('[data-cstats-reading]').hidden);
+  $('[data-cstats-view="changeThreshold"]').click();
+  $('[data-cstats-mode]').value = 'relative'; $('[data-cstats-mode]').dispatchEvent(new window.Event('change'));
+  $('[data-cstats-form]').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  await waitFor(() => $('[data-cstats-table]').textContent.includes('20日'));
+  const statsRequests = () => ui.requests.filter(req => req.route.startsWith('/api/indicator-stats/')).length;
+  const before = statsRequests();
+  for (const [n, color] of Object.entries({ 10: '#ffbb22', 20: '#8899ff' })) {
+    const input = $(`[data-cstats-window-color="${n}"]`); input.value = color; input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  }
+  $('[data-cstats-form]').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.page-preferences.v1') || '{}').comparisonStats?.windowColors['10'] === '#ffbb22');
+  $('[data-cstats-threshold-layout="overlay"]').click();
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.page-preferences.v1') || '{}').comparisonStats?.changeThresholdLayout === 'overlay');
+  $('[data-cstats-delta-style]').value = 'gain-dashed'; $('[data-cstats-delta-style]').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.page-preferences.v1') || '{}').comparisonStats?.changeThresholdDeltaStyle === 'gain-dashed');
+  assert.equal(statsRequests(), before);
+  $('.scheme-name').value = '窗口颜色'; $('.scheme-save').click();
+  await waitFor(() => JSON.parse(window.localStorage.getItem('kline30.research-schemes.v1') || '[]').length === 1);
+  const colors = JSON.parse(window.localStorage.getItem('kline30.research-schemes.v1'))[0].settings.comparisonStats.windowColors;
+  assert.equal(JSON.parse(window.localStorage.getItem('kline30.research-schemes.v1'))[0].settings.comparisonStats.changeThresholdLayout, 'overlay');
+  assert.equal(JSON.parse(window.localStorage.getItem('kline30.research-schemes.v1'))[0].settings.comparisonStats.changeThresholdDeltaStyle, 'gain-dashed');
+  assert.equal(colors['10'], '#ffbb22'); assert.equal(colors['20'], '#8899ff');
+  const reloaded = setup(t, fixture(), null, savedPreferences(ui)); canvasStub(reloaded.window);
+  await waitFor(() => reloaded.$('[data-cstats-reading]')?.hidden === false);
+  assert.equal(reloaded.$('[data-cstats-window-color="10"]').value, colors['10']);
+  assert.equal(reloaded.$('[data-cstats-window-color="20"]').value, colors['20']);
+  assert.equal(reloaded.$('[data-cstats-threshold-layout="overlay"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(reloaded.$('[data-cstats-delta-style]').value, 'gain-dashed');
+  const input = $('[data-cstats-window-color="10"]'); input.value = '#123456'; input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  $('[data-cstats-form]').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  $('[data-cstats-threshold-layout="grouped"]').click();
+  $('[data-cstats-delta-style]').value = 'gain-solid'; $('[data-cstats-delta-style]').dispatchEvent(new window.Event('change', { bubbles: true }));
+  $('.scheme-restore').click(); await waitFor(() => $('.scheme-status').textContent.includes('已恢复'));
+  assert.equal($('[data-cstats-threshold-layout="overlay"]').getAttribute('aria-pressed'), 'true');
+  assert.equal($('[data-cstats-delta-style]').value, 'gain-dashed');
+  assert.equal($('[data-cstats-window-color="10"]').value, colors['10']);
+  assert.equal($('[data-cstats-window-color="20"]').value, colors['20']);
+  assert.deepEqual(ui.errors, []); assert.deepEqual(reloaded.errors, []);
+});
+
 test('hidden tooltips reopen information on entry, reload and scheme restore, retain quotes and never reopen on cursor or refresh', async t => {
   const ui = setup(t, fixture(), null, { 'kline30.layout.v1': JSON.stringify({ left: true, right: false }) });
   const { $, window } = ui; canvasStub(window);

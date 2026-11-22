@@ -19,7 +19,7 @@
       return { node, home };
     });
     let state = { version: 1, mode: floatingOnly ? "floating" : "fixed", anchor: initialAnchor, locked: false, point: null };
-    let drag = null, layoutMode = null;
+    let drag = null, layoutMode = null, temporaryState = null;
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey));
       const validPoint = saved?.point && [saved.point.x, saved.point.y].every(value => Number.isFinite(value) && value >= 0);
@@ -32,6 +32,7 @@
     } catch { /* Keep window settings usable without browser storage. */ }
 
     function persist() {
+      if (temporaryState) return;
       try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* Keep the position for this page. */ }
     }
     function bounds() {
@@ -83,7 +84,7 @@
       root.classList.toggle("stock-window-floating", floating);
       root.classList.toggle("stock-window-locked", floating && state.locked);
       root.dataset.windowMode = state.mode;
-      mode.value = state.mode; position.value = state.anchor;
+      mode.value = state.mode; mode.disabled = Boolean(temporaryState); position.value = state.anchor;
       positionLabel.hidden = lock.hidden = reset.hidden = grip.hidden = !floating;
       more.hidden = !floating;
       if (filters) filters.hidden = !floating;
@@ -172,7 +173,7 @@
     });
     mode.addEventListener("change", () => {
       const value = mode.value;
-      if (!["fixed", "floating"].includes(value) || floatingOnly) return;
+      if (!["fixed", "floating"].includes(value) || floatingOnly || temporaryState) return;
       finishDrag(true); state.mode = value; sync(); persist();
     });
     position.addEventListener("change", () => {
@@ -183,11 +184,22 @@
     lock.addEventListener("click", () => { finishDrag(true); state.locked = !state.locked; sync(); persist(); });
     reset.addEventListener("click", () => { finishDrag(true); state.anchor = initialAnchor; state.point = null; sync(); persist(); });
     function bringToFront() { root.style.zIndex = String(++frontLayer); }
+    function setTemporaryFloating(enabled) {
+      if (enabled === Boolean(temporaryState)) return;
+      finishDrag(true); closeMenu();
+      if (enabled) {
+        temporaryState = state;
+        state = { ...state, mode: "floating", point: state.point ? { ...state.point } : null };
+      } else {
+        state = temporaryState; temporaryState = null;
+      }
+      sync();
+    }
     root.addEventListener("pointerdown", bringToFront, true);
     window.addEventListener("resize", () => { finishDrag(true); sync(); });
     window.addEventListener("blur", () => finishDrag(true));
     if (window.ResizeObserver) new ResizeObserver(syncColumns).observe(list);
     sync();
-    return { sync, bringToFront, closeMenu, cancelDrag: () => finishDrag(true) };
+    return { sync, bringToFront, closeMenu, setTemporaryFloating, cancelDrag: () => finishDrag(true) };
   };
 })();

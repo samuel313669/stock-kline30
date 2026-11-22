@@ -2,8 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { setup, waitFor, allTimeframesFixture, year } = require('./ui-fixture.cjs');
 const frame = ui => new Promise(resolve => ui.window.requestAnimationFrame(resolve));
+const wheelTimes = new WeakMap();
 const wheel = async (ui, deltaY, options = {}) => {
   const event = new ui.window.WheelEvent('wheel', { deltaY, clientX: 600, bubbles: true, cancelable: true, ...options });
+  // Rendering under parallel test load must not turn one gesture into separate timed gestures.
+  const timeStamp = (wheelTimes.get(ui) || 0) + 16;
+  wheelTimes.set(ui, timeStamp); Object.defineProperty(event, 'timeStamp', { value: timeStamp });
   ui.$('.chart-scroll').dispatchEvent(event);
   await frame(ui);
   return event.defaultPrevented;

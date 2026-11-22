@@ -336,7 +336,7 @@ test('stock switches default to the closest industry and market index while reta
   assert.deepEqual(saved().boardIds, ['sh:881002', 'sz:399001']);
   assert.match($('.marker-source-summary').textContent, /股票甲 · 默认来源：.*煤炭开采/);
   assert.equal($('#layout-controls-home').hidden, true);
-  assert.equal($('#toggle-left-sidebar').closest('header').className, 'stock-heading');
+  assert.equal($('#toggle-left-sidebar').closest('header').id, 'workbench-header');
   assert.equal($('.stock-view').firstElementChild.className, 'stock-heading');
   assert.equal($('#chart-reference-markers').closest('aside').className, 'workspace-tools');
   assert.equal($('.page-header'), null);

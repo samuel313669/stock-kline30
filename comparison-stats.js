@@ -15,6 +15,9 @@ window.ComparisonStats = (() => {
   const emptyHidden = () => Object.fromEntries(Object.keys(views).map(view => [view, []]));
   let instanceCounter = 0;
   const defaults = () => ({ enabled: true, showTooltip: true, view: "direction", comparisonMode: "fixed", windows: [1, 3, 5, 10, 20],
+    changeAlert: { enabled: true, points: 5 },
+    changeThresholdLayout: "grouped",
+    changeThresholdDeltaStyle: "gain-solid",
     change: { thresholds: { greater: 5, less: -5 }, bins: [-10, -5, -3, 0, 3, 5, 10] },
     amplitude: { thresholds: { greater: 7, less: 7 }, bins: [3, 5, 7, 10, 15] }, amplitudeAlgorithm: "span",
     transition: { beforeDays: 5, afterWindows: [1, 3, 5, 10, 20] }, records: { windows: [5, 20, 60] },
@@ -23,6 +26,11 @@ window.ComparisonStats = (() => {
   function validate(value) {
     if (!value || typeof value.enabled !== "boolean" || value.showTooltip !== undefined && typeof value.showTooltip !== "boolean" || !Object.hasOwn(views, value.view)
       || !["fixed", "relative"].includes(value.comparisonMode) || !["span", "max", "mean"].includes(value.amplitudeAlgorithm)) throw new Error("统计副图设置无效。");
+    if (value.changeThresholdLayout !== undefined && !["grouped", "overlay"].includes(value.changeThresholdLayout)) throw new Error("涨跌阈值柱形模式无效。");
+    if (value.changeThresholdDeltaStyle !== undefined && !["gain-solid", "gain-dashed"].includes(value.changeThresholdDeltaStyle)) throw new Error("涨跌阈值环比效果无效。");
+    const changeAlert = value.changeAlert === undefined ? defaults().changeAlert : value.changeAlert;
+    if (!changeAlert || typeof changeAlert.enabled !== "boolean" || !Number.isFinite(changeAlert.points)
+      || changeAlert.points < .01 || changeAlert.points > 100) throw new Error("大幅变化提醒须为0.01—100个百分点。");
     if (!Array.isArray(value.windows) || value.windows.length < 1 || value.windows.length > 8
       || new Set(value.windows).size !== value.windows.length || value.windows.some(n => !Number.isInteger(n) || n < 1 || n > 3840)) throw new Error("请选择1—8个不同的1—3840交易日窗口。");
     for (const metric of ["change", "amplitude"]) {
@@ -36,6 +44,10 @@ window.ComparisonStats = (() => {
     const hidden = value.hiddenSeries ?? {};
     if (!hidden || typeof hidden !== "object" || Array.isArray(hidden)) throw new Error("统计副图图例设置无效。");
     const next = copy(value); next.showTooltip = value.showTooltip ?? true; next.hiddenSeries = emptyHidden();
+    next.changeAlert = { enabled: changeAlert.enabled, points: changeAlert.points };
+    next.changeThresholdLayout = value.changeThresholdLayout ?? "grouped";
+    next.changeThresholdDeltaStyle = value.changeThresholdDeltaStyle ?? "gain-solid";
+    delete next.changeThresholdColors;
     const transition = value.transition ?? defaults().transition;
     if (!transition || !Number.isInteger(transition.beforeDays) || transition.beforeDays < 1 || transition.beforeDays > 3840
       || !Array.isArray(transition.afterWindows) || !transition.afterWindows.length
@@ -85,34 +97,78 @@ window.ComparisonStats = (() => {
       : value >= 0 ? colorAt(binPalettes.positive, i - (lower.length - positive), positive) : "#9daeb7");
   }
   const pct = value => Number.isFinite(value) ? value.toFixed(2) + "%" : "—";
+  const signed = (value, digits = 2) => (value > 0 ? "+" : value < 0 ? "−" : "")
+    + (value !== 0 && Math.abs(value) < 10 ** -digits ? "<" + (10 ** -digits).toFixed(digits) : Math.abs(value).toFixed(digits));
+  function periodChange(current, previous, previousAt) {
+    // Compare shares in percentage points; a missing adjacent observation is a gap.
+    const reason = !previousAt ? "无上一时点" : !(current?.eligible > 0) || !Number.isFinite(current.value)
+      ? "本期无有效数据" : !(previous?.eligible > 0) || !Number.isFinite(previous.value) ? "上期无有效数据" : "";
+    return { previousAt, reason, points: reason ? null : current.value - previous.value,
+      count: reason ? null : current.count - previous.count, eligible: reason ? null : current.eligible - previous.eligible };
+  }
+  function indexResult(data) {
+    return { ...data, byAt: new Map(data.series.map(point => [point.at, point])),
+      previousByAt: new Map(data.series.map((point, i) => [point.at, data.series[i - 1] || null])) };
+  }
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const binLabels = (metric, bins) => bins.map((n, i) => i || metric === "amplitude" ? `[${i ? bins[i - 1] : 0}, ${n})%` : `< ${n}%`).concat(`≥ ${bins.at(-1)}%`);
-  const timeGeometry = (width, length) => ({ width, left: 66, right: width - 16,
-    x: index => 66 + (width - 82) * (length === 1 ? .5 : index / (length - 1)) });
+  function timeGeometry(width, length) {
+    const left = 66, right = width - 16, span = right - left - 2;
+    // Reserve complete end slots and one pixel for the outer strokes.
+    const x = index => left + 1 + span * (index + .5) / Math.max(1, length);
+    const fractionAt = px => !length || !Number.isFinite(px) || px < left || px > right ? null : Math.max(0, Math.min(1, (px - left - 1) / span));
+    const indexAt = px => { const fraction = fractionAt(px); return fraction === null ? null : Math.min(length - 1, Math.floor(fraction * length)); };
+    return { width, left, right, x, fractionAt, indexAt };
+  }
+
+  function createLoadingIndicator(plot, label) {
+    const indicator = plot.ownerDocument.createElement("div");
+    indicator.className = "comparison-loading"; indicator.hidden = true;
+    indicator.setAttribute("role", "status"); indicator.setAttribute("aria-live", "polite");
+    indicator.innerHTML = '<div class="comparison-loading-card"><span class="comparison-loading-spinner" aria-hidden="true"></span><strong data-loading-title></strong><span data-loading-detail></span><progress max="1"></progress></div>';
+    const title = indicator.querySelector("[data-loading-title]"), detail = indicator.querySelector("[data-loading-detail]"), progress = indicator.querySelector("progress");
+    progress.setAttribute("aria-label", label + "载入进度"); plot.append(indicator);
+    return (active, state = {}) => {
+      indicator.hidden = !active;
+      plot.setAttribute("aria-busy", String(active));
+      title.textContent = state.title || "正在载入数据…";
+      const known = Number.isInteger(state.processed) && Number.isInteger(state.total) && state.total > 0 && state.processed >= 0 && state.processed <= state.total;
+      detail.textContent = known ? `${state.detail ? state.detail + " · " : ""}已处理 ${state.processed.toLocaleString("zh-CN")} / ${state.total.toLocaleString("zh-CN")} 项` : state.detail || "请稍候，完成后自动更新图表";
+      progress.max = known ? state.total : 1;
+      if (known) progress.value = state.processed; else progress.removeAttribute("value");
+    };
+  }
 
   function create({ root, toggle, request, initial, onChange, onCursor, onKey, onWheel, onPointer, onPan, readoutRoot, onOpenInformation }) {
     let config;
     try { config = validate(initial || defaults()); } catch { config = defaults(); }
     let source = {}, result = null, signature = "", controller = null, job = null, timer = null, generation = 0;
+    let loading = false;
     let message = "等待参考行情…", cursor = null, pinned = false, geometry = null, drag = null, suppressClick = false;
     let readingWindow = null, legendKey = "", windowLegendKey = "", readingWindowsKey = "";
     let cursorReadoutKey = [];
+    let countConflictByAt = new Map();
     const isTransition = () => config.view === "transitionProbability";
     const isRecords = () => config.view === "records";
     const isBins = () => config.view.endsWith("Bins");
     const isThreshold = () => config.view.endsWith("Threshold");
+    const isThresholdOverlay = () => config.view === "changeThreshold" && config.changeThresholdLayout === "overlay";
     const colorOf = key => config.windowColors[key];
     const activeWindows = () => isTransition() ? config.transition.afterWindows : isRecords() ? config.records.windows : config.comparisonMode === "fixed" ? ["fixed"] : config.windows;
     const windowHidden = key => config.hiddenWindows[config.view].includes(String(key));
     root.className = "comparison-statistics";
     root.innerHTML = `<div class="comparison-stats-toolbar comparison-stats-heading"><h4>统计副图</h4><label class="comparison-stats-tooltip-toggle"><input type="checkbox" data-cstats-show-tooltip>悬浮读数</label><button type="button" class="btn comparison-stats-open-readout" data-cstats-open-readout hidden>查看右侧读数</button><span class="comparison-stats-scope" data-cstats-scope>全部分页</span><span class="section-note" data-cstats-context></span><span class="section-note comparison-stats-range" data-cstats-range></span></div>
-      <div class="comparison-stats-plot-heading"><h5 data-cstats-plot-title></h5></div>
+      <div class="comparison-stats-plot-heading"><h5 data-cstats-plot-title></h5><div class="comparison-stats-plot-actions" data-cstats-plot-actions hidden><div class="comparison-stats-layout-controls" data-cstats-layout-controls role="group" aria-label="涨跌阈值柱形模式" hidden><button type="button" class="btn" data-cstats-threshold-layout="grouped" aria-pressed="false">周期并排</button><button type="button" class="btn" data-cstats-threshold-layout="overlay" aria-pressed="false">周期叠放</button></div><label class="comparison-stats-delta-controls">环比效果<select data-cstats-delta-style aria-label="涨跌阈值环比效果"><option value="gain-solid">增实减虚</option><option value="gain-dashed">增虚减实</option></select></label></div></div>
       <div class="comparison-stats-current" data-cstats-current hidden></div>
       <div class="comparison-stats-plot"><canvas class="comparison-stats-base" aria-hidden="true"></canvas><canvas class="comparison-stats-canvas" tabindex="0" role="img" aria-label="对比对象统计副图，移动光标查看数值，点击固定，左右键移动，Esc取消固定"></canvas><div class="comparison-stats-tooltip" data-cstats-tooltip aria-hidden="true" hidden></div><span class="comparison-stats-cursor-date" data-cstats-cursor-date aria-hidden="true" hidden></span></div>
-      <div class="comparison-stats-legend"><div class="comparison-stats-legend-group" data-cstats-window-group><span class="comparison-stats-legend-label">窗口</span><div data-cstats-window-legend class="comparison-stats-legend-items" role="group" aria-label="窗口显隐"></div></div><div class="comparison-stats-legend-group comparison-stats-type-group"><span class="comparison-stats-legend-label" data-cstats-type-label>类型</span><div data-cstats-legend class="comparison-stats-legend-items" role="group" aria-label="类型显隐"></div></div><div class="comparison-stats-legend-actions"><span class="section-note">移动光标查看数值 · 点击图例切换显隐</span><button type="button" class="btn" data-cstats-show-all>全部显示</button></div></div>
+      <p class="comparison-stats-count-conflict" data-cstats-count-conflict role="status" aria-live="polite" hidden></p>
+      <p class="comparison-stats-change-alert" data-cstats-change-alert-summary role="status" aria-live="polite" hidden></p>
+      <div class="comparison-stats-legend"><div class="comparison-stats-legend-group" data-cstats-window-group><span class="comparison-stats-legend-label">窗口</span><div data-cstats-window-legend class="comparison-stats-legend-items" role="group" aria-label="窗口显隐"></div></div><div class="comparison-stats-legend-group comparison-stats-type-group"><span class="comparison-stats-legend-label" data-cstats-type-label>类型</span><div data-cstats-legend class="comparison-stats-legend-items" role="group" aria-label="类型显隐"></div></div><div class="comparison-stats-legend-actions"><span class="section-note">移动光标查看数值 · 点击图例切换显隐 · <i class="comparison-stats-conflict-key" aria-hidden="true"></i>金色背景＝短/长周期命中数环比反向</span><button type="button" class="btn" data-cstats-show-all>全部显示</button></div></div>
       <div class="comparison-stats-tabs" role="group" aria-label="统计副图视图">${Object.entries(views).map(([key, label]) => `<button type="button" class="btn" data-cstats-view="${key}" aria-pressed="false">${label}</button>`).join("")}</div>
+      <div class="comparison-stats-change-settings" role="group" aria-label="环比数据变化提醒"><label><input type="checkbox" data-cstats-change-alert>大幅变化提醒</label><label>绝对变化 ≥ <input type="number" min="0.01" max="100" step="any" data-cstats-change-points aria-label="大幅变化提醒阈值（百分点）"> 个百分点</label><span class="section-note">环比＝较上一时间点的变化</span><span data-cstats-change-error role="alert"></span></div>
       <section class="comparison-stats-parameters"><div class="comparison-stats-parameters-heading"><button type="button" class="comparison-stats-edit" data-cstats-parameters aria-expanded="true">参数配置<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 10 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><span class="section-note" data-cstats-parameter-note></span></div>
       <form class="comparison-stats-form" data-cstats-form novalidate><div class="comparison-stats-form-fields"><label class="comparison-stats-mode">统计基准 <select data-cstats-mode aria-label="统计副图基准"><option value="fixed">跟随主图0轴</option><option value="relative">近N个交易日</option></select></label><fieldset class="comparison-stats-window-fields" data-cstats-window-fields><legend class="sr-only" data-cstats-window-title>比较窗口</legend><span class="comparison-stats-field-label" aria-hidden="true">比较窗口</span><div class="comparison-stats-windows" data-cstats-windows></div><div class="comparison-stats-custom"><label><span data-cstats-window-unit>自定义交易日</span> <input data-cstats-custom type="number" inputmode="numeric" min="1" max="3840" step="1" placeholder="1—3840" aria-label="统计自定义交易日"></label><button type="button" class="btn" data-cstats-add>添加</button></div><details class="comparison-stats-presets"><summary>常用窗口</summary><div>${[1, 3, 5, 10, 20].map(n => `<button type="button" class="btn" data-cstats-window="${n}">${n}日</button>`).join("")}</div></details><small class="section-note comparison-stats-window-help" data-cstats-window-help></small></fieldset>
+      <label class="comparison-stats-fixed-color" data-cstats-fixed-color-field>主图0轴颜色<input type="color" aria-label="主图0轴窗口颜色" data-cstats-fixed-color></label>
       ${[["change", "涨跌幅"], ["amplitude", "振幅"]].map(([key, label]) => `<fieldset data-cstats-metric="${key}"><legend>${label}</legend><label data-cstats-threshold-field><span>大于</span><input type="number" step="any" ${key === "amplitude" ? 'min="0"' : ""} aria-label="${label}大于（%）" data-cstats-${key}-greater required><span>%</span></label><label data-cstats-threshold-field><span>小于</span><input type="number" step="any" ${key === "amplitude" ? 'min="0"' : ""} aria-label="${label}小于（%）" data-cstats-${key}-less required><span>%</span></label><label class="comparison-stats-bins" data-cstats-bin-field>分档边界（%）<input type="text" aria-label="${label}分档边界（%），逗号分隔" data-cstats-${key}-bins required></label><small class="section-note comparison-stats-metric-help" data-cstats-metric-help></small></fieldset>`).join("")}
       <label data-cstats-algorithm-field>振幅算法 <select data-cstats-algorithm><option value="span">整段振幅</option><option value="max">单根最大振幅</option><option value="mean">单根平均振幅</option></select></label>
       <fieldset data-cstats-transition-fields hidden><legend>0轴前后交易日窗口</legend><label>前N日 <input type="number" min="1" max="3840" step="1" data-cstats-before-days required></label><label class="comparison-stats-bins">后M日（最多8个，逗号分隔）<input type="text" data-cstats-after-windows required></label></fieldset>
@@ -122,9 +178,10 @@ window.ComparisonStats = (() => {
       <p class="section-note comparison-stats-status" data-cstats-status role="status"></p>
       <details class="comparison-stats-method"><summary>统计口径与缺失说明 <span data-cstats-method-summary></span></summary><p class="section-note" data-cstats-method-text></p><p class="section-note" data-cstats-order></p><div data-cstats-reasons></div></details>`;
     const el = name => root.querySelector(`[data-cstats-${name}]`), canvas = root.querySelector(".comparison-stats-canvas"), baseCanvas = root.querySelector(".comparison-stats-base");
+    const loadingIndicator = createLoadingIndicator(canvas.parentElement, "统计副图");
     if (readoutRoot) {
       readoutRoot.className = "comparison-stats-side";
-      readoutRoot.innerHTML = `<h3>统计副图 · 光标读数</h3><p class="comparison-stats-side-view" data-cstats-side-view></p><p class="comparison-stats-side-at" data-cstats-side-at></p><p class="section-note" role="status" data-cstats-side-status></p><label class="comparison-stats-side-picker" data-cstats-side-picker>查看窗口<select data-cstats-side-window></select></label><div data-cstats-side-cursor></div><div class="comparison-stats-side-detail" data-cstats-side-detail></div><p class="section-note" data-cstats-side-summary></p><p class="section-note" data-cstats-side-note></p>`;
+      readoutRoot.innerHTML = `<h3>统计副图 · 光标读数</h3><p class="comparison-stats-side-view" data-cstats-side-view></p><p class="comparison-stats-side-at" data-cstats-side-at></p><p class="section-note" role="status" data-cstats-side-status></p><p class="comparison-stats-change-alert" data-cstats-side-change-alert hidden></p><label class="comparison-stats-side-picker" data-cstats-side-picker>查看窗口<select data-cstats-side-window></select></label><div data-cstats-side-cursor></div><div class="comparison-stats-side-detail" data-cstats-side-detail></div><p class="section-note" data-cstats-side-summary></p><p class="section-note" data-cstats-side-note></p>`;
     }
     const side = name => readoutRoot?.querySelector(`[data-cstats-side-${name}]`);
     function tooltipControls() {
@@ -154,7 +211,7 @@ window.ComparisonStats = (() => {
     let draftWindows = [...config.windows], draftColors = { ...config.windowColors };
     function windows() {
       assignColors(draftColors, draftWindows);
-      el("windows").innerHTML = draftWindows.map(n => `<button type="button" class="btn" style="border-color:${draftColors[n]};color:${draftColors[n]}" data-cstats-remove="${n}" aria-label="移除${n}${isRecords() ? "根" : "日"}窗口">${n}${isRecords() ? "根" : "日"} ×</button>`).join("");
+      el("windows").innerHTML = draftWindows.map(n => `<span class="comparison-stats-window-setting"><label><span class="sr-only">${n}${isRecords() ? "根" : "日"}窗口颜色</span><input type="color" value="${draftColors[n]}" data-cstats-window-color="${n}" aria-label="${n}${isRecords() ? "根" : "日"}窗口颜色"></label><button type="button" class="btn" style="border-color:${draftColors[n]};color:${draftColors[n]}" data-cstats-remove="${n}" aria-label="移除${n}${isRecords() ? "根" : "日"}窗口">${n}${isRecords() ? "根" : "日"} ×</button></span>`).join("");
       root.querySelectorAll("[data-cstats-window]").forEach(button => { const n = button.dataset.cstatsWindow; button.textContent = n + (isRecords() ? "根" : "日"); button.style.borderColor = draftColors[n] || ""; });
       root.querySelectorAll("[data-cstats-window]").forEach(button => button.setAttribute("aria-pressed", String(draftWindows.includes(Number(button.dataset.cstatsWindow)))));
     }
@@ -165,6 +222,7 @@ window.ComparisonStats = (() => {
         for (const side of ["greater", "less"]) el(`${metric}-${side}`).value = config[metric].thresholds[side];
         el(`${metric}-bins`).value = config[metric].bins.join(", ");
       }
+      el("fixed-color").value = draftColors.fixed;
       el("algorithm").value = config.amplitudeAlgorithm;
       el("before-days").value = config.transition.beforeDays;
       el("after-windows").value = config.transition.afterWindows.join(", ");
@@ -172,25 +230,40 @@ window.ComparisonStats = (() => {
     }
     function controls() {
       tooltipControls();
+      el("change-alert").checked = config.changeAlert.enabled;
+      el("change-points").value = config.changeAlert.points;
+      el("change-points").disabled = !config.changeAlert.enabled;
+      el("change-error").textContent = "";
       toggle.setAttribute("aria-pressed", String(config.enabled));
       root.hidden = !config.enabled;
       root.querySelectorAll("[data-cstats-view]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.cstatsView === config.view)));
       el("mode").closest("label").hidden = isRecords();
       el("mode").disabled = isTransition() || isRecords();
+      el("layout-controls").hidden = config.view !== "changeThreshold";
+      el("plot-actions").hidden = config.view !== "changeThreshold";
+      el("delta-style").value = config.changeThresholdDeltaStyle;
+      root.querySelectorAll("[data-cstats-threshold-layout]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.cstatsThresholdLayout === config.changeThresholdLayout)));
+      const thresholdLayoutNote = isThresholdOverlay()
+        ? "各周期同中心、等宽叠放，按各自真实占比绘制，上涨在0轴上方、下跌在下方；完全重合时可用窗口图例逐个查看。"
+        : "同一比较窗口的上涨、下跌共用一个柱位，分别位于0轴上方和下方，不同窗口并排。";
+      const thresholdDeltaNote = config.changeThresholdDeltaStyle === "gain-dashed"
+        ? "环比增长的差额使用窗口色空心虚线框，减少的差额在当期柱端之外使用窗口色实心块及实线边框。"
+        : "仅环比新增的差额填充实心；较上一时间点减少的差额在当期柱端之外以窗口色空心虚线表示。";
       el("method-text").textContent = isTransition()
         ? "前期收益＝0轴收盘÷前N交易日收盘−1，后期收益＝目标收盘÷0轴收盘−1；按原始精度判断正负零。N/M按共同交易日历偏移，固定端点用15:00收盘，分钟0轴保留实际时间。概率＝同时满足前期条件和后期方向的数量÷该前期组内后期价格有效数量；后平盘计入有效分母，前平盘单独计数。未到期不使用部分数据，零有效显示—。曲线仅绘制0轴之后，红线表示后涨、绿线表示后跌，实线表示前涨、虚线表示前跌。统计全部分页、手动加入及指数并去重；隐藏仅影响绘图。"
         : isRecords() ? "新高：当前最高价严格大于此前N根当前周期K线的最高价；新低：当前最低价严格小于此前N根的最低价。不含当前根，相等不算突破，同一对象可同时命中。N按分钟、周月聚合柱或参考涨跌段计算，使用完整历史，包含隐藏时段。各项占比＝命中数÷该窗口有效对象数；两项独立，不要求合计100%。股票使用当前复权，指数使用原始点位；行情、价格或因子缺失单独计数，零有效显示—并断线。窗口同色，新高实线、新低虚线；隐藏不改变纵轴尺度。"
-        : "占比＝命中数÷该时点有效对象数；缺失单独计数。窗口颜色固定，向上表示上涨／大于，向下表示下跌／小于，平盘为同色线；读数红涨绿跌。分档保留档位颜色，以彩色外框区分窗口。分档左闭右开，包含尾档；阈值严格比较，两条件独立、允许重叠。隐藏图例仅影响绘图，原始命中数量、占比和分母不变；分档按原占比从0重新堆叠，不重新归一化。统计全部分页及手动加入的对象和指数，按标识去重。";
+        : "占比＝命中数÷该时点有效对象数；缺失单独计数。每个比较窗口可单独设置颜色，涨跌阈值的柱体边框、环比差额、窗口图例及读数使用该窗口颜色，向上表示大于，向下表示小于。" + (config.view === "changeThreshold" ? thresholdLayoutNote + "默认柱体为空心实线，0轴至当期柱端整块铺浅半透明底色，上涨（大于）淡红、下跌（小于）淡绿。" + thresholdDeltaNote + "同窗口、同阈值分别比较，首点或上一点缺失时仅画带浅底色的当期空心实线柱。" : "") + "方向和振幅阈值柱使用窗口色，读数红涨绿跌，平盘为同色线。分档保留档位颜色，以彩色外框区分窗口。分档左闭右开，包含尾档；阈值严格比较，两条件独立、允许重叠。隐藏图例仅影响绘图，原始命中数量、占比和分母不变；分档按原占比从0重新堆叠，不重新归一化。统计全部分页及手动加入的对象和指数，按标识去重。";
       root.classList.toggle("is-transition", isTransition());
       const setField = (element, off) => {
         element.hidden = off;
         element.querySelectorAll("input, select, button").forEach(input => input.disabled = off);
       };
       setField(el("window-fields"), isTransition() || !isRecords() && el("mode").value === "fixed");
+      setField(el("fixed-color-field"), isTransition() || isRecords() || el("mode").value !== "fixed");
       el("window-title").textContent = isRecords() ? "比较窗口（当前周期K线）" : "比较窗口（交易日）";
       el("window-unit").textContent = isRecords() ? "自定义根数" : "自定义交易日";
       el("custom").setAttribute("aria-label", isRecords() ? "统计自定义K线根数" : "统计自定义交易日");
-      el("window-help").textContent = `1—3840${isRecords() ? "根当前周期K线" : "个交易日"}，最多8个窗口`;
+      el("window-help").textContent = `点击窗口旁色块修改颜色，应用参数后生效；1—3840${isRecords() ? "根当前周期K线" : "个交易日"}，最多8个窗口`;
       el("parameter-note").textContent = isRecords() ? "当前周期K线" : isTransition() ? "前后交易日窗口" : "当前视图参数";
       el("method-summary").textContent = isRecords() ? "当前周期K线 · 不含当前根 · 严格突破" : "完整行情 · 缺失单独计数";
       root.querySelectorAll("[data-cstats-metric]").forEach(element => {
@@ -209,6 +282,9 @@ window.ComparisonStats = (() => {
     }
     function stop(clear = true) {
       ++generation; clearTimeout(timer); timer = null; controller?.abort(); controller = null;
+      loading = false; countConflictByAt = new Map();
+      const conflict = el("count-conflict");
+      if (conflict) { conflict.hidden = true; conflict.textContent = ""; }
       const previous = job; job = null; signature = "";
       if (previous && ["queued", "running"].includes(previous.status)) cancel(previous.id);
       if (clear) { result = null; render(); }
@@ -250,7 +326,7 @@ window.ComparisonStats = (() => {
             }) || row.flat !== row.direction.flat) throw new Error("统计副图数量或占比无效。");
         });
       });
-      return { ...data, byAt: new Map(data.series.map(point => [point.at, point])) };
+      return indexResult(data);
     }
     function validRecordsResult(data, params) {
       const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
@@ -273,7 +349,7 @@ window.ComparisonStats = (() => {
             || Object.values(row.reasons).reduce((a, b) => a + b, 0) !== row.missing) throw new Error("新高新低数量、占比或缺失原因无效。");
         });
       });
-      return { ...data, byAt: new Map(data.series.map(point => [point.at, point])) };
+      return indexResult(data);
     }
     function validTransitionResult(data, params) {
       const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
@@ -324,7 +400,7 @@ window.ComparisonStats = (() => {
           if (["up", "down"].some(side => row.groups[side].eligible !== 0)) throw new Error("未到期窗口不能返回部分价格。");
         } else previousAt = row.at;
       });
-      return { ...data, byAt: new Map(data.series.map(point => [point.at, point])) };
+      return indexResult(data);
     }
     async function observe(next, token, params) {
       if (token !== generation) { if (["queued", "running"].includes(next.status)) cancel(next.id); return; }
@@ -336,9 +412,10 @@ window.ComparisonStats = (() => {
           .then(status => observe(status, token, params)).catch(error => failure(error, token)), 800);
         return;
       }
+      message = "统计计算完成，正在载入结果…"; render();
       const data = await request("/api/indicator-stats/query", { method: "POST", signal: controller.signal, body: { consumer: "comparison-stats", version: job.version || job.id } });
       if (token !== generation) return;
-      result = validResult(data, params); message = params.analysis === "records"
+      result = validResult(data, params); loading = false; message = params.analysis === "records"
         ? `${params.codes.length}个去重对象 · 此前${params.windows.join("、")}根当前周期K线 · 完整历史计算`
         : params.analysis === "transition"
         ? `${params.codes.length}个去重对象 · 跟随主图实际0轴 ${params.baselineAt} · 前${params.beforeDays}日 → 后${params.afterWindows.join("、")}日 · 0轴及之前留空`
@@ -347,7 +424,7 @@ window.ComparisonStats = (() => {
     }
     function failure(error, token) {
       if (token !== generation || error.name === "AbortError" || error.cancelled) return;
-      result = null; message = "统计副图：" + (error.message || String(error)); render();
+      loading = false; result = null; message = "统计副图：" + (error.message || String(error)); render();
     }
     function sync(next = source, refresh = false) {
       const entering = next.active && !source.active;
@@ -359,7 +436,7 @@ window.ComparisonStats = (() => {
       if (!params) { message = source.stale ? "名单或行情更新中，暂停统计…" : "等待参考行情…"; stop(); return; }
       const key = JSON.stringify(params);
       if (!refresh && key === signature) { render(); return; }
-      stop(false); signature = key; result = null; message = "正在准备对比统计…"; render();
+      stop(false); signature = key; result = null; loading = true; message = "正在准备对比统计…"; render();
       const token = generation; controller = new AbortController();
       // Creation is not aborted: a late job must be observed and explicitly cancelled.
       request("/api/indicator-stats/jobs", { method: "POST", body: { ...params, refresh } })
@@ -384,11 +461,73 @@ window.ComparisonStats = (() => {
     const hidden = item => config.hiddenSeries[config.view].includes(String(item.key));
     const windowKey = row => row.window === null ? "fixed" : String(row.window);
     const windowLabel = row => row.window === null ? "主图0轴" : row.window + (isRecords() ? "根" : "日");
+    const seriesColor = (row, item) => config.view === "changeThreshold" ? colorOf(windowKey(row)) : item.color;
     const rateOf = (row, item) => isRecords() ? row.rates[item.key] : row.rates[item.field][item.key];
     const windowTitle = row => `${windowLabel(row)}${windowHidden(windowKey(row)) ? "（已隐藏）" : ""}`;
     const reasons = row => Object.entries(row.reasons || {}).map(([reason, count]) => `${esc(reason)} ${count}项`).join(" · ");
     const readingState = () => pinned ? "已固定" : cursor === null ? "最新读数" : "光标读数";
     const shortLabel = item => item.label.replace(/（.*?）/g, "");
+    function changeOf(point, row, item) {
+      const previous = result?.previousByAt.get(point.at);
+      const previousRow = isTransition() ? previous?.groups?.[item.before]
+        : previous?.windows.find(other => other.window === row.window);
+      const value = current => current && ({ eligible: current.eligible,
+        value: isTransition() ? current.rates[item.after] : rateOf(current, item),
+        count: isTransition() ? current.counts[item.after] : current[item.field][item.key] });
+      return periodChange(value(row), value(previousRow), previous?.at);
+    }
+    function countConflictAt(point) {
+      if (!point || isTransition() || config.comparisonMode === "fixed") return [];
+      const previous = result?.previousByAt.get(point.at);
+      const rows = point.windows.filter(row => typeof row.window === "number" && !windowHidden(windowKey(row)));
+      if (!previous || rows.length < 2) return [];
+      const ordered = [...rows].sort((a, b) => a.window - b.window), short = ordered[0], long = ordered.at(-1);
+      const previousFor = row => previous.windows.find(other => other.window === row.window);
+      const countFor = (row, item) => row?.[item.field]?.[item.key];
+      return groups().filter(item => !hidden(item)).flatMap(item => {
+        const shortBefore = countFor(previousFor(short), item), shortNow = countFor(short, item);
+        const longBefore = countFor(previousFor(long), item), longNow = countFor(long, item);
+        if (![shortBefore, shortNow, longBefore, longNow].every(Number.isInteger)) return [];
+        const shortDelta = shortNow - shortBefore, longDelta = longNow - longBefore;
+        if (!(shortDelta > 0 && longDelta < 0 || shortDelta < 0 && longDelta > 0)) return [];
+        return [{ item, short, long, shortDelta, longDelta }];
+      });
+    }
+    function updateCountConflictReadout() {
+      const node = el("count-conflict");
+      if (!node) return;
+      const at = source.context?.timeline?.[cursor ?? source.context?.timeline?.length - 1];
+      const current = at ? countConflictByAt.get(at) || [] : [];
+      node.hidden = !countConflictByAt.size;
+      if (!countConflictByAt.size) { node.textContent = ""; return; }
+      if (!current.length) {
+        node.textContent = `金色背景：当前图有 ${countConflictByAt.size} 个时点出现短周期与长周期命中数环比方向相反；将光标移到金色时段查看明细。`;
+        return;
+      }
+      const short = current[0].short.window, long = current[0].long.window;
+      const details = current.map(conflict => `${shortLabel(conflict.item)}（短${signed(conflict.shortDelta, 0)} / 长${signed(conflict.longDelta, 0)}）`);
+      node.textContent = `金色背景 · ${at} · 短${short}${isRecords() ? "根" : "日"}与长${long}${isRecords() ? "根" : "日"}命中数环比反向：${details.slice(0, 3).join("、")}${details.length > 3 ? `；另 ${details.length - 3} 项` : ""}`;
+    }
+    const largeChange = change => config.changeAlert.enabled && Number.isFinite(change.points) && Math.abs(change.points) >= config.changeAlert.points;
+    function changeHtml(change, compact = false) {
+      if (change.reason) return `<small class="comparison-stats-change is-unavailable" data-cstats-change>环比 —（${change.reason}）</small>`;
+      const large = largeChange(change), coverage = change.eligible ? ` · 有效 ${signed(change.eligible, 0)}项` : "";
+      if (compact) return `<small class="comparison-stats-change is-compact-change${large ? " is-large-change" : ""}" data-cstats-change data-change-points="${change.points}" title="${esc(`较 ${change.previousAt}${coverage}`)}">环比 ${esc(signed(change.points))} 个百分点 · 命中 ${signed(change.count, 0)}项${large ? ' <em class="comparison-stats-change-badge">大幅变化</em>' : ""}</small>`;
+      return `<small class="comparison-stats-change${large ? " is-large-change" : ""}" data-cstats-change data-change-points="${change.points}" title="${esc(`较 ${change.previousAt}；占比差以百分点表示；命中 ${signed(change.count, 0)}项${coverage}`)}"><span>环比 ${esc(signed(change.points))} 个百分点</span><span>命中 ${signed(change.count, 0)}项${coverage}</span>${large ? '<em class="comparison-stats-change-badge">大幅变化</em>' : ""}</small>`;
+    }
+    function changeBaseline(point) {
+      const previous = result?.previousByAt.get(point?.at);
+      return previous ? `环比基准：${previous.at} · 占比差以百分点表示` : "环比：无上一时间点";
+    }
+    function changeNotice(point, rows) {
+      const alerts = rows.flatMap(row => row.values.filter(item => largeChange(item.change)).map(item => ({
+        points: item.change.points,
+        label: `${row.label} · ${item.label}${item.off ? "（已隐藏）" : ""} ${signed(item.change.points)} 个百分点`
+      }))).sort((a, b) => Math.abs(b.points) - Math.abs(a.points));
+      const notice = el("change-alert-summary");
+      notice.hidden = !alerts.length;
+      notice.textContent = alerts.length ? `大幅变化提醒 · ${point.at} · 较上一时间点绝对变化 ≥ ${config.changeAlert.points} 个百分点：${alerts.slice(0, 3).map(item => item.label).join("；")}${alerts.length > 3 ? `；另 ${alerts.length - 3} 项` : ""}` : "";
+    }
     const binLabelHtml = item => `<i class="comparison-stats-bin-swatch" style="background:${item.color}" aria-hidden="true"></i><span>${esc(item.label)}${hidden(item) ? '<small class="comparison-stats-bin-hidden">（已隐藏）</small>' : ""}</span>`;
     function cursorRows(point) {
       if (!point) return [];
@@ -396,27 +535,28 @@ window.ComparisonStats = (() => {
         key: side, label: side === "up" ? "前涨" : "前跌", color: side === "up" ? "#ef6573" : "#39bd8b",
         eligible: row.eligible, missing: row.missing,
         values: groups().filter(item => item.before === side).map(item => ({ ...item, label: item.after === "up" ? "后涨" : "后跌",
-          value: row.rates[item.after], count: row.counts[item.after], off: hidden(item) }))
+          value: row.rates[item.after], count: row.counts[item.after], off: hidden(item), change: changeOf(point, row, item) }))
       }));
       return point.windows.map(row => ({ key: windowKey(row), label: windowTitle(row), color: colorOf(windowKey(row)),
         eligible: row.eligible, missing: row.missing, off: windowHidden(windowKey(row)),
-        values: groups().map(item => ({ ...item, label: shortLabel(item), value: rateOf(row, item), count: row[item.field][item.key], off: hidden(item) }))
+        values: groups().map(item => ({ ...item, color: seriesColor(row, item), label: shortLabel(item), value: rateOf(row, item), count: row[item.field][item.key], off: hidden(item), change: changeOf(point, row, item) }))
       }));
     }
     function cursorReadout() {
       const at = source.context?.timeline?.[cursor ?? source.context.timeline.length - 1], point = result?.byAt.get(at);
       const available = Boolean(source.active && !source.stale && config.enabled && point), floating = available && cursor !== null && geometry;
-      const nextKey = [point, available, geometry, cursor, pinned, readingWindow, config.view, config.showTooltip, config.hiddenSeries[config.view], config.hiddenWindows[config.view], config.windowColors];
+      const nextKey = [point, available, geometry, cursor, pinned, readingWindow, config.view, config.showTooltip, config.hiddenSeries[config.view], config.hiddenWindows[config.view], config.windowColors, config.changeAlert];
       if (nextKey.every((value, i) => value === cursorReadoutKey[i])) return;
       cursorReadoutKey = nextKey;
       el("current").hidden = !available;
       el("tooltip").hidden = !floating || !config.showTooltip;
       el("cursor-date").hidden = !floating;
-      if (!available) { el("current").textContent = ""; el("tooltip").textContent = ""; return; }
+      if (!available) { el("current").textContent = ""; el("tooltip").textContent = ""; el("change-alert-summary").hidden = true; el("change-alert-summary").textContent = ""; return; }
       const bins = isBins(), rows = cursorRows(point), selected = rows.find(row => row.key === readingWindow) || rows[0];
-      const valueHtml = item => `<span class="comparison-stats-cursor-value${item.off ? " is-hidden" : ""}" style="--series-color:${item.color}"><span>${bins ? `<i class="comparison-stats-bin-swatch" style="background:${item.color}" aria-hidden="true"></i>` : ""}${esc(item.label)}${item.off ? "（已隐藏）" : ""}</span><b>${pct(item.value)}</b><small>${item.count}项</small></span>`;
+      changeNotice(point, rows);
+      const valueHtml = (item, compact = false) => `<span class="comparison-stats-cursor-value${item.off ? " is-hidden" : ""}" style="--series-color:${item.color}"><span>${bins ? `<i class="comparison-stats-bin-swatch" style="background:${item.color}" aria-hidden="true"></i>` : ""}${esc(item.label)}${item.off ? "（已隐藏）" : ""}</span><b>${pct(item.value)}</b><small>${item.count}项</small>${changeHtml(item.change, compact)}</span>`;
       const currentValues = isTransition() ? rows.flatMap(row => row.values.map(item => ({ ...item, label: row.label + "→" + item.label }))) : selected?.values || [];
-      el("current").innerHTML = `<span class="comparison-stats-current-heading"><b>${esc(at.slice(5))}</b>${!isTransition() && selected ? `<span style="color:${selected.color}">${esc(selected.label)}</span>` : ""}${bins ? `<span class="section-note">${readingState()}</span>` : ""}</span>${bins ? "" : `<div class="comparison-stats-current-values">${currentValues.length ? currentValues.map(valueHtml).join("") : '<span class="section-note">0轴及之前不统计后期概率</span>'}</div>`}`;
+      el("current").innerHTML = `<span class="comparison-stats-current-heading"><b>${esc(at.slice(5))}</b>${!isTransition() && selected ? `<span style="color:${selected.color}">${esc(selected.label)}</span>` : ""}${bins ? `<span class="section-note">${readingState()}</span>` : ""}</span>${bins ? "" : `<div class="comparison-stats-current-values">${currentValues.length ? currentValues.map(item => valueHtml(item)).join("") : '<span class="section-note">0轴及之前不统计后期概率</span>'}</div>`}`;
       if (!floating) return;
       const x = geometry.x(cursor);
       el("cursor-date").textContent = at;
@@ -427,26 +567,26 @@ window.ComparisonStats = (() => {
       el("tooltip").classList.toggle("has-many-windows", !bins && shown.length > 4);
       el("tooltip").classList.toggle("is-bins", bins);
       el("tooltip").classList.toggle("has-many-bins", bins && (selected?.values.length || 0) > 8);
-      el("tooltip").innerHTML = `<div class="comparison-stats-tooltip-heading"><b>${esc(at)}</b><span>${readingState()}</span></div><div class="comparison-stats-tooltip-rows">${shown.map(row => `<div class="comparison-stats-tooltip-row${row.off ? " is-hidden" : ""}"><div class="comparison-stats-tooltip-window" style="color:${row.color}"><b>${esc(row.label)}</b><small>有效 ${row.eligible} · 缺失 ${row.missing}</small></div><div class="comparison-stats-tooltip-values">${row.values.map(valueHtml).join("")}</div></div>`).join("") || '<p class="section-note">0轴及之前不统计后期概率。</p>'}</div>`;
+      el("tooltip").innerHTML = `<div class="comparison-stats-tooltip-heading"><b>${esc(at)}</b><span>${readingState()}</span></div><p class="comparison-stats-period-base">${esc(changeBaseline(point))}</p><div class="comparison-stats-tooltip-rows">${shown.map(row => `<div class="comparison-stats-tooltip-row${row.off ? " is-hidden" : ""}"><div class="comparison-stats-tooltip-window" style="color:${row.color}"><b>${esc(row.label)}</b><small>有效 ${row.eligible} · 缺失 ${row.missing}</small></div><div class="comparison-stats-tooltip-values">${row.values.map(item => valueHtml(item, true)).join("")}</div></div>`).join("") || '<p class="section-note">0轴及之前不统计后期概率。</p>'}</div>`;
       const boxWidth = el("tooltip").getBoundingClientRect().width || Math.min(bins ? selected?.values.length > 8 ? 540 : 330 : shown.length > 4 ? 520 : 308, geometry.width - 16);
-      const preferred = x + boxWidth + 18 <= geometry.width - 8 ? x + 18 : x - boxWidth - 18;
-      el("tooltip").style.left = `${Math.max(8, Math.min(geometry.width - boxWidth - 8, preferred))}px`;
+      const farRight = Math.max(8, geometry.width - boxWidth - 8);
+      el("tooltip").style.left = `${x <= geometry.width / 2 ? farRight : 8}px`;
     }
     function transitionReadings() {
       el("reading").hidden = !result;
       if (!result) { el("reasons").textContent = ""; return; }
       const at = source.context?.timeline?.[cursor ?? source.context.timeline.length - 1], point = result.byAt.get(at);
       const groupLabel = side => side === "up" ? "前涨" : "前跌";
-      const cells = (row, side) => ["up", "down", "flat"].map((key, i) => {
+      const cells = (row, side, comparing) => ["up", "down", "flat"].map((key, i) => {
         const off = groups().some(item => item.before === side && item.after === key && hidden(item));
-        return `<span class="comparison-stats-value${off ? " is-hidden" : ""}" style="color:${["#ef6573", "#39bd8b", "#9ca5b5"][i]}"><span>${["后涨", "后跌", "后平盘"][i]}${off ? "（已隐藏）" : ""}</span><b>${pct(row.rates[key])}</b><small>${row.counts[key]}项</small></span>`;
+        return `<span class="comparison-stats-value${off ? " is-hidden" : ""}" style="color:${["#ef6573", "#39bd8b", "#9ca5b5"][i]}"><span>${["后涨", "后跌", "后平盘"][i]}${off ? "（已隐藏）" : ""}</span><b>${pct(row.rates[key])}</b><small>${row.counts[key]}项</small>${comparing ? changeHtml(changeOf(point, row, { before: side, after: key })) : ""}</span>`;
       }).join("");
-      const detail = groups => ["up", "down"].map(side => {
+      const detail = (groups, comparing = false) => ["up", "down"].map(side => {
         const row = groups[side];
-        return `<div class="comparison-transition-group"><b>${groupLabel(side)}条件组 · ${row.cohortTotal}项</b><div class="comparison-transition-values">${cells(row, side)}</div><p>有效 ${row.eligible} · 缺失 ${row.missing}</p>${reasons(row) ? `<p class="section-note">${reasons(row)}</p>` : ""}</div>`;
+        return `<div class="comparison-transition-group"><b>${groupLabel(side)}条件组 · ${row.cohortTotal}项</b><div class="comparison-transition-values">${cells(row, side, comparing)}</div><p>有效 ${row.eligible} · 缺失 ${row.missing}</p>${reasons(row) ? `<p class="section-note">${reasons(row)}</p>` : ""}</div>`;
       }).join("");
       const before = result.beforeGroups;
-      el("transition-cursor").innerHTML = `<div class="comparison-stats-reading-heading"><b>光标读数 · ${esc(at || "—")}</b><span class="${pinned ? "comparison-stats-pin" : "section-note"}">${readingState()}</span></div><div class="comparison-transition-context">实际0轴 ${esc(result.baselineAt)} · 前${result.beforeDays}日端点 ${esc(result.beforeAt || "历史不足")}<br>前涨 ${before.up} · 前跌 ${before.down} · 前平盘 ${before.flat} · 前期缺失 ${before.missing}${reasons(before) ? `<p>${reasons(before)}</p>` : ""}</div>${point?.groups ? `<div class="comparison-transition-groups">${detail(point.groups)}</div>` : '<p class="comparison-transition-context">0轴及之前不统计后期概率；请将光标移至0轴之后。</p>'}`;
+      el("transition-cursor").innerHTML = `<div class="comparison-stats-reading-heading"><b>光标读数 · ${esc(at || "—")}</b><span class="${pinned ? "comparison-stats-pin" : "section-note"}">${readingState()}</span></div><div class="comparison-transition-context">实际0轴 ${esc(result.baselineAt)} · 前${result.beforeDays}日端点 ${esc(result.beforeAt || "历史不足")}<br>前涨 ${before.up} · 前跌 ${before.down} · 前平盘 ${before.flat} · 前期缺失 ${before.missing}${reasons(before) ? `<p>${reasons(before)}</p>` : ""}</div>${point?.groups ? `<p class="comparison-stats-period-base">${esc(changeBaseline(point))}</p><div class="comparison-transition-groups">${detail(point.groups, true)}</div>` : '<p class="comparison-transition-context">0轴及之前不统计后期概率；请将光标移至0轴之后。</p>'}`;
       el("reading-at").innerHTML = `<b>固定窗口读数</b><span class="section-note">共同交易日15:00收盘 · 与光标独立</span>`;
       const windowsKey = "transition:" + result.afterWindows.join(",");
       if (windowsKey !== readingWindowsKey) {
@@ -472,11 +612,11 @@ window.ComparisonStats = (() => {
       const focusedWindow = el("table").contains(root.ownerDocument.activeElement) ? root.ownerDocument.activeElement.dataset.cstatsReadingWindow : null;
       el("reading-detail").innerHTML = `<div class="comparison-stats-baseline"><span>实际基准</span><b>${esc(selected.baselineAt || "—")}</b></div><div class="comparison-stats-bin-list">${items.map(item => {
         const value = rateOf(selected, item);
-        return `<div class="comparison-stats-bin-row${hidden(item) ? " is-hidden" : ""}" data-cstats-bin-row="${item.key}"><span class="comparison-stats-bin-label">${binLabelHtml(item)}</span><span class="comparison-stats-bin-track" aria-hidden="true"><i style="width:${Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0}%;background:${item.color}"></i></span><span class="comparison-stats-bin-value"><b>${pct(value)}</b><small>${selected.bins[item.key]}项</small></span></div>`;
+        return `<div class="comparison-stats-bin-row${hidden(item) ? " is-hidden" : ""}" data-cstats-bin-row="${item.key}"><span class="comparison-stats-bin-label">${binLabelHtml(item)}</span><span class="comparison-stats-bin-track" aria-hidden="true"><i style="width:${Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0}%;background:${item.color}"></i></span><span class="comparison-stats-bin-value"><b>${pct(value)}</b><small>${selected.bins[item.key]}项</small></span>${changeHtml(changeOf(point, selected, item))}</div>`;
       }).join("")}</div>${reasons(selected) ? `<p class="section-note">${reasons(selected)}</p>` : ""}`;
       const selectedClass = row => windowKey(row) === readingWindow ? ' class="is-selected"' : "";
       el("table").style.setProperty("--selected-window-color", colorOf(windowKey(selected)));
-      el("table").innerHTML = `<caption class="sr-only">${esc(at)} ${esc(views[config.view])}，按档位与窗口显示占比及命中数量</caption><thead><tr><th scope="col">档位</th>${point.windows.map(row => `<th scope="col"${selectedClass(row)}><button type="button" class="btn comparison-stats-table-window" style="color:${colorOf(windowKey(row))}" data-cstats-reading-window="${windowKey(row)}" aria-pressed="${windowKey(row) === readingWindow}">${esc(windowTitle(row))}</button></th>`).join("")}</tr></thead><tbody>${items.map(item => `<tr${hidden(item) ? ' class="is-hidden"' : ""} data-cstats-bin="${item.key}"><th scope="row"><span class="comparison-stats-bin-label">${binLabelHtml(item)}</span></th>${point.windows.map(row => `<td${selectedClass(row)} data-cstats-bin-window="${windowKey(row)}"><span class="comparison-stats-value"><b>${pct(rateOf(row, item))}</b><small>${row.bins[item.key]}项</small></span></td>`).join("")}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">实际基准</th>${point.windows.map(row => `<td${selectedClass(row)}>${esc(row.baselineAt || "—")}</td>`).join("")}</tr><tr><th scope="row">有效／缺失</th>${point.windows.map(row => `<td${selectedClass(row)}>有效 ${row.eligible} / 缺失 ${row.missing}${reasons(row) ? `<small>${reasons(row)}</small>` : ""}</td>`).join("")}</tr></tfoot>`;
+      el("table").innerHTML = `<caption class="sr-only">${esc(at)} ${esc(views[config.view])}，按档位与窗口显示占比及命中数量</caption><thead><tr><th scope="col">档位</th>${point.windows.map(row => `<th scope="col"${selectedClass(row)}><button type="button" class="btn comparison-stats-table-window" style="color:${colorOf(windowKey(row))}" data-cstats-reading-window="${windowKey(row)}" aria-pressed="${windowKey(row) === readingWindow}">${esc(windowTitle(row))}</button></th>`).join("")}</tr></thead><tbody>${items.map(item => `<tr${hidden(item) ? ' class="is-hidden"' : ""} data-cstats-bin="${item.key}"><th scope="row"><span class="comparison-stats-bin-label">${binLabelHtml(item)}</span></th>${point.windows.map(row => `<td${selectedClass(row)} data-cstats-bin-window="${windowKey(row)}"><span class="comparison-stats-value"><b>${pct(rateOf(row, item))}</b><small>${row.bins[item.key]}项</small>${changeHtml(changeOf(point, row, item))}</span></td>`).join("")}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">实际基准</th>${point.windows.map(row => `<td${selectedClass(row)}>${esc(row.baselineAt || "—")}</td>`).join("")}</tr><tr><th scope="row">有效／缺失</th>${point.windows.map(row => `<td${selectedClass(row)}>有效 ${row.eligible} / 缺失 ${row.missing}${reasons(row) ? `<small>${reasons(row)}</small>` : ""}</td>`).join("")}</tr></tfoot>`;
       if (focusedWindow != null) [...el("table").querySelectorAll("[data-cstats-reading-window]")].find(button => button.dataset.cstatsReadingWindow === focusedWindow)?.focus({ preventScroll: true });
     }
     function readings() {
@@ -493,7 +633,7 @@ window.ComparisonStats = (() => {
         el("reading-windows").innerHTML = point.windows.map(row => `<button type="button" class="btn" style="border-color:${colorOf(windowKey(row))};color:${colorOf(windowKey(row))}" data-cstats-reading-window="${windowKey(row)}">${windowLabel(row)}</button>`).join("");
       }
       root.querySelectorAll("[data-cstats-reading-window]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.cstatsReadingWindow === readingWindow)));
-      const cell = (row, item) => `<span class="comparison-stats-value" style="color:${item.color}"><b>${pct(rateOf(row, item))}</b><small>${row[item.field][item.key]}项</small></span>`;
+      const cell = (row, item) => `<span class="comparison-stats-value" style="color:${seriesColor(row, item)}"><b>${pct(rateOf(row, item))}</b><small>${row[item.field][item.key]}项</small>${changeHtml(changeOf(point, row, item))}</span>`;
       const selected = point.windows.find(row => windowKey(row) === readingWindow);
       el("reading-detail").style.borderColor = colorOf(windowKey(selected));
       if (isBins()) binReadings(point, selected, items, at);
@@ -503,7 +643,7 @@ window.ComparisonStats = (() => {
       }
       el("reading-summary").textContent = `有效 ${selected.eligible} · 缺失 ${selected.missing}${isRecords() || isBins() ? "" : " · 平盘 " + selected.flat}`;
       const anyHidden = items.some(hidden) || activeWindows().some(windowHidden);
-      el("reading-note").textContent = [point.windows.some(row => row.baselineAt > at) ? "固定基准回看，包含未来基准／区间" : "", anyHidden ? "已隐藏系列仅在图中隐藏，命中数、占比及有效分母不变。" : "占比 · 命中数量，分母为各窗口有效对象数。"].filter(Boolean).join(" · ");
+      el("reading-note").textContent = [point.windows.some(row => row.baselineAt > at) ? "固定基准回看，包含未来基准／区间" : "", anyHidden ? "已隐藏系列仅在图中隐藏，命中数、占比及有效分母不变。" : "占比 · 命中数量，分母为各窗口有效对象数。", changeBaseline(point)].filter(Boolean).join(" · ");
       el("reading-note").classList.toggle("has-warning", point.windows.some(row => row.baselineAt > at));
       el("reasons").innerHTML = point.windows.map(row => `<p class="section-note">${windowLabel(row)} · 有效 ${row.eligible} · 缺失 ${row.missing}${reasons(row) ? " · " + reasons(row) : row.missing ? " · 缺失原因未返回" : " · 无缺失"}</p>`).join("");
       cursorReadout();
@@ -520,6 +660,8 @@ window.ComparisonStats = (() => {
       side("picker").hidden = !available;
       side("window").disabled = !available;
       side("at").textContent = available ? `${at} · ${readingState()}` : "";
+      side("change-alert").hidden = !available || el("change-alert-summary").hidden;
+      side("change-alert").textContent = available ? el("change-alert-summary").textContent : "";
       if (!available) {
         for (const name of ["cursor", "detail", "summary", "note"]) side(name).textContent = "";
         return;
@@ -531,10 +673,10 @@ window.ComparisonStats = (() => {
       side("window").value = readingWindow;
       if (isTransition()) {
         const context = el("transition-cursor").querySelector(".comparison-transition-context");
-        side("cursor").innerHTML = `<h4>当前光标的条件关系</h4>${context?.outerHTML || ""}` + (point.groups
+        side("cursor").innerHTML = `<h4>当前光标的条件关系</h4>${context?.outerHTML || ""}${point.groups ? `<p class="comparison-stats-period-base">${esc(changeBaseline(point))}</p>` : ""}` + (point.groups
           ? groups().map(item => {
             const row = point.groups[item.before];
-            return `<div class="comparison-stats-side-relation${hidden(item) ? " is-hidden" : ""}"><b style="color:${item.color}">${item.label}${hidden(item) ? "（已隐藏）" : ""}</b><span>${pct(row.rates[item.after])} · ${row.counts[item.after]}项</span><small>有效 ${row.eligible} · 缺失 ${row.missing}${reasons(row) ? " · " + reasons(row) : ""}</small></div>`;
+            return `<div class="comparison-stats-side-relation${hidden(item) ? " is-hidden" : ""}"><b style="color:${item.color}">${item.label}${hidden(item) ? "（已隐藏）" : ""}</b><span>${pct(row.rates[item.after])} · ${row.counts[item.after]}项</span>${changeHtml(changeOf(point, row, item))}<small>有效 ${row.eligible} · 缺失 ${row.missing}${reasons(row) ? " · " + reasons(row) : ""}</small></div>`;
           }).join("") : '<p class="section-note">0轴及之前不统计后期概率。</p>');
       } else side("cursor").textContent = "";
       side("detail").style.borderColor = el("reading-detail").style.borderColor;
@@ -550,6 +692,7 @@ window.ComparisonStats = (() => {
       let drawing; try { drawing = baseCanvas.getContext("2d"); } catch { return; } if (!drawing) return;
       drawing.setTransform(ratio, 0, 0, ratio, 0, 0); drawing.clearRect(0, 0, width, height);
       const timeline = source.context?.timeline || [], stacked = config.view.endsWith("Bins"), items = groups(), positiveAxis = stacked || isTransition() || isRecords();
+      const gainDashed = config.changeThresholdDeltaStyle === "gain-dashed";
       let maximum = 0;
       if (isRecords() && result) for (const point of result.series) for (const row of point.windows) for (const value of Object.values(row.rates)) if (Number.isFinite(value)) maximum = Math.max(maximum, value);
       const upper = isRecords() ? Math.min(100, Math.max(10, Math.ceil(maximum / 10) * 10)) : 100;
@@ -562,7 +705,23 @@ window.ComparisonStats = (() => {
       }
       if (!timeline.length || !result) return;
       const count = activeWindows().length, slot = (geo.right - geo.left) / Math.max(1, timeline.length), stride = Math.max(1, Math.ceil(timeline.length / (geo.right - geo.left)));
+      const sampleCount = Math.ceil(timeline.length / stride);
+      const samples = Array.from({ length: sampleCount }, (_, i) => Math.round(i * (timeline.length - 1) / Math.max(1, sampleCount - 1)));
+      countConflictByAt = new Map();
+      for (const i of samples) {
+        const conflicts = countConflictAt(result.byAt.get(timeline[i]));
+        if (conflicts.length) countConflictByAt.set(timeline[i], conflicts);
+      }
       drawing.save(); drawing.beginPath(); drawing.rect(geo.left, 22, geo.right - geo.left, 164); drawing.clip();
+      if (countConflictByAt.size) {
+        drawing.fillStyle = "#e6b34d24";
+        const halfSlot = Math.max(1, slot * stride) / 2;
+        for (const i of samples) {
+          if (!countConflictByAt.has(timeline[i])) continue;
+          const left = Math.max(geo.left, geo.x(i) - halfSlot), right = Math.min(geo.right, geo.x(i) + halfSlot);
+          drawing.beginPath(); drawing.rect(left, 22, Math.max(1, right - left), 164); drawing.fill();
+        }
+      }
       if (isRecords()) {
         for (const n of config.records.windows.filter(n => !windowHidden(n))) for (const item of items.filter(item => !hidden(item))) {
           drawing.strokeStyle = colorOf(n); drawing.lineWidth = 1.8; drawing.setLineDash(item.dashed ? [6, 4] : []);
@@ -589,19 +748,87 @@ window.ComparisonStats = (() => {
           drawing.stroke();
         }
         drawing.setLineDash([]); drawing.lineWidth = 1;
+      } else if (isThresholdOverlay() && count > 1) {
+        const rectangle = (x, y, w, h) => { drawing.beginPath(); drawing.rect(x, y, w, h); drawing.fill(); };
+        for (const i of samples) {
+          const point = result.byAt.get(timeline[i]); if (!point) continue;
+          const previousPoint = result.previousByAt.get(point.at);
+          const bw = Math.max(.4, slot * stride * .85) * .8, bx = geo.x(i) - bw / 2, bars = [];
+          for (const row of [...point.windows].sort((a, b) => (b.window ?? 0) - (a.window ?? 0))) {
+            if (windowHidden(windowKey(row))) continue;
+            const previousRow = previousPoint?.windows.find(previous => previous.window === row.window);
+            for (const item of items) {
+              const value = row.rates.thresholds[item.key]; if (hidden(item) || !Number.isFinite(value)) continue;
+              const previous = previousRow?.rates.thresholds[item.key];
+              bars.push({ item, value, previous, color: colorOf(windowKey(row)), y: geo.y(item.sign * value),
+                previousY: Number.isFinite(previous) ? geo.y(item.sign * previous) : null });
+            }
+          }
+          // Tint the union once; overlapping periods keep the same background opacity.
+          for (const item of items) {
+            const maximum = Math.max(0, ...bars.filter(bar => bar.item.key === item.key).map(bar => bar.value));
+            if (!maximum) continue;
+            const y = geo.y(item.sign * maximum); drawing.fillStyle = item.color + "26";
+            rectangle(bx, Math.min(geo.y(0), y), bw, Math.abs(y - geo.y(0)));
+          }
+          for (const bar of bars) if (bar.previousY !== null && (gainDashed ? bar.previous > bar.value : bar.value > bar.previous)) {
+            drawing.fillStyle = bar.color;
+            rectangle(bx, Math.min(bar.y, bar.previousY), bw, Math.abs(bar.previousY - bar.y));
+          }
+          // Paint every period's endpoint after all fills so other periods cannot cover it.
+          drawing.lineWidth = 1;
+          for (const bar of bars) {
+            const gain = bar.previousY !== null && bar.value > bar.previous, loss = bar.previousY !== null && bar.previous > bar.value;
+            const bodyY = gainDashed && gain ? bar.previousY : bar.y, bodyValue = gainDashed && gain ? bar.previous : bar.value;
+            drawing.strokeStyle = bar.color; drawing.setLineDash([]);
+            if (bodyValue > 0) {
+              drawing.beginPath(); drawing.rect(bx, Math.min(geo.y(0), bodyY), bw, Math.abs(bodyY - geo.y(0))); drawing.stroke();
+            }
+            if (loss || gainDashed && gain) {
+              drawing.setLineDash((gainDashed ? gain : loss) ? [3, 3] : []);
+              drawing.beginPath(); drawing.rect(bx, Math.min(bar.y, bar.previousY), bw, Math.abs(bar.previousY - bar.y)); drawing.stroke();
+            }
+          }
+          drawing.setLineDash([]);
+        }
       } else {
         const rectangle = (x, y, w, h) => { drawing.beginPath(); drawing.rect(x, y, w, h); drawing.fill(); };
-        for (let i = 0; i < timeline.length; i += stride) {
+        for (const i of samples) {
           const point = result.byAt.get(timeline[i]); if (!point) continue;
+          const previousPoint = config.view === "changeThreshold" ? result.previousByAt.get(point.at) : null;
           point.windows.forEach((row, w) => {
             if (windowHidden(windowKey(row))) return;
-            const step = Math.max(.4, slot * stride * .85 / count), x = geo.x(i) + (w - (count - 1) / 2) * step;
+            const previousRow = previousPoint?.windows.find(previous => previous.window === row.window);
+            const step = Math.max(.4, slot * stride * .85) / count, x = geo.x(i) + (w - (count - 1) / 2) * step;
             let bottom = 0;
             for (const [g, item] of items.entries()) {
               const value = row.rates[item.field][item.key]; if (hidden(item) || value === null || item.key === "flat") continue;
               drawing.fillStyle = stacked ? item.color : colorOf(windowKey(row));
               if (stacked) { rectangle(x - step * .42, geo.y(bottom + value), step * .84, value * 1.52); bottom += value; }
-              else { const bw = step * .4; rectangle(x + (g ? 0 : -bw), Math.min(geo.y(0), geo.y(item.sign * value)), bw, Math.abs(geo.y(value) - geo.y(0))); }
+              else {
+                const bw = step * (config.view === "changeThreshold" ? .8 : .4);
+                const bx = config.view === "changeThreshold" ? x - bw / 2 : x + (g ? 0 : -bw), y = geo.y(item.sign * value);
+                if (config.view === "changeThreshold") {
+                  const previous = previousRow?.rates.thresholds[item.key], previousY = Number.isFinite(previous) ? geo.y(item.sign * previous) : null;
+                  const gain = previousY !== null && value > previous, loss = previousY !== null && previous > value;
+                  const bodyY = gainDashed && gain ? previousY : y, bodyValue = gainDashed && gain ? previous : value;
+                  drawing.save(); drawing.strokeStyle = colorOf(windowKey(row)); drawing.lineWidth = 1; drawing.setLineDash([]);
+                  if (value > 0) {
+                    drawing.fillStyle = item.color + "26";
+                    rectangle(bx, Math.min(geo.y(0), y), bw, Math.abs(y - geo.y(0)));
+                    drawing.fillStyle = colorOf(windowKey(row));
+                  }
+                  if (gainDashed ? loss : gain) rectangle(bx, Math.min(y, previousY), bw, Math.abs(previousY - y));
+                  if (bodyValue > 0) {
+                    drawing.beginPath(); drawing.rect(bx, Math.min(geo.y(0), bodyY), bw, Math.abs(bodyY - geo.y(0))); drawing.stroke();
+                  }
+                  if (loss || gainDashed && gain) {
+                    drawing.setLineDash((gainDashed ? gain : loss) ? [3, 3] : []);
+                    drawing.beginPath(); drawing.rect(bx, Math.min(y, previousY), bw, Math.abs(previousY - y)); drawing.stroke();
+                  }
+                  drawing.setLineDash([]); drawing.restore();
+                } else rectangle(bx, Math.min(geo.y(0), y), bw, Math.abs(y - geo.y(0)));
+              }
             }
             if (stacked && bottom > 0) {
               drawing.strokeStyle = colorOf(windowKey(row)); drawing.lineWidth = .6;
@@ -621,6 +848,7 @@ window.ComparisonStats = (() => {
       }
       drawing.restore(); drawing.fillStyle = "#9baec6"; drawing.textAlign = "left"; drawing.fillText(timeline[0].slice(0, width < 500 ? 10 : 16), geo.left, 216);
       drawing.textAlign = "right"; drawing.fillText(timeline.at(-1).slice(0, width < 500 ? 10 : 16), geo.right, 216);
+      updateCountConflictReadout();
     }
     function drawCursor() {
       if (root.hidden || !source.active || !geometry) return;
@@ -636,7 +864,7 @@ window.ComparisonStats = (() => {
           if (row && !windowHidden(windowKey(row))) {
             const slot = (geometry.right - geometry.left) / Math.max(1, source.context.timeline.length);
             const stride = Math.max(1, Math.ceil(source.context.timeline.length / (geometry.right - geometry.left)));
-            const step = Math.max(.4, slot * stride * .85 / activeWindows().length);
+            const step = Math.max(.4, slot * stride * .85) / activeWindows().length;
             const x = geometry.x(cursor) + (w - (activeWindows().length - 1) / 2) * step;
             const total = groups().filter(item => !hidden(item)).reduce((sum, item) => sum + (row.rates.bins[item.key] || 0), 0);
             if (total > 0) {
@@ -660,8 +888,13 @@ window.ComparisonStats = (() => {
         }
       }
       cursorReadout();
+      updateCountConflictReadout();
     }
     function render() {
+      const busy = Boolean(config.enabled && source.active && loading);
+      root.setAttribute("aria-busy", String(busy)); root.classList.toggle("is-loading", busy);
+      loadingIndicator(busy, { title: job?.status === "complete" ? "正在载入统计结果…" : "正在载入统计数据…",
+        detail: job?.phase || message, processed: job?.status === "complete" ? undefined : job?.processed, total: job?.status === "complete" ? undefined : job?.total });
       el("status").textContent = message;
       el("scope").textContent = `全部分页 · ${new Set((source.stocks || []).map(stock => stock.key)).size.toLocaleString("zh-CN")}项`;
       const context = source.context, timeline = context?.timeline || [];
@@ -699,6 +932,7 @@ window.ComparisonStats = (() => {
       });
       el("order").textContent = isTransition() ? "前涨条件：实线 · 前跌条件：虚线 · 0轴及之前留空 · 纵轴0—100%"
         : isRecords() ? "同窗口同色 · 新高实线／新低虚线 · 纵轴从0起，按全部原始占比定标"
+        : isThresholdOverlay() ? "周期叠放 · 同中心等宽 · 各周期按真实占比绘制 · 窗口颜色区分周期"
         : config.comparisonMode === "relative" ? `每组从左到右：${config.windows.map(n => n + "日").join("、")}` : "";
       draw(); readings();
     }
@@ -707,6 +941,21 @@ window.ComparisonStats = (() => {
       config = validate(next); parameters(); controls(); onChange?.(copy(config)); sync();
       if (openInformation && !wasEnabled && config.enabled && !config.showTooltip && source.active) onOpenInformation?.();
     }
+    function applyChangeAlert(event) {
+      if (source.stale) return;
+      const toggling = event.currentTarget === el("change-alert"), raw = el("change-points").value;
+      const points = toggling ? config.changeAlert.points : raw.trim() ? Number(raw) : NaN;
+      try {
+        const next = validate({ ...config, changeAlert: { enabled: el("change-alert").checked, points } });
+        config.changeAlert = next.changeAlert;
+        if (toggling) el("change-points").value = points;
+        el("change-points").disabled = !config.changeAlert.enabled;
+        el("change-error").textContent = "";
+        onChange?.(copy(config)); render();
+      } catch (error) { el("change-error").textContent = error.message; }
+    }
+    el("change-alert").addEventListener("change", applyChangeAlert);
+    el("change-points").addEventListener("change", applyChangeAlert);
     function showSeries(keys) {
       config.hiddenSeries[config.view] = keys;
       onChange?.(copy(config)); render();
@@ -718,6 +967,11 @@ window.ComparisonStats = (() => {
       if (!config.showTooltip) onOpenInformation?.();
     });
     el("open-readout").addEventListener("click", () => onOpenInformation?.());
+    el("delta-style").addEventListener("change", () => {
+      if (source.stale || config.view !== "changeThreshold") return;
+      config.changeThresholdDeltaStyle = el("delta-style").value;
+      controls(); onChange?.(copy(config)); render();
+    });
     const sideWindow = side("window");
     const changeSideWindow = () => selectReadingWindow(sideWindow.value);
     sideWindow?.addEventListener("change", changeSideWindow);
@@ -726,7 +980,19 @@ window.ComparisonStats = (() => {
       const off = el("mode").value === "fixed";
       el("window-fields").hidden = off;
       el("window-fields").querySelectorAll("input, button").forEach(input => input.disabled = off);
+      el("fixed-color-field").hidden = !off; el("fixed-color").disabled = !off;
     });
+    function changeWindowColor(event) {
+      if (source.stale || event.target.disabled || !event.target.matches("[data-cstats-window-color], [data-cstats-fixed-color]")) return;
+      const input = event.target, key = input.dataset.cstatsWindowColor || "fixed";
+      draftColors[key] = input.value;
+      const remove = input.closest(".comparison-stats-window-setting")?.querySelector("[data-cstats-remove]");
+      if (remove) { remove.style.borderColor = input.value; remove.style.color = input.value; }
+      const preset = root.querySelector(`[data-cstats-window="${key}"]`);
+      if (preset) preset.style.borderColor = input.value;
+    }
+    el("form").addEventListener("input", changeWindowColor);
+    el("form").addEventListener("change", changeWindowColor);
     el("parameters").addEventListener("click", () => { if (source.stale) return; const form = el("form"); form.hidden = !form.hidden; el("parameters").setAttribute("aria-expanded", String(!form.hidden)); });
     el("show-all").addEventListener("click", () => { if (!source.stale) { config.hiddenWindows[config.view] = []; showSeries([]); } });
     el("all-readings").addEventListener("click", () => {
@@ -738,6 +1004,12 @@ window.ComparisonStats = (() => {
     });
     root.addEventListener("click", event => {
       if (source.stale) return;
+      const layout = event.target.closest("[data-cstats-threshold-layout]");
+      if (layout) {
+        if (config.view !== "changeThreshold" || layout.dataset.cstatsThresholdLayout === config.changeThresholdLayout) return;
+        config.changeThresholdLayout = layout.dataset.cstatsThresholdLayout;
+        controls(); onChange?.(copy(config)); render(); return;
+      }
       const view = event.target.closest("[data-cstats-view]"), series = event.target.closest("[data-cstats-series]"), reading = event.target.closest("[data-cstats-reading-window]");
       if (view) {
         if (view.dataset.cstatsView !== config.view) apply({ ...config, view: view.dataset.cstatsView });
@@ -791,7 +1063,7 @@ window.ComparisonStats = (() => {
       }
       try { apply(next); } catch (error) { el("error").textContent = error.message; }
     });
-    function index(event) { const bounds = canvas.getBoundingClientRect(), x = (event.clientX - bounds.left) * geometry?.width / bounds.width; return !geometry || x < geometry.left || x > geometry.right ? null : Math.max(0, Math.min(source.context.timeline.length - 1, Math.round((x - geometry.left) / (geometry.right - geometry.left) * (source.context.timeline.length - 1)))); }
+    function index(event) { const bounds = canvas.getBoundingClientRect(), x = (event.clientX - bounds.left) * geometry?.width / bounds.width; return geometry?.indexAt(x) ?? null; }
     canvas.addEventListener("pointermove", event => {
       if (source.stale) return;
       if (drag) { drag.dx = event.clientX - drag.x; if (Math.abs(drag.dx) > 6) { drag.moved = true; event.preventDefault(); } }
@@ -820,5 +1092,5 @@ window.ComparisonStats = (() => {
       cursor(index, fixed) { if (cursor === index && pinned === fixed) return; cursor = index; pinned = fixed; drawCursor(); readings(); },
       dispose() { stop(); sideWindow?.removeEventListener("change", changeSideWindow); resize.disconnect(); window.removeEventListener("pagehide", pageHide); window.removeEventListener("pageshow", pageShow); } };
   }
-  return { defaults, validate, create, metricOf, timeGeometry };
+  return { defaults, validate, create, metricOf, timeGeometry, createLoadingIndicator, periodChange };
 })();

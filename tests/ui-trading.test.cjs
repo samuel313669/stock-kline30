@@ -233,8 +233,8 @@ test('contextual settings and chart-local indicator controls preserve combinatio
   assert.equal($('[data-tool-tab="subIndicators"]').hidden, false);
   assert.equal($('.tool-tabs').hidden, false);
   assert.equal(window.localStorage.getItem('kline30.chart-indicators.v3'), settings);
-  assert.equal($('.view-switch').closest('header').className, 'stock-heading');
-  assert.equal($('#refresh-stock').closest('header').className, 'stock-heading');
+  assert.equal($('.view-switch').closest('header').id, 'workbench-header');
+  assert.equal($('#refresh-stock').closest('header').id, 'workbench-header');
   const utilities = $('.header-utility-menu');
   for (const width of [768, 390, 768]) {
     window.innerWidth = width; window.dispatchEvent(new window.Event('resize'));
@@ -278,13 +278,13 @@ test('loading failures keep header actions reachable when both sidebars were hid
   const views = $('.view-switch'), refresh = $('#refresh-stock');
   $('#toggle-left-sidebar').click(); $('#toggle-right-sidebar').click();
   $('.stock-nav[data-key="000002"]').click(); await waitFor(() => $('.retry-stock'));
-  assert.equal($('#layout-controls-home').hidden, true); assert.equal(views.closest('header').className, 'stock-heading');
+  assert.equal($('#layout-controls-home').hidden, true); assert.equal(views.closest('header').id, 'workbench-header');
   assert.equal($('.stock-name h2').textContent, '股票甲'); assert.match($('.stock-load-toast').textContent, /股票乙加载失败.*已保留股票甲/s);
-  assert.equal($('#refresh-stock'), refresh); assert.equal($('.layout-controls').closest('header').className, 'stock-heading');
+  assert.equal($('#refresh-stock'), refresh); assert.equal($('.layout-controls').closest('header').id, 'workbench-header');
   $('#toggle-left-sidebar').click(); assert.equal($('#stock-navigation').hidden, false);
   $('.stock-nav[data-key="000001"]').click(); await waitFor(() => $('.chart-svg'));
   assert.equal($('.view-switch'), views); assert.equal($('#refresh-stock'), refresh);
-  assert.equal(views.closest('header').className, 'stock-heading'); assert.equal(window.document.querySelectorAll('#refresh-stock').length, 1);
+  assert.equal(views.closest('header').id, 'workbench-header'); assert.equal(window.document.querySelectorAll('#refresh-stock').length, 1);
   assert.equal($('#layout-controls-home').hidden, true); assert.deepEqual(ui.errors, []);
 });
 

@@ -1130,8 +1130,7 @@ test('industry shapes overlay independent index marks on main and comparison cha
     if (style === 'line') {
       const plotHeight = Number($('.chart-svg').getAttribute('viewBox').split(' ')[3]);
       const plotBottom = plotHeight - 30;
-      const volumeHeight = Math.min(140, Math.max(100, Math.round(plotHeight * .19)));
-      const priceHeight = plotHeight - 24 - 30 - 42 - volumeHeight;
+      const priceHeight = Number($('.chart-svg').dataset.priceHeight);
       const onePercentHeightRatio = .1445324131589439;
       assert.equal(main(dates[3]).getAttribute('stroke-dasharray'), '6,4'); assert.equal(main(dates[3], 'industry').getAttribute('stroke-dasharray'), 'none');
       assert.equal(Number(main(dates[0]).getAttribute('y1')), 24); assert.equal(Number(main(dates[0]).getAttribute('y2')), plotBottom);

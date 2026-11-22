@@ -201,29 +201,30 @@ test('arrows and clicks execute commands, loading guards refresh, and repeated E
 
 test('fullscreen keeps the global window and native IME inside the fullscreen container, while commands still exit once', async t => {
   const ui = setup(t, fixture, null); await ready(ui);
-  const document = ui.window.document; let current = ui.$('.chart-panel'), finishExit, exits = 0;
+  const document = ui.window.document; let current = ui.$('#chart-fullscreen-root'), finishExit, exits = 0;
   Object.defineProperty(document, 'fullscreenElement', { get: () => current });
   document.exitFullscreen = () => { exits++; return new Promise(resolve => { finishExit = () => {
     current = null; document.dispatchEvent(new ui.window.Event('fullscreenchange')); resolve();
   }; }); };
+  document.dispatchEvent(new ui.window.Event('fullscreenchange'));
   const global = ui.$('#global-stock-search'), query = ui.$('#global-stock-search-input');
   ui.$('.chart-scroll').focus(); press(ui, 'g');
   assert.equal(document.activeElement, query); assert.equal(global.parentElement, current); assert.equal(exits, 0);
   input(ui, 'gp12', '#global-stock-search-input');
   query.dispatchEvent(new ui.window.CompositionEvent('compositionstart', { bubbles: true }));
   current = null; document.dispatchEvent(new ui.window.Event('fullscreenchange'));
-  assert.equal(global.parentElement, ui.$('.chart-panel'));
+  assert.equal(global.parentElement, ui.$('#chart-fullscreen-root'));
   input(ui, '股票', '#global-stock-search-input');
   query.dispatchEvent(new ui.window.CompositionEvent('compositionend', { bubbles: true }));
   assert.equal(global.parentElement, document.body); assert.equal(query.value, '股票'); assert.equal(document.activeElement, query);
   press(ui, 'Escape'); assert.equal(global.hidden, true); assert.equal(query.value, '');
-  current = ui.$('.chart-panel'); open(ui); input(ui, '7');
+  current = ui.$('#chart-fullscreen-root'); document.dispatchEvent(new ui.window.Event('fullscreenchange')); open(ui); input(ui, '7');
   assert.equal(ui.$('#function-commands').parentElement, current);
   press(ui, 'Enter'); press(ui, 'Enter', { repeat: true });
   assert.equal(exits, 1); finishExit(); await waitFor(() => !ui.$('#function-commands').open);
   assert.equal(ui.$('[data-category="marketIndices"]').getAttribute('aria-pressed'), 'true');
   document.dispatchEvent(new ui.window.KeyboardEvent('keyup', { key: 'Enter' }));
-  current = ui.$('.chart-panel'); open(ui); input(ui, '9'); press(ui, 'Enter');
+  current = ui.$('#chart-fullscreen-root'); document.dispatchEvent(new ui.window.Event('fullscreenchange')); open(ui); input(ui, '9'); press(ui, 'Enter');
   assert.equal(exits, 2); press(ui, 'Escape'); open(ui); finishExit(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(ui.$('#function-commands').open, true);
   assert.equal(ui.$('[data-category="marketIndices"]').getAttribute('aria-pressed'), 'true');
@@ -272,21 +273,21 @@ test('slash reveals mobile list search without changing its filters and letters 
   assert.deepEqual(ui.errors, []);
 });
 
-test('slash exits fullscreen once before opening list search and a rejected exit leaves focus unchanged', async t => {
+test('slash exits other fullscreen panels once before opening list search and a rejected exit leaves focus unchanged', async t => {
   const ui = setup(t, fixture, null); await ready(ui);
-  const document = ui.window.document; let current = ui.$('.chart-panel'), finish, exits = 0;
+  const document = ui.window.document; let current = ui.$('.comparison-panel'), finish, exits = 0;
   Object.defineProperty(document, 'fullscreenElement', { get: () => current });
   document.exitFullscreen = () => { exits++; return new Promise(resolve => { finish = () => {
     current = null; document.dispatchEvent(new ui.window.Event('fullscreenchange')); resolve();
   }; }); };
   ui.$('#toggle-left-sidebar').click(); // The button also waits for a fullscreen exit.
   finish(); await new Promise(resolve => setTimeout(resolve, 0)); exits = 0;
-  current = ui.$('.chart-panel'); ui.$('.chart-scroll').focus();
+  current = ui.$('.comparison-panel'); ui.$('.chart-scroll').focus();
   assert.equal(press(ui, '/'), true); press(ui, '/', { repeat: true });
   assert.equal(exits, 1); assert.equal(ui.$('#stock-navigation').hidden, true);
   finish(); await waitFor(() => document.activeElement === ui.$('#stock-search'));
   assert.equal(ui.$('#stock-navigation').hidden, false); assert.equal(ui.$('#global-stock-search').hidden, true);
-  current = ui.$('.chart-panel'); ui.$('.chart-scroll').focus();
+  current = ui.$('.comparison-panel'); ui.$('.chart-scroll').focus();
   document.exitFullscreen = () => Promise.reject(new Error('fullscreen denied'));
   press(ui, '/'); await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(document.activeElement, ui.$('.chart-scroll'));

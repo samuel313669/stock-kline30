@@ -93,14 +93,14 @@ test('shared bases remain independent through mode changes, preferences, schemes
   const card = ui.$('.stock-view'), originalWindow = card.getDateWindow();
   for (const width of [390, 320]) {
     ui.window.innerWidth = width; ui.window.dispatchEvent(new ui.window.Event('resize'));
-    ui.$('.chart-fullscreen').click(); await frame(ui); assert.equal(fullscreenElement, ui.$('.chart-panel'));
+    ui.$('.chart-fullscreen').click(); await frame(ui); assert.equal(fullscreenElement, ui.$('#chart-fullscreen-root'));
     assert.equal(paint(body(ui, 4)), color); assert.deepEqual(card.getDateWindow(), originalWindow);
     ui.$('.chart-fullscreen').click(); await frame(ui); assert.equal(fullscreenElement, null);
   }
   const press = (key, shiftKey = false) => ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, altKey: /^[a-z]$/i.test(key), shiftKey, bubbles: true, cancelable: true }));
   change(ui, '.candle-color-select', 'previousClose');
   for (const mode of indicators.colorModes.slice(1).concat('previousClose')) { press('c'); assert.equal(ui.$('.candle-color-select').value, mode); }
-  for (const mode of Object.keys(indicators.priceLevelColorModes).reverse()) {
+  for (const mode of [...Object.keys(indicators.priceLevelColorModes), ...Object.keys(indicators.candlePatternModes)].reverse()) {
     press('C', true); assert.equal(ui.$('.candle-color-select').value, mode);
   }
   press('C', true); assert.equal(ui.$('.candle-color-select').value, 'volumePattern');

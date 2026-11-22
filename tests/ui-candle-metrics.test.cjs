@@ -8,6 +8,23 @@ const ready = $ => $('#app').getAttribute('aria-busy') === 'false' && $('[data-b
 const press = (ui, key, options = {}) => ui.$('.chart-scroll').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
 const point = (ui, index, type = 'mousemove') => ui.$(`[data-bar-index="${index}"]`).dispatchEvent(new ui.window.MouseEvent(type, { bubbles: true, clientX: 100, clientY: 100 }));
 
+function checkTopReadings(ui) {
+  const { $, window } = ui, metrics = $('.candle-metrics'), top = $('#top-candle-metrics');
+  assert.equal(top.hidden, false);
+  assert.equal($('[data-top-candle-stock]').textContent, $('.stock-name h2').textContent);
+  assert.ok(window.document.title.startsWith($('.stock-name h2').textContent + ' · 涨跌幅 '));
+  assert.equal(top.dataset.candleAt, metrics.dataset.candleAt);
+  assert.equal($('[data-top-candle-at]').textContent, metrics.dataset.candleAt || '—');
+  for (const key of ['close', 'amplitude']) {
+    const node = $(`[data-top-candle-metric="${key}"]`), source = $(`[data-candle-metric="${key}"]`);
+    assert.equal(node.textContent, source.textContent);
+    assert.equal(node.className, source.className);
+    assert.ok(window.document.title.includes((key === 'close' ? '涨跌幅 ' : '振幅 ') + source.textContent));
+  }
+  assert.ok(window.document.title.includes(metrics.dataset.candleAt || '无可见K线'));
+  assert.ok(top.title.includes(metrics.title));
+}
+
 function metricsFixture(req) {
   if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
   return allTimeframesFixture(req).json().then(payload => {
@@ -42,6 +59,7 @@ test('title metrics follow hovering, pinned and keyboard cursors, window changes
   assert.equal(metrics.dataset.candleAt, dates.at(-1) + ' 15:00');
   assert.equal($('[data-candle-cursor-date] b').textContent, dates.at(-1) + ' 15:00');
   assert.deepEqual(values($), ['+11.00%', '+6.00%', '7.00%', '+14.00%', '+7.00%']);
+  checkTopReadings(ui);
   const reads = ui.requests.filter(req => /^\/api\/stocks\/\d{6}$/.test(req.route)).length;
   point(ui, 0);
   assert.equal(metrics.dataset.candleAt, dates[0] + ' 10:00');
@@ -52,13 +70,18 @@ test('title metrics follow hovering, pinned and keyboard cursors, window changes
   assert.match(metrics.title, /基准收盘价 100/);
   assert.match(metrics.title, new RegExp(`${year}-01-02`));
   assert.equal($('.latest').textContent, latest);
+  checkTopReadings(ui);
   point(ui, 0, 'click'); point(ui, 1);
   $('.chart-svg').dispatchEvent(new window.MouseEvent('mouseleave'));
   assert.equal(metrics.dataset.candleIndex, '0');
   press(ui, 'ArrowRight'); assert.equal(metrics.dataset.candleIndex, '1');
   assert.equal(values($)[1], '0.00%');
+  checkTopReadings(ui);
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+  checkTopReadings(ui);
   $('.tooltip-close').click();
   assert.equal(metrics.dataset.candleAt, dates.at(-1) + ' 15:00');
+  checkTopReadings(ui);
   point(ui, 0); $('.chart-svg').dispatchEvent(new window.MouseEvent('mouseleave'));
   assert.equal(metrics.dataset.candleAt, dates.at(-1) + ' 15:00');
   $('.range-preset[data-days="1"]').click();
@@ -74,6 +97,7 @@ test('title metrics follow hovering, pinned and keyboard cursors, window changes
   assert.equal($('[data-candle-cursor-date] b').textContent, '—');
   assert.deepEqual(values($), keys.map(() => '—'));
   assert.match(metrics.title, /没有可见K线/);
+  checkTopReadings(ui);
   $('.show-all').click(); await waitFor(() => metrics.dataset.candleAt === dates[0] + ' 15:00');
   $('.candle-color-button[data-color-mode="todayOpen"]').click();
   await waitFor(() => $('[data-candle-body-index]').dataset.colorReferenceKind === 'todayOpen');
@@ -94,6 +118,7 @@ test('all periods and adjustments use matching daily or actual period-start base
       press(ui, 'Home', { ctrlKey: true });
       assert.deepEqual(values($), ['+2.00%', '-1.00%', '7.00%', '+5.00%', '-2.00%'], `${adjustment}/${period}`);
       assert.equal($('.candle-metrics').dataset.candleBaseline, String(({ none: 1, qfq: .5, hfq: 2 })[adjustment] * 100));
+      checkTopReadings(ui);
       if (['week', 'month'].includes(period)) assert.match($('.candle-metrics').title, new RegExp(`${Number(year) - 1}-12-31`));
     }
   }
@@ -112,10 +137,12 @@ test('missing or invalid baselines stay unknown and tiny rounded changes display
     assert.deepEqual(values($), keys.map(() => '—'));
     assert.equal($('.candle-metrics').dataset.candleBaseline, '');
     assert.match($('.candle-metrics').title, /基准缺失/);
+    checkTopReadings(ui);
   }
   point(ui, 5);
   assert.deepEqual(values($), ['0.00%', '0.00%', '0.01%', '0.00%', '0.00%']);
   assert.ok(keys.every(key => $(`[data-candle-metric="${key}"]`).className === 'flat'));
+  checkTopReadings(ui);
   point(ui, 6); assert.deepEqual(values($), keys.map(() => '0.00%'));
   assert.deepEqual(ui.errors, []);
 });
@@ -131,6 +158,7 @@ test('failed and empty stock loads and stale replies keep title readings attache
   $('.stock-nav[data-key="000002"]').click();
   await waitFor(() => $('.stock-load-toast').dataset.state === 'error' && ready($));
   assert.equal($('.stock-view'), original); assert.deepEqual(values($), expected);
+  checkTopReadings(ui);
   assert.equal($('.stock-load-toast').hidden, false);
   mode = 'pending'; $('.retry-stock').click(); await waitFor(() => stale);
   $('.stock-nav[data-key="000001"]').click(); await waitFor(() => ready($));
@@ -138,11 +166,32 @@ test('failed and empty stock loads and stale replies keep title readings attache
   stale.resolve(metricsFixture(stale.req));
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal($('.stock-view'), original); assert.deepEqual(values($), expected);
+  checkTopReadings(ui);
   mode = 'empty'; $('.stock-nav[data-key="000002"]').click();
   await waitFor(() => $('.stock-view').stockData.key === '000002' && $('#app').getAttribute('aria-busy') === 'false');
   assert.equal($('.candle-metrics'), null);
+  assert.equal($('#top-candle-metrics').hidden, true);
+  assert.doesNotMatch(ui.window.document.title, /涨跌幅|振幅/);
   $('.stock-nav[data-key="000001"]').click(); await waitFor(() => ready($));
   assert.equal($('.stock-view'), original); assert.deepEqual(values($), expected);
+  checkTopReadings(ui);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('top readings are shared by chart and trading and cleared outside candle views', async t => {
+  const ui = setup(t, metricsFixture), { $ } = ui;
+  ui.window.HTMLCanvasElement.prototype.getContext = () => null;
+  await waitFor(() => ready($));
+  for (const view of ['trading', 'statistics', 'chart', 'quotes', 'chart', 'comparison', 'chart']) {
+    $(`[data-view="${view}"]`).click();
+    await waitFor(() => ui.window.document.body.dataset.workspaceView === view);
+    if (['chart', 'trading'].includes(view)) checkTopReadings(ui);
+    else {
+      assert.equal($('#top-candle-metrics').hidden, true);
+      assert.equal($('#top-candle-metrics').dataset.candleAt, '');
+      assert.doesNotMatch(ui.window.document.title, /涨跌幅|振幅/);
+    }
+  }
   assert.deepEqual(ui.errors, []);
 });
 

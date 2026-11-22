@@ -10,6 +10,8 @@ from board_indices import BoardIndices, CHART_INDEX_CATEGORIES, index_instrument
 from market_data import ADJUSTMENTS, CHART_PERIODS, DataError, TZ, now, read_minute_bars, valid_factor
 from runtime_support import redact
 from market_cap import MarketCaps
+from rounding_bottom import classify_rounding_bottom
+from turning_patterns import classify_turning_pattern
 
 RETURN_RANGES = {"recent3": (3, 0), "recent6": (6, 0), "recent10": (10, 0), "recent20": (20, 0),
                  "days6to10": (10, 5), "days11to20": (20, 10)}
@@ -41,7 +43,12 @@ def sample_segments(segments, target):
     return result
 
 
-def build_curve(timeline, closes, baseline_at, target, missing_label):
+def shape_metrics(timeline, closes, window):
+    bottom = classify_rounding_bottom(timeline, closes, window)
+    return {"roundingBottom": bottom, "turningPattern": classify_turning_pattern(timeline, closes, window, bottom)}
+
+
+def build_curve(timeline, closes, baseline_at, target, missing_label, *, rounding_timeline=None, rounding_window=60):
     """Cumulative percent versus one close. The anchor may sit outside the timeline."""
     if baseline_at not in closes:
         kind = "统一起点" if baseline_at == timeline[0] else "0轴"
@@ -82,7 +89,8 @@ def build_curve(timeline, closes, baseline_at, target, missing_label):
     observed = sum(map(len, segments))
     return {"segments": sampled, "count": observed, "missing": len(timeline) - observed,
             "lastAt": timeline[last], "lastPct": segments[-1][-1][1],
-            "sampled": sum(map(len, sampled)) < observed, "drawMetrics": draw_metrics}
+            "sampled": sum(map(len, sampled)) < observed, "drawMetrics": draw_metrics,
+            **shape_metrics(timeline[-rounding_window:] if rounding_timeline is None else rounding_timeline, closes, rounding_window)}
 
 
 def curve_options(payload):
@@ -104,7 +112,20 @@ def calculation_timeline(payload, timeline, validate):
     return points
 
 
-def build_rolling_curve(timeline, calculation, closes, lookback, target):
+def rounding_options(payload, timeline, validate):
+    window = payload.get("roundingWindow", 60)
+    if type(window) is not int or not 20 <= window <= 3840:
+        raise DataError("弧形底部根数须为20—3840的整数。")
+    points = payload.get("roundingTimeline", timeline[-window:])
+    if not isinstance(points, list) or not 1 <= len(points) <= window:
+        raise DataError("弧形底部须提供不超过设定根数的参考时间轴。")
+    validate(points)
+    if points[-1] != timeline[-1]:
+        raise DataError("弧形底部判断须截止当前窗口末点，不能使用未来行情。")
+    return window, points
+
+
+def build_rolling_curve(timeline, calculation, closes, lookback, target, *, rounding_timeline=None, rounding_window=60):
     """Count reference bars, never stock observations; project only after calculation."""
     visible = {stamp: index for index, stamp in enumerate(timeline)}
     segments, segment = [], []
@@ -139,7 +160,8 @@ def build_rolling_curve(timeline, calculation, closes, lookback, target):
             "lastAt": timeline[segments[-1][-1][0]], "lastPct": segments[-1][-1][1],
             "sampled": sum(map(len, sampled)) < count,
             "drawMetrics": {"maxAbsPct": max(abs(minimum), abs(maximum)), "rangePct": maximum - minimum,
-                            "returnStdPct": statistics.pstdev(returns) if len(returns) >= 2 else None}}
+                            "returnStdPct": statistics.pstdev(returns) if len(returns) >= 2 else None},
+            **shape_metrics(timeline[-rounding_window:] if rounding_timeline is None else rounding_timeline, closes, rounding_window)}
 
 
 class StockComparison:
@@ -423,6 +445,7 @@ class StockComparison:
                 groups.add(group)
                 previous = point
         validate(timeline)
+        rounding_window, rounding_timeline = rounding_options(payload, timeline, validate)
         calculation = calculation_timeline(payload, timeline, validate) if curve_mode == "rolling" else timeline
         raw = payload.get("baselineAt", None)
         if curve_mode == "rolling":
@@ -437,7 +460,7 @@ class StockComparison:
         for code in codes:
             try:
                 series.append(self._one(catalog[code], timeline, period, mode, target, refresh, clock, baseline_at,
-                                        calculation, curve_mode, lookback))
+                                        calculation, curve_mode, lookback, rounding_timeline, rounding_window))
             except (DataError, OSError) as exc:
                 issues.append({"key": code, "reason": redact(str(exc))})
         result = {"baselineAt": baseline_at, "period": period, "adjust": mode, "curveMode": curve_mode, "lookback": lookback,
@@ -463,15 +486,16 @@ class StockComparison:
             raise DataError("绘图采样数量须为8—5000的整数，或0（完整数据）。")
         if type(payload.get("refresh", False)) is not bool:
             raise DataError("刷新标志须为布尔值。")
+        def validate(points):
+            if (any(not isinstance(point, str) or point not in allowed for point in points)
+                    or points != sorted(set(points))):
+                raise DataError("涨跌段计算时间轴须为服务端确认的递增区间终点。")
+            expected = [row["end"] for row in ranges if points[0] <= row["end"] <= points[-1]]
+            if points != expected:
+                raise DataError("涨跌段计算时间轴不能跳过参考区间。")
+        rounding_window, rounding_timeline = rounding_options(payload, timeline, validate)
         calculation = timeline
         if curve_mode == "rolling":
-            def validate(points):
-                if (any(not isinstance(point, str) or point not in allowed for point in points)
-                        or points != sorted(set(points))):
-                    raise DataError("涨跌段计算时间轴须为服务端确认的递增区间终点。")
-                expected = [row["end"] for row in ranges if points[0] <= row["end"] <= points[-1]]
-                if points != expected:
-                    raise DataError("涨跌段计算时间轴不能跳过参考区间。")
             calculation = calculation_timeline(payload, timeline, validate)
         raw = payload.get("baselineAt", None)
         if curve_mode == "rolling":
@@ -486,6 +510,8 @@ class StockComparison:
         needed = set(calculation) | ({baseline_at} if baseline_at else set())
         covered = [row for row in ranges if row["end"] in needed]
         start, end = min(row["start"] for row in covered), max(needed)
+        shape_points = set(rounding_timeline)
+        shape_ranges = [row for row in ranges if row["end"] in shape_points]
         for key in payload["codes"]:
             try:
                 stock = catalog[key]
@@ -502,8 +528,21 @@ class StockComparison:
                     closes = {point: close * factors[point[:10]] for point, close in closes.items()
                               if valid_factor(point[:10], factors.get(point[:10]))}
                     source["meta"] = {**source["meta"], **details}
-                curve = (build_rolling_curve(timeline, calculation, closes, lookback, target) if curve_mode == "rolling"
-                         else build_curve(timeline, closes, baseline_at, target, "完整涨跌段行情"))
+                shape_options = dict(rounding_timeline=rounding_timeline, rounding_window=rounding_window)
+                curve = (build_rolling_curve(timeline, calculation, closes, lookback, target, **shape_options) if curve_mode == "rolling"
+                         else build_curve(timeline, closes, baseline_at, target, "完整涨跌段行情", **shape_options))
+                shape_closes = closes
+                if shape_points - needed:
+                    shape_closes = {}
+                    try:
+                        shape_source = load_base(self.provider, key, context["basePeriod"], "none" if stock.get("instrumentType") else mode,
+                            boards=self.boards, refresh=payload.get("refresh", False), clock=self.clock(),
+                            baseline_date=payload.get("baselineDate"), start=min(row["start"] for row in shape_ranges), end=rounding_timeline[-1])
+                        shape_bars, shape_metadata = aggregate(shape_source["bars"], shape_ranges)
+                        shape_closes = {row[0] + " " + row[1]: row[5] for row in shape_bars if not shape_metadata[row[0] + " " + row[1]]["missingCount"]}
+                    except (DataError, OSError):
+                        pass
+                    curve.update(shape_metrics(rounding_timeline, shape_closes, rounding_window))
                 series.append({"key": key, **curve, "meta": source["meta"]})
             except (DataError, OSError) as exc:
                 issues.append({"key": key, "reason": redact(str(exc))})
@@ -512,12 +551,15 @@ class StockComparison:
                 "series": series, "issues": issues, "processed": len(payload["codes"])}
 
     def _one(self, stock, timeline, period, mode, target, refresh, clock, baseline_at,
-             calculation=None, curve_mode="cumulative", lookback=20):
+             calculation=None, curve_mode="cumulative", lookback=20, rounding_timeline=None, rounding_window=60):
         calculation = calculation or timeline
-        needed = set(calculation) | ({baseline_at} if baseline_at else set())
+        rounding_timeline = timeline[-rounding_window:] if rounding_timeline is None else rounding_timeline
+        curve_needed = set(calculation) | ({baseline_at} if baseline_at else set())
+        needed = curve_needed | set(rounding_timeline)
         def curve(closes):
-            return (build_rolling_curve(timeline, calculation, closes, lookback, target) if curve_mode == "rolling"
-                    else build_curve(timeline, closes, baseline_at, target, "收盘行情"))
+            options = dict(rounding_timeline=rounding_timeline, rounding_window=rounding_window)
+            return (build_rolling_curve(timeline, calculation, closes, lookback, target, **options) if curve_mode == "rolling"
+                    else build_curve(timeline, closes, baseline_at, target, "收盘行情", **options))
         if stock.get("synthetic"):
             source = self.boards.synthetic_reader().chart(stock["key"], stock.get("baselineDate"), period=period, refresh=refresh)
             closes = {row[0] + " " + row[1]: row[5] for row in source["bars"]}
@@ -531,13 +573,20 @@ class StockComparison:
             raise DataError("缺少本地日线文件。" if daily else "缺少本地5分钟行情文件。")
         before = path.stat()
         if daily:
-            first, last = min(needed)[:10], max(needed)[:10]
+            first, last = min(curve_needed)[:10], max(curve_needed)[:10]
             cutoff = min(clock.date() - dt.timedelta(days=clock.hour < 15), dt.date.fromisoformat(last))
             try:
-                rows = parse_daily(path.read_bytes(), cutoff, since=dt.date.fromisoformat(first))
+                blob = path.read_bytes()
+                rows = parse_daily(blob, cutoff, since=dt.date.fromisoformat(first))
             except DataError as exc:
                 raise DataError(str(exc).replace("指数", "个股")) from None
             closes = {row["date"] + " 15:00": row["close"] for row in rows}
+            if min(needed)[:10] < first:
+                try:
+                    history = parse_daily(blob, cutoff, since=dt.date.fromisoformat(min(needed)[:10]), skip_invalid=True)
+                    closes = {**{row["date"] + " 15:00": row["close"] for row in history}, **closes}
+                except DataError:
+                    pass
         else:
             rows, _ = read_minute_bars(path, clock.year, as_of=clock, minutes=int(period))
             closes = {row[0] + " " + row[1]: row[5] for row in rows}
@@ -550,9 +599,18 @@ class StockComparison:
         meta = {"localUpdatedAt": dt.datetime.fromtimestamp(after.st_mtime, TZ).isoformat(timespec="seconds"), **self._index_meta(stock)}
         factors = None
         if mode != "none":
-            required = {point[:10] for point in needed if point in closes}
+            required = {point[:10] for point in curve_needed if point in closes}
             factors, details = self._curve_factors(stock, required, refresh, clock, partial=curve_mode == "rolling")
             meta.update(details)
+            shape_dates = {point[:10] for point in rounding_timeline if point in closes} - required
+            if (len(rounding_timeline) == rounding_window and all(point in closes for point in rounding_timeline)
+                    and any(not valid_factor(day, factors.get(day)) for day in shape_dates)):
+                try:
+                    shape_factors, _ = self._curve_factors(stock, shape_dates, False, clock, partial=True)
+                    factors = {**factors, **{day: value for day, value in shape_factors.items()
+                        if not valid_factor(day, factors.get(day)) and valid_factor(day, value)}}
+                except (DataError, OSError):
+                    pass
         adjusted = {point: closes[point] * (factors[point[:10]] if factors is not None else 1)
                     for point in needed if point in closes and (factors is None or valid_factor(point[:10], factors.get(point[:10])))}
         return {"key": stock["key"], **curve(adjusted), "meta": meta}

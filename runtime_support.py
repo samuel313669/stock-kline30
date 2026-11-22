@@ -100,7 +100,7 @@ def configure_logging(directory):
 
 class NetworkGate:
     """Pace starts across both factor clients without holding any data locks."""
-    def __init__(self, interval=.35, concurrency=2):
+    def __init__(self, interval=.35, concurrency=4):
         self.interval = interval
         self.slots = threading.BoundedSemaphore(concurrency)
         self.lock = threading.Lock()

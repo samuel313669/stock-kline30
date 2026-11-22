@@ -59,6 +59,7 @@
       const period = getPeriod();
       if (period !== lastPeriod) { target = "current"; lastPeriod = period; }
       const settings = getSettings(), selected = groups(), editing = targetPeriod(), daily = target === "daily" || (!getGroupPeriod && editing === "day");
+      const hasBarPeriods = selected.some(group => p.definitions[group].barPeriods), onlyBarPeriods = selected.length && selected.every(group => p.definitions[group].barPeriods);
       if (!selected.length) {
         root.innerHTML = '<p class="section-note parameter-empty">当前编辑区没有带周期参数的指标。</p>'; signature = ""; return;
       }
@@ -69,14 +70,14 @@
       signature = next;
       root.innerHTML = `<div class="parameter-targets" role="group" aria-label="参数编辑范围">
         <button type="button" class="btn" data-parameter-target="current" aria-pressed="${target === "current"}">当前周期 · ${p.periodNames[period]}</button>
-        <button type="button" class="btn" data-parameter-target="daily" aria-pressed="${target === "daily"}" ${period === "day" && !selected.some(group => (getGroupPeriod?.(group) || period) !== "day") ? "hidden" : ""}>日线基准</button></div>
-        <p class="section-note indicator-timeframe-note">${daily ? "日线基准，单位为根。应用后清除本编辑区的周期覆盖，并重新换算。" : getGroupPeriod ? "各组使用下方标注的实际周期，周期单位为根。应用后保留其他周期的自定义参数。" : p.periodNames[period] + "参数，单位为根。自定义值仅用于当前周期；其他周期继续使用各自的设置。"}</p>
+        <button type="button" class="btn" data-parameter-target="daily" aria-pressed="${target === "daily"}" ${period === "day" && !selected.some(group => (getGroupPeriod?.(group) || period) !== "day") ? "hidden" : ""}>${onlyBarPeriods ? "通道默认根数" : "日线基准"}</button></div>
+        <p class="section-note indicator-timeframe-note">${daily ? onlyBarPeriods ? "通道默认根数，所有周期直接使用，不按日线时长换算。应用后保留各周期自定义覆盖。" : "日线基准，单位为根。应用后清除按时长换算指标的周期覆盖，并重新换算。" : getGroupPeriod ? "各组使用下方标注的实际周期，周期单位为根。应用后保留其他周期的自定义参数。" : p.periodNames[period] + "参数，单位为根。自定义值仅用于当前周期；其他周期继续使用各自的设置。"}${hasBarPeriods && !onlyBarPeriods ? " 恐贪通道直接按当前K线根数计算，不换算时长，各周期覆盖独立保留。" : ""}</p>
         <div class="parameter-groups">${selected.map(group => {
           const definition = p.definitions[group], groupEditing = editingPeriod(group), custom = !!settings.periodOverrides[groupEditing]?.[group];
           return `<fieldset class="parameter-group" data-parameter-section="${group}"><legend>${definition.label}</legend>
             ${definition.note ? `<p class="section-note parameter-rule-note">${definition.note}</p>` : ""}
             ${group === p.groupFor(settings.subIndicator) ? '<button type="button" class="text-button parameter-preset" data-parameter-preset="' + group + '">填入常用组合</button>' : ""}
-            <p class="section-note parameter-source">${daily ? "日线基准" : (getLabel?.() || (definition.reference ? "参考" : "主图")) + p.periodNames[groupEditing] + " · " + (custom ? "自定义" : "自动按日线基准换算")}</p>
+            <p class="section-note parameter-source">${daily ? definition.barPeriods ? "默认根数（各周期共用）" : "日线基准" : (getLabel?.() || (definition.reference ? "参考" : "主图")) + p.periodNames[groupEditing] + " · " + (custom ? "自定义" : definition.barPeriods ? "默认根数（不换算）" : "自动按日线基准换算")}</p>
             <div class="indicator-parameters">${Object.entries(definition.fields).map(([key, info]) => `<label class="${Array.isArray(info.value) ? "parameter-array" : ""}">${info.label}
               <input class="${info.className || ""}" data-parameter-group="${group}" data-parameter-field="${key}"
                 type="${Array.isArray(info.value) ? "text" : "number"}" ${Array.isArray(info.value) ? 'inputmode="text"' : `min="${info.minimum}" max="${info.type === "number" ? info.maximum : groupEditing === "day" ? 250 : 12000}" step="${info.step || 1}"`}
@@ -84,8 +85,8 @@
         }).join("")}</div>
         <p class="section-note parameter-empty" ${selected.length ? "hidden" : ""}>选择带周期参数的主图或副图指标后，可在此编辑。筹码线在“筹码与成本”中配置。</p>
         <p class="section-note parameter-limits" ${selected.length ? "" : "hidden"}>${daily ? "日线周期范围1—250" : "当前周期范围1—12000"}；周期单位为根，倍数与比例不随周期换算。回归至少2根。样本不足时留空，重复的独立线合并显示。</p>
-        <div class="parameter-actions"><button class="btn indicator-apply" type="button" ${selected.length ? "" : "hidden"}>${daily ? "应用日线基准并重算全部周期" : "应用当前周期参数"}</button>
-          <button class="text-button parameter-reset" type="button" ${daily ? "hidden" : ""} ${hasOverrides ? "" : "disabled"}>恢复日线换算</button></div>`;
+        <div class="parameter-actions"><button class="btn indicator-apply" type="button" ${selected.length ? "" : "hidden"}>${daily ? onlyBarPeriods ? "应用通道默认根数" : "应用日线基准并重算全部周期" : "应用当前周期参数"}</button>
+          <button class="text-button parameter-reset" type="button" ${daily ? "hidden" : ""} ${hasOverrides ? "" : "disabled"}>${onlyBarPeriods ? "恢复默认根数" : "恢复日线换算"}</button></div>`;
       for (const group of selected) {
         const draft = drafts.get(draftKey(group));
         for (const input of root.querySelectorAll(`[data-parameter-group="${group}"]`)) {
@@ -114,7 +115,8 @@
             else next.periodOverrides[frame] = { ...next.periodOverrides[frame], [group]: value };
           }
         }
-        if (onApply(next, target === "daily" || (!getGroupPeriod && editing === "day") ? "日线基准已保存，全部周期已重新换算" : "各组实际周期参数已保存")) {
+        if (onApply(next, target === "daily" || (!getGroupPeriod && editing === "day")
+          ? selected.some(group => p.definitions[group].barPeriods) ? "参数已保存，恐贪通道按根数计算，各周期自定义覆盖保留" : "日线基准已保存，全部周期已重新换算" : "各组实际周期参数已保存")) {
           if (target === "daily" || (!getGroupPeriod && editing === "day")) forgetDrafts();
           else { for (const group of selected) drafts.delete(draftKey(group)); signature = ""; }
           render(); root.querySelector(".indicator-apply").focus({ preventScroll: true });
@@ -142,11 +144,13 @@
       } else if (button.matches(".indicator-apply")) apply();
       else if (button.matches(".parameter-reset")) {
         const period = getPeriod();
-        const next = getGroupPeriod ? { ...getSettings(), periodOverrides: JSON.parse(JSON.stringify(getSettings().periodOverrides)) } : p.clearOverrides(getSettings(), period);
+        const selected = groups(), resetConverted = selected.some(group => !p.definitions[group].barPeriods);
+        const resetGroups = Object.keys(getSettings().periodOverrides[period] || {}).filter(group => selected.includes(group) || resetConverted && !p.definitions[group].barPeriods);
+        const next = getGroupPeriod ? { ...getSettings(), periodOverrides: JSON.parse(JSON.stringify(getSettings().periodOverrides)) } : p.clearOverrides(getSettings(), period, resetGroups);
         if (getGroupPeriod) for (const group of groups()) {
           const frame = editingPeriod(group); if (next.periodOverrides[frame]) delete next.periodOverrides[frame][group];
         }
-        if (onApply(next, "已恢复日线换算")) {
+        if (onApply(next, groups().every(group => p.definitions[group].barPeriods) ? "已恢复默认根数" : "已恢复日线换算")) {
           if (getGroupPeriod) forgetDrafts(); else forgetDrafts(period);
           render(); root.querySelector('[data-parameter-target="current"]').focus({ preventScroll: true });
         }

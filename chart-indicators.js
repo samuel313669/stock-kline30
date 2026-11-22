@@ -3,14 +3,19 @@
   "use strict";
   const parameters = typeof module !== "undefined" ? require("./indicator-parameters.js") : globalThis.KlineIndicatorParameters;
   const overlayNames = { sma: "普通均线 MA", ema: "指数均线 EMA", wma: "加权均线 WMA", gmma: "顾比均线 GMMA", regression: "线性回归线", boll: "布林带 BOLL",
-    bbi: "多空指标 BBI", hma: "赫尔均线 HMA", dema: "双重指数均线 DEMA", tema: "三重指数均线 TEMA", donchian: "唐奇安通道 DC", chipCost: "筹码成本线", vwma: "成交量加权均线 VWMA" };
+    bbi: "多空指标 BBI", hma: "赫尔均线 HMA", dema: "双重指数均线 DEMA", tema: "三重指数均线 TEMA", donchian: "唐奇安通道 DC", chipCost: "筹码成本线", vwma: "成交量加权均线 VWMA", zigzag: "ZigZag转向线",
+    fearGreedAtr: "恐贪 ATR", fearGreedBoll: "恐贪布林", fearGreedPercent: "恐贪百分比" };
   const subNames = { volume: "成交量 VOL", amount: "成交额 AMOUNT", macd: "MACD", kdj: "KDJ", rsi: "RSI", cci: "CCI", wr: "威廉指标 W&R", obv: "能量潮 OBV", atr: "真实波幅 ATR", bias: "乖离率 BIAS",
     dmi: "趋向指标 DMI", roc: "变动率 ROC", mtm: "动量 MTM", trix: "三重平滑 TRIX", mfi: "资金流量 MFI", cmf: "佳庆资金流 CMF", psy: "心理线 PSY", rangeReturn: "区间涨幅", changeAmplitude: "涨跌幅及振幅", bodyChange: "实体涨幅" };
   const overlayDescriptions = { sma: "按所设周期计算收盘均价。", ema: "按所设周期计算指数平滑均价。", wma: "近期收盘价权重更高，共用均线周期。",
     gmma: "短期与长期EMA组，观察不同周期的趋势。", regression: "两条可独立设置周期的滚动回归线，显示各窗口末端拟合价格。", boll: "所设周期均价及上下2倍标准差。",
     bbi: "四组MA的均值，显示为一条综合均线。", hma: "用加权均线组合减小滞后，共用均线周期。",
     dema: "单重与双重EMA组合，共用均线周期。", tema: "单重、双重、三重EMA组合，共用均线周期。", donchian: "所设周期此前最高、最低价及中轨，不含当前K线。",
-    chipCost: "每日筹码分位与平均成本；分钟图使用前一交易日数据。", vwma: "收盘价按成交量加权，使用独立周期。" };
+    chipCost: "每日筹码分位与平均成本；分钟图使用前一交易日数据。", vwma: "收盘价按成交量加权，使用独立周期。",
+    zigzag: "按所选价格相对最近极值的反向变化确认转折，默认收盘价、5%，可改价格来源和转向百分比。实线连接已确认转折点，虚线显示待确认末段；达到阈值后会回补历史转折，末段可重绘，仅用于走势复盘。缺价、缺失时段或不完整涨跌段中断连线。",
+    fearGreedAtr: parameters.definitions.fearGreedAtr.note + " 绿色恐慌线、红色贪婪线，均为实线；缺价或行情不连续时重新暖机，仅表示价格偏离区间。",
+    fearGreedBoll: parameters.definitions.fearGreedBoll.note + " 绿色恐慌线、红色贪婪线，均为虚线；缺价或行情不连续时重新暖机，仅表示价格偏离区间。",
+    fearGreedPercent: parameters.definitions.fearGreedPercent.note + " 绿色恐慌线、红色贪婪线，均为点线；缺价或行情不连续时重新暖机，仅表示价格偏离区间。" };
   const subDescriptions = { volume: "成交量及可编辑均量线，单位为股；量/均量使用最短周期，均量包含当前K线。", macd: "DIF、DEA与MACD柱；游标显示交叉、柱值转正转负及扩大缩小。", kdj: "K、D、J三条线，参考20/50/80；阈值状态以K线数值为准，J不裁切。",
     changeAmplitude: "按当前K线周期取截至当前的最近N根K线，默认N=1，各副图、各周期独立保存。日线计日，分钟线计根，周/月线计周/月，涨跌段计段。以区间首根原有前收为基准B：涨跌幅＝（当前收盘−B）÷B×100%，振幅＝（区间最高−区间最低）÷B×100%。分钟线以前一根收盘为基准，每日首个标准时段使用昨收；日线使用昨收，周/月线及涨跌段使用上一周期收盘。计算使用完整已加载行情，隐藏时段、缩放和平移只改变展示。历史不足N根、基准无效或所需行情缺失时留空；振幅要求区间高低价全部有效，涨跌段沿用完整性检查。红涨绿跌柱及黄色振幅线共用百分比纵轴；两序列独立选择绝对值>、≥、<、≤条件，旧设置沿用≥。两序列可分别配置Top开关、比例与绝对值最大／最小排名；涨跌幅默认涨跌分别排名，可切换合并绝对值排名并包含零值。先按当前窗口与已显示时段的原始有效样本排名，数量向上取整、边界并列全部保留，再与数值条件取交集。原始振幅小于绝对涨跌幅的柱位默认突出背景，可独立关闭，浮点相等不触发。过滤只影响绘制，游标保留原始值。",
     bodyChange: "实体涨幅＝（末根收盘价÷首根开盘价−1）×100%。使用当前周期实际存在的最近N根K线，包含当前柱；N默认1，可设1—12000，各副图槽位、各周期独立保存。使用同一复权口径的真实开收盘价，不随K线着色或价格来源改变。正值红柱、负值绿柱，保留零线；历史不足、开收盘价无效或必要因子缺失时留空，不补造行情。同周期、同N区间、同复权，比较实体涨幅与参考涨跌幅的带符号未舍入原值（如−2%大于−5%）；较大淡红、较小淡蓝，背景透明度18%，相等或任一值缺失无背景。参考涨跌幅以区间首根前收为基准：日线用昨收，分钟线用同日前一根收盘、每日首时段用昨收，周／月／涨跌段用上一周期收盘。参考缺失仍保留有效实体涨幅。图例和游标显示N、实际区间、参考值及比较结果，背景独立于主图背景开关。",
@@ -145,6 +150,88 @@
     + (spec.direction === "down" ? "绿色" : "红色") + "，不分阳阴平盘，不随幅度加深；相等、未命中或缺数据灰色。"
     + "共用图表页价位线的回看／确认参数，默认回看120根、左右各3根；参考区间不含本根，波段点须在上一根结束时已完成右侧确认。"
     + "历史不足、无对应波段点、无效行情、缺失交易日／时段或不完整涨跌段灰显。价位线显隐、背景和缺口开关不影响配色，当前价位线可能与上一根参考价不同。";
+  const candlePatternModes = {
+    bullishEngulfing: { label: "阳包阴形态", color: "#f16b73", bullish: true },
+    bearishEngulfing: { label: "阴包阳形态", color: "#45c791", bullish: false },
+    stageShock: { label: "阶段剧振后续" }
+  };
+  for (const mode of ["bullishEngulfing", "bearishEngulfing"]) colorNames[mode] = candlePatternModes[mode].label
+    + "：前后两根须为连续有效的相反阴阳线，仅突出后根，阳包阴固定红色、阴包阳固定绿色，其余灰色。共用实体／整根口径，默认实体；实体比较开收范围，整根比较最高最低范围。允许一端相等，至少一端严格超出，平盘不命中。缺成交量不影响判断，隐藏时段、缩放和价格来源不影响计算。";
+  colorNames.stageShock = "阶段剧振后续：最近N根含本根，振幅＝（区间最高−最低）÷区间首根前收×100%。达到阈值后突出其后第1至M根，阳线固定红、阴线固定绿、平盘灰；触发柱自身不因本次触发着色。每根达标柱延长观察范围，重叠合并，详情使用最近一根先前触发柱。默认N=20、阈值20%、M=10，各周期共用参数并按当前周期K线根数计数；行情中断清除观察范围，缺有效前收不触发，缺成交量不影响判断。";
+  const structuralCandleModes = {
+    bullishHarami: { label: "看涨孕线", bars: 2, bullish: true },
+    bearishHarami: { label: "看跌孕线", bars: 2, bullish: false },
+    piercingLine: { label: "刺透形态", bars: 2, bullish: true },
+    darkCloudCover: { label: "乌云盖顶", bars: 2, bullish: false },
+    morningStar: { label: "早晨之星", bars: 3, bullish: true },
+    eveningStar: { label: "黄昏之星", bars: 3, bullish: false },
+    threeWhiteSoldiers: { label: "红三兵", bars: 3, bullish: true },
+    threeBlackCrows: { label: "三只乌鸦", bars: 3, bullish: false },
+    risingThreeMethods: { label: "上升三法", bars: 5, bullish: true },
+    fallingThreeMethods: { label: "下降三法", bars: 5, bullish: false },
+    doji: { label: "十字星", bars: 1, color: "#ffd000", colorLabel: "黄" },
+    dragonflyDoji: { label: "蜻蜓十字", bars: 1, color: "#548de0", colorLabel: "蓝" },
+    gravestoneDoji: { label: "墓碑十字", bars: 1, color: "#efad46", colorLabel: "橙" }
+  };
+  const candlePatternDefaults = () => ({ longBodyPct: 60, smallBodyPct: 50, dojiBodyPct: 10,
+    shortShadowPct: 10, longShadowPct: 60, closeExtremePct: 20 });
+  function normalizeCandlePatternColor(value = {}) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("K线形态参数无效。");
+    const result = Object.fromEntries(Object.entries(candlePatternDefaults()).map(([key, fallback]) =>
+      [key, value[key] === undefined ? fallback : value[key]]));
+    if (!Object.values(result).every(Number.isFinite)) throw new Error("K线形态六项参数须为有限百分数。");
+    const p = result;
+    if (!(p.longBodyPct > 0 && p.longBodyPct <= 100)) throw new Error("K线形态长实体须满足0<比例≤100%。");
+    if (!(p.smallBodyPct > 0 && p.smallBodyPct < 100)) throw new Error("K线形态小实体须满足0<比例<100%。");
+    if (!(p.dojiBodyPct >= 0 && p.dojiBodyPct < p.longBodyPct)) throw new Error("K线形态十字实体须满足0≤比例<长实体比例。");
+    if (!(p.shortShadowPct >= 0 && p.shortShadowPct < 50)) throw new Error("K线形态短影须满足0≤比例<50%。");
+    if (!(p.longShadowPct > 50 && p.longShadowPct <= 100)) throw new Error("K线形态长影须满足50<比例≤100%。");
+    if (!(p.closeExtremePct >= 0 && p.closeExtremePct <= 50)) throw new Error("K线形态收盘距极值须满足0≤比例≤50%。");
+    return result;
+  }
+  function candlePatternRule(mode, p = candlePatternDefaults()) {
+    const long = "长实体≥自身振幅" + p.longBodyPct + "%", small = "小实体≤首根实体" + p.smallBodyPct + "%";
+    const rules = {
+      bullishHarami: "长阴后小阳，后根实体包含于首根，允许一端相等且至少一端严格内缩；平盘不命中。",
+      bearishHarami: "长阳后小阴，后根实体包含于首根，允许一端相等且至少一端严格内缩；平盘不命中。",
+      piercingLine: "长阴后长阳，后根实体严格跨过首根实体中点，收盘仍低于首根开盘；允许开盘在前根实体内。",
+      darkCloudCover: "长阳后长阴，后根实体严格跨过首根实体中点，收盘仍高于首根开盘；允许开盘在前根实体内。",
+      morningStar: "首根长阴，中间小实体整体位于首根实体中点以下（含边界），末根长阳收盘严格越过中点。",
+      eveningStar: "首根长阳，中间小实体整体位于首根实体中点以上（含边界），末根长阴收盘严格越过中点。",
+      threeWhiteSoldiers: "连续三根长阳，收盘严格递增，后两根开盘在前根实体内（含边界）；每根收盘距最高≤自身振幅" + p.closeExtremePct + "%。",
+      threeBlackCrows: "连续三根长阴，收盘严格递减，后两根开盘在前根实体内（含边界）；每根收盘距最低≤自身振幅" + p.closeExtremePct + "%。",
+      risingThreeMethods: "首末长阳，中间三根小实体整根在首根高低内（含边界），允许混合阴阳；末根收盘严格突破首根最高。",
+      fallingThreeMethods: "首末长阴，中间三根小实体整根在首根高低内（含边界），允许混合阴阳；末根收盘严格突破首根最低。",
+      doji: "振幅>0，实体≤自身振幅" + p.dojiBodyPct + "%（包含蜻蜓、墓碑特型）；一字线不命中。",
+      dragonflyDoji: "满足十字星（实体≤振幅" + p.dojiBodyPct + "%），上影≤振幅" + p.shortShadowPct + "%、下影≥振幅" + p.longShadowPct + "%；振幅须>0。",
+      gravestoneDoji: "满足十字星（实体≤振幅" + p.dojiBodyPct + "%），下影≤振幅" + p.shortShadowPct + "%、上影≥振幅" + p.longShadowPct + "%；振幅须>0。"
+    };
+    const spec = structuralCandleModes[mode];
+    const usesSmallBody = ["bullishHarami", "bearishHarami", "morningStar", "eveningStar", "risingThreeMethods", "fallingThreeMethods"].includes(mode);
+    return rules[mode] + (spec.bars > 1 ? " " + long + (usesSmallBody ? "；" + small : "") + "。" : "")
+      + " 仅突出完成的最后一根；结构识别，不强制前期趋势或跳空，各周期共用参数。";
+  }
+  for (const [mode, spec] of Object.entries(structuralCandleModes)) {
+    spec.color ||= spec.bullish ? "#f16b73" : "#45c791";
+    spec.colorLabel ||= spec.bullish ? "红" : "绿";
+    candlePatternModes[mode] = spec;
+    colorNames[mode] = spec.label + "：" + candlePatternRule(mode) + " 命中固定" + spec.colorLabel
+      + "色，其余及行情不足灰色。使用完整已加载同复权真实OHLC，缺量和缺前收不影响，缺失时段／周期或不完整涨跌段中断组合。";
+  }
+  const stageShockDefaults = () => ({ lookback: 20, threshold: 20, followBars: 10 });
+  function normalizeEngulfingComparison(value = "body") {
+    if (!["body", "range"].includes(value)) throw new Error("包覆口径须选择实体或整根。");
+    return value;
+  }
+  function normalizeStageShockColor(value = {}) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("阶段剧振参数无效。");
+    const result = { ...stageShockDefaults(), ...value };
+    for (const [key, label] of [["lookback", "回看N"], ["followBars", "后续M"]]) {
+      if (!Number.isInteger(result[key]) || result[key] < 1 || result[key] > 12000) throw new Error("阶段剧振" + label + "须为1—12000的整数，单位为当前周期K线数。");
+    }
+    if (!Number.isFinite(result.threshold) || result.threshold <= 0) throw new Error("阶段剧振阈值须为大于0的有限百分数。");
+    return { lookback: result.lookback, threshold: result.threshold, followBars: result.followBars };
+  }
   const colorModes = Object.keys(colorNames);
   function normalizeOpeningTrends(value = []) {
     if (!Array.isArray(value) || value.some(trend => !openingTrendOrder.includes(trend))) throw new Error("开盘走势选择无效；须选择高开高走、低开低走、高开低走或低开高走。");
@@ -183,7 +270,15 @@
   const priceRangeDefaults = () => ({ high: { min: 3, max: 480 }, low: { min: 3, max: 480 } });
   const priceLevelTypes = { support: { label: "支撑位", color: "#45c791" }, resistance: { label: "阻力位", color: "#f16b73" },
     bottom: { label: "抄底位", color: "#548de0" }, top: { label: "逃顶位", color: "#ffd000" } };
-  const priceLevelDefaults = () => ({ enabled: true, visible: Object.fromEntries(Object.keys(priceLevelTypes).map(key => [key, true])), lookback: 120, confirmation: 3 });
+  const priceLevelMethods = { swing: "已确认波段", volumeSwing: "放量波段", volumeProfile: "成交量分布（估算）", pivot: "传统枢轴点（前一根）" };
+  const priceLevelMethodNotes = {
+    swing: "取收盘价下方最近的已确认波段低点、上方最近的已确认波段高点；相等可选。波段点须严格低于／高于左右各N根，右侧N根出现后确认，左右邻居均在回看区间内。",
+    volumeSwing: "在已确认波段点中，额外要求该根成交量不低于左侧N根平均成交量的指定倍数，且左侧均量大于0；再按收盘价选最近的下方低点、上方高点。",
+    volumeProfile: "将回看区间最低至最高价等分为指定箱数，把每根K线成交量归入典型价（最高＋最低＋收盘）÷3所在箱。选成交量局部峰箱的中心价，取收盘价上下最近者；连续等量峰箱合并取中心。属于K线估算，不是逐笔成交或实际持仓分布。",
+    pivot: "使用计算时点前一根当前周期K线的最高H、最低L、收盘C，计算P=(H+L+C)/3及传统S1—S3、R1—R3，从七个正价位中选收盘价上下最近者。分钟图使用前一根分钟K线，不换算为前日。回看根数用于区间有效性检查及抄底／逃顶。"
+  };
+  const priceLevelDefaults = () => ({ enabled: true, visible: Object.fromEntries(Object.keys(priceLevelTypes).map(key => [key, true])), lookback: 120, confirmation: 3,
+    method: "swing", volumeMultiplier: 1.5, profileBins: 24 });
   function normalizePriceLevels(value = priceLevelDefaults()) {
     const defaults = priceLevelDefaults();
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("价位线设置无效。");
@@ -194,14 +289,32 @@
       || Object.keys(visible).some(key => !Object.hasOwn(priceLevelTypes, key))) throw new Error("价位线显隐设置须为开启或关闭。");
     const lookback = value.lookback === undefined ? defaults.lookback : value.lookback;
     const confirmation = value.confirmation === undefined ? defaults.confirmation : value.confirmation;
+    const method = value.method === undefined ? defaults.method : value.method;
+    const volumeMultiplier = value.volumeMultiplier === undefined ? defaults.volumeMultiplier : value.volumeMultiplier;
+    const profileBins = value.profileBins === undefined ? defaults.profileBins : value.profileBins;
+    if (typeof method !== "string" || !Object.hasOwn(priceLevelMethods, method)) throw new Error("价位线支撑／阻力算法无效。");
     if (!Number.isInteger(lookback) || lookback < 7 || lookback > 12000) throw new Error("价位线回看根数须为7—12000的整数。");
     if (!Number.isInteger(confirmation) || confirmation < 1 || confirmation > 50) throw new Error("价位线确认根数须为1—50的整数。");
-    if (lookback < confirmation * 2 + 1) throw new Error("价位线回看根数至少为确认根数的两倍加一。");
-    return { enabled, visible: { ...defaults.visible, ...visible }, lookback, confirmation };
+    if (["swing", "volumeSwing"].includes(method) && lookback < confirmation * 2 + 1) throw new Error("价位线回看根数至少为确认根数的两倍加一。");
+    if (!Number.isFinite(volumeMultiplier) || volumeMultiplier < 1 || volumeMultiplier > 20) throw new Error("价位线放量倍数须为1—20的有限数。");
+    if (!Number.isInteger(profileBins) || profileBins < 4 || profileBins > 120) throw new Error("价位线价格箱数须为4—120的整数。");
+    return { enabled, visible: { ...defaults.visible, ...visible }, lookback, confirmation, method, volumeMultiplier, profileBins };
+  }
+  function priceLevelSummary(settings) {
+    return priceLevelMethods[settings.method] + " · 回看" + settings.lookback + "根"
+      + (["swing", "volumeSwing"].includes(settings.method) ? " · 左右各" + settings.confirmation + "根确认" : "")
+      + (settings.method === "volumeSwing" ? " · 放量≥" + settings.volumeMultiplier + "倍" : "")
+      + (settings.method === "volumeProfile" ? " · " + settings.profileBins + "个价格箱" : "");
+  }
+  function priceLevelMissingReason(key, settings) {
+    if (!["support", "resistance"].includes(key)) return "无有效区间参考价";
+    if (settings.method === "pivot") return "当前收盘价" + (key === "support" ? "下方" : "上方") + "无有效枢轴价位";
+    if (settings.method === "volumeProfile") return "当前收盘价" + (key === "support" ? "下方" : "上方") + "无成交量峰值";
+    return (settings.method === "volumeSwing" ? "无满足放量条件的已确认波段" : "无合格已确认波段") + (key === "support" ? "低点" : "高点");
   }
   // Each loaded, immutable series owns its caches. Display filters never enter the calculation.
   function createPriceLevelCalculator(bars, { times = ["15:00"], period = "day", calendar = [] } = {}) {
-    const invalid = [0], breaks = [0], lows = [], highs = [], ranges = new Map(), swings = new Map();
+    const invalid = [0], breaks = [0], invalidVolumes = [0], volumes = [0], lows = [], highs = [], ranges = new Map(), swings = new Map(), profiles = new Map();
     const days = new Map(calendar.map((date, i) => [date, i]));
     bars.forEach((bar, i) => {
       const previous = bars[i - 1];
@@ -218,10 +331,13 @@
       }
       invalid.push(invalid[i] + (valid ? 0 : 1));
       breaks.push(breaks[i] + (adjacent ? 0 : 1));
+      const validVolume = Number.isFinite(bar?.v) && bar.v >= 0;
+      invalidVolumes.push(invalidVolumes[i] + (validVolume ? 0 : 1));
+      volumes.push(volumes[i] + (validVolume ? bar.v : 0));
       lows.push(valid ? bar.l : null); highs.push(valid ? bar.h : null);
     });
-    const remember = (cache, key, value) => {
-      if (cache.size >= 4) cache.delete(cache.keys().next().value);
+    const remember = (cache, key, value, limit = 4) => {
+      if (cache.size >= limit) cache.delete(cache.keys().next().value);
       cache.set(key, value); return value;
     };
     const upperBound = (points, index) => {
@@ -230,15 +346,60 @@
       return lo;
     };
     return (index, rawSettings = priceLevelDefaults()) => {
-      const { lookback, confirmation } = normalizePriceLevels(rawSettings);
+      const settings = normalizePriceLevels(rawSettings), { lookback, confirmation, method, volumeMultiplier, profileBins } = settings;
       const result = { index, start: Math.max(0, index - lookback + 1), count: Math.max(0, Math.min(index + 1, lookback)), reason: null,
-        values: { support: null, resistance: null, bottom: null, top: null } };
+        levelReasons: {}, values: { support: null, resistance: null, bottom: null, top: null } };
       if (!Number.isInteger(index) || index < 0 || index >= bars.length) return { ...result, reason: "无可见K线" };
       if (index + 1 < lookback) return { ...result, reason: `历史不足${lookback}根（当前仅${index + 1}根）` };
       const start = result.start;
       if (invalid[index + 1] !== invalid[start] || breaks[index + 1] !== breaks[start + 1]) return { ...result, reason: "回看区间存在无效行情或缺失时段" };
       let range = ranges.get(lookback);
       if (!range) range = remember(ranges, lookback, { low: rollingExtreme(lows, lookback, false), high: rollingExtreme(highs, lookback, true) });
+      const values = result.values, close = bars[index].c;
+      values.bottom = range.low[index]; values.top = range.high[index];
+      const select = (price, key) => {
+        if (!Number.isFinite(price) || price <= 0) return;
+        if ((!key || key === "support") && price <= close && (values.support === null || price > values.support)) values.support = price;
+        if ((!key || key === "resistance") && price >= close && (values.resistance === null || price < values.resistance)) values.resistance = price;
+      };
+      if (["volumeSwing", "volumeProfile"].includes(method)) {
+        const reason = invalidVolumes[index + 1] !== invalidVolumes[start] ? "回看区间成交量缺失或无效"
+          : volumes[index + 1] - volumes[start] <= 0 ? "回看区间总成交量为零" : null;
+        if (reason) { result.levelReasons = { support: reason, resistance: reason }; return result; }
+      }
+      if (method === "pivot") {
+        const { h, l, c } = bars[index - 1], p = (h + l + c) / 3;
+        for (const price of [p, 2 * p - h, 2 * p - l, p - (h - l), p + (h - l), 2 * p - 2 * h + l, 2 * p + h - 2 * l]) select(price);
+        return result;
+      }
+      if (method === "volumeProfile") {
+        const profileKey = index + ":" + lookback + ":" + profileBins;
+        let peaks = profiles.get(profileKey);
+        if (!peaks) {
+          peaks = [];
+          const low = values.bottom, step = (values.top - low) / profileBins;
+          if (step === 0) peaks.push(low);
+          else {
+            const bins = Array(profileBins).fill(0);
+            for (let i = start; i <= index; i++) {
+              const bar = bars[i], typical = (bar.h + bar.l + bar.c) / 3;
+              const bin = Math.max(0, Math.min(profileBins - 1, Math.floor((typical - low) / step)));
+              bins[bin] += bar.v;
+            }
+            for (let first = 0; first < bins.length;) {
+              let last = first;
+              while (last + 1 < bins.length && bins[last + 1] === bins[first]) last++;
+              if (bins[first] > 0 && (first === 0 || bins[first] > bins[first - 1]) && (last === bins.length - 1 || bins[last] > bins[last + 1])) {
+                peaks.push(low + (first + last + 1) / 2 * step);
+              }
+              first = last + 1;
+            }
+          }
+          remember(profiles, profileKey, peaks, 64);
+        }
+        for (const price of peaks) select(price);
+        return result;
+      }
       let points = swings.get(confirmation);
       if (!points) {
         points = { low: [], high: [] };
@@ -251,15 +412,16 @@
         }
         remember(swings, confirmation, points);
       }
-      const values = result.values, close = bars[index].c;
-      values.bottom = range.low[index]; values.top = range.high[index];
       // Both neighbours must be inside this trailing window; right confirmation cannot exceed index.
       for (const [type, key, prices] of [["low", "support", lows], ["high", "resistance", highs]]) {
         const candidates = points[type];
         for (let j = upperBound(candidates, index - confirmation) - 1; j >= 0 && candidates[j] >= start + confirmation; j--) {
-          const price = prices[candidates[j]];
-          if (key === "support" ? price <= close && (values[key] === null || price > values[key])
-            : price >= close && (values[key] === null || price < values[key])) values[key] = price;
+          const i = candidates[j];
+          if (method === "volumeSwing") {
+            const mean = (volumes[i] - volumes[i - confirmation]) / confirmation;
+            if (mean <= 0 || bars[i].v < mean * volumeMultiplier) continue;
+          }
+          select(prices[i], key);
         }
       }
       return result;
@@ -389,7 +551,7 @@
     bodyChangePeriods: {},
     dailyParameters: parameters.defaults(), periodOverrides: {}, subDisplay: { references: true, states: true },
     changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults() }));
-  const defaults = () => ({ version: 4, amplitudeChangeColor: amplitudeChangeDefaults(), volumePatternColor: volumePatternDefaults(), colorBodyChangePeriods: {}, bodyChangePeriods: {}, cursorCloseLine: true, windowCloseLine: true, priceLevels: priceLevelDefaults(), priceSources: parameters.defaultPriceSources(), colorStyle: "segments", overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults(), subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", extremaColorComparison: "sameField", priceVolumeColorPrice: "highLow", colorMaPeriod: 20, colorRegressionPeriod: 20, colorRegressionBasis: "price", gapColorSpan: 10, openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, showGaps: true, gapLimit: 20, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
+  const defaults = () => ({ version: 4, candlePatternColor: candlePatternDefaults(), engulfingComparison: "body", stageShockColor: stageShockDefaults(), amplitudeChangeColor: amplitudeChangeDefaults(), volumePatternColor: volumePatternDefaults(), colorBodyChangePeriods: {}, bodyChangePeriods: {}, cursorCloseLine: true, windowCloseLine: true, priceLevels: priceLevelDefaults(), priceSources: parameters.defaultPriceSources(), colorStyle: "segments", overlays: [], dailyParameters: parameters.defaults(), periodOverrides: {}, chipLines: Object.keys(chipLines), chipSource: "local", chipLookback: 120, subIndicator: "amount", subDisplay: { references: true, states: true }, changeAmplitudePeriods: {}, changeAmplitudeCompare: { change: "ge", amplitude: "ge" }, changeAmplitudeRanking: null, changeAmplitudeHighlight: true, changeAmplitudeFilter: { change: 0, amplitude: 0 }, changeAmplitudeTop: { mode: "off", percent: 10 }, rangeReturnTop: { mode: "off", percent: 10 }, listBaselineDate: null, listPriceStats: listPriceStatsDefaults(), listThresholdStats: listThresholdStatsDefaults(), subPanes: defaultSubPanes(), activeSubPane: 1, colorMode: "previousClose", extremaColorComparison: "sameField", priceVolumeColorPrice: "highLow", colorMaPeriod: 20, colorRegressionPeriod: 20, colorRegressionBasis: "price", gapColorSpan: 10, openingTrends: [], candleStyle: "solid", showBackgroundBlocks: true, showGaps: true, gapLimit: 20, records: recordDefaults(), markerStyle: "line", events: eventDefaults() });
   function normalizeSubPane(value) {
     if (!value || !Object.hasOwn(subNames, value.subIndicator) || typeof value.visible !== "boolean") throw new Error("副图指标或显隐设置无效。");
     const subDisplay = value.subDisplay ?? { references: true, states: true };
@@ -554,7 +716,10 @@
   }
   function annotateTopSignals(bars, rawSub, filteredSub, selectedTimes, context = {}) {
     const series = rawSub.id === "changeAmplitude" ? [{ raw: rawSub.rawValues.change, drawn: rawSub.histogram,
-      visible: filteredSub.histogram, top: filteredSub.topSummary, combined: filteredSub.combinedTop }]
+      visible: filteredSub.histogram, top: filteredSub.topSummary, combined: filteredSub.combinedTop },
+    ...(filteredSub.ranking?.amplitude.enabled ? [{ raw: rawSub.rawValues.amplitude, drawn: rawSub.lines[0].values,
+      visible: filteredSub.lines[0].values, combined: filteredSub.amplitudeTopSummary?.combined,
+      top: { mode: "both", rank: filteredSub.ranking.amplitude.rank, percent: filteredSub.ranking.amplitude.percent } }] : [])]
       : rawSub.id === "rangeReturn" ? [rawSub.dailyHistogram, ...rawSub.histograms].filter(Boolean).map((item, index) => {
         const filtered = [filteredSub.dailyHistogram, ...filteredSub.histograms].filter(Boolean)[index];
         return { raw: item.rawValues || item.values, drawn: item.values, visible: filtered.values, top: filtered.topSummary };
@@ -581,7 +746,8 @@
           gapDays: previousIndex === null ? null : positions.get(bar.date) - positions.get(bars[previousIndex].date),
           gapReason: previousIndex === null ? "已加载历史中无此前信号" : null,
           priorFiveReturn: Number.isFinite(prior?.returnPct) ? prior.returnPct : null,
-          priorFiveReason: Number.isFinite(prior?.returnPct) ? null : prior?.reason || "缺少前5日累计涨跌幅的日线辅助数据" };
+          priorFiveReason: Number.isFinite(prior?.returnPct) ? null : prior?.reason || "缺少前5日累计涨跌幅的日线辅助数据",
+          forwardReturns: context.forwardReturns?.[bar.date] || {} };
       }
       previousIndex = index;
     }
@@ -736,6 +902,9 @@
     const colorMode = legacyTrend ? "openingTrend" : value.colorMode;
     const volumePatternColor = normalizeVolumePatternColor(value.volumePatternColor);
     const amplitudeChangeColor = normalizeAmplitudeChangeColor(value.amplitudeChangeColor);
+    const engulfingComparison = normalizeEngulfingComparison(value.engulfingComparison);
+    const stageShockColor = normalizeStageShockColor(value.stageShockColor);
+    const candlePatternColor = normalizeCandlePatternColor(value.candlePatternColor);
     const colorMaPeriod = normalizeColorMaPeriod(value.colorMaPeriod);
     const colorBodyChangePeriods = normalizeColorBodyChangePeriods(value.colorBodyChangePeriods);
     const colorRegressionPeriod = normalizeColorRegressionPeriod(value.colorRegressionPeriod);
@@ -779,7 +948,7 @@
       subPanes[activeSubPane - 1] = normalizeSubPane({ ...value, ...parameters.migrate(value), version: 3, visible: true });
     }
     return { version: 4, priceSources, colorStyle, ...parameters.migrate(value), overlays: [...new Set(value.overlays)], chipLines: [...new Set(selectedChipLines)], chipSource, chipLookback,
-      subPanes, activeSubPane, volumePatternColor, amplitudeChangeColor,
+      subPanes, activeSubPane, volumePatternColor, amplitudeChangeColor, engulfingComparison, stageShockColor, candlePatternColor,
       listBaselineDate: subPanes[activeSubPane - 1].listBaselineDate ?? null,
       listPriceStats: subPanes[activeSubPane - 1].listPriceStats,
       listThresholdStats: subPanes[activeSubPane - 1].listThresholdStats,
@@ -961,6 +1130,61 @@
       if (++count >= period) result[i] = values[queue[head]];
     }
     return result;
+  }
+  // Retrospective geometry retains confirmation times separately from pivots.
+  // Unfinished legs never enter the confirmed series.
+  function zigzag(values, deviation = 5, { contiguous = [] } = {}) {
+    if (!finite(deviation) || deviation < .01 || deviation > 99.99) throw new Error("ZigZag转向幅度须为0.01—99.99的数值（%）。");
+    const confirmed = Array(values.length).fill(null), pending = Array(values.length).fill(null);
+    const breakBefore = values.map((_, i) => contiguous[i] === false), pivots = [];
+    const ratio = deviation / 100;
+    let first = null, low = null, high = null, extreme = null, anchor = null, last = null, trend = 0;
+    const reached = (change, base) => change >= base * ratio - 1e-12 * base;
+    function connect(output, left, right) {
+      if (!left || !right) return;
+      if (left.index === right.index) { output[left.index] = left.value; return; }
+      for (let i = left.index; i <= right.index; i++) output[i] = left.value + (right.value - left.value) * (i - left.index) / (right.index - left.index);
+    }
+    function confirm(point, at) {
+      if (anchor) connect(confirmed, anchor, point);
+      else confirmed[point.index] = point.value;
+      pivots.push({ ...point, confirmedAt: at }); anchor = point;
+    }
+    function finish() {
+      if (anchor) { connect(pending, anchor, extreme); connect(pending, extreme, last); }
+      else connect(pending, first, last);
+      first = low = high = extreme = anchor = last = null; trend = 0;
+    }
+    values.forEach((value, index) => {
+      if (breakBefore[index]) finish();
+      if (!finite(value) || value <= 0) { finish(); return; }
+      const point = { index, value }; last = point;
+      if (!first) { first = low = high = point; return; }
+      if (!trend) {
+        if (value <= low.value) low = point;
+        if (value >= high.value) high = point;
+        if (low.index < index && reached(value - low.value, low.value)) { confirm(low, index); trend = 1; extreme = point; }
+        else if (high.index < index && reached(high.value - value, high.value)) { confirm(high, index); trend = -1; extreme = point; }
+      } else if (trend > 0) {
+        if (value >= extreme.value) extreme = point;
+        else if (reached(extreme.value - value, extreme.value)) { confirm(extreme, index); trend = -1; extreme = point; }
+      } else {
+        if (value <= extreme.value) extreme = point;
+        else if (reached(value - extreme.value, extreme.value)) { confirm(extreme, index); trend = 1; extreme = point; }
+      }
+    });
+    finish();
+    // Match the retrospective geometry: each bar references the closest pivot
+    // at or before it, even if that pivot was confirmed by a later bar. Gaps
+    // clear the reference so a readout never reaches into a previous segment.
+    let pivot = null, nextPivot = 0;
+    const pivotByBar = values.map((value, index) => {
+      const valid = finite(value) && value > 0;
+      if (breakBefore[index] || !valid) pivot = null;
+      while (nextPivot < pivots.length && pivots[nextPivot].index <= index) pivot = pivots[nextPivot++];
+      return valid ? pivot : null;
+    });
+    return { confirmed, pending, pivots, breakBefore, pivotByBar };
   }
   function vwma(bars, period) {
     const valid = bar => finite(bar.c) && bar.c > 0 && finite(bar.v) && bar.v >= 0;
@@ -1150,12 +1374,60 @@
     return rollingMoments(values, period, (origin, sum, squares, weighted) =>
       origin + sum / period + (weighted - (center + 1) * sum) / denominator * center);
   }
-  function boll(values, period = 20) {
+  function boll(values, period = 20, multiplier = 2) {
     const moments = rollingMoments(values, period, (origin, sum, squares) => ({ middle: origin + sum / period,
       deviation: Math.sqrt(Math.max(0, squares / period - (sum / period) ** 2)) }));
     const middle = moments.map(value => value?.middle ?? null), deviation = moments.map(value => value?.deviation ?? null);
-    return { middle, upper: middle.map((value, i) => value === null ? null : value + 2 * deviation[i]),
-      lower: middle.map((value, i) => value === null ? null : value - 2 * deviation[i]) };
+    return { middle, upper: middle.map((value, i) => value === null ? null : value + multiplier * deviation[i]),
+      lower: middle.map((value, i) => value === null ? null : value - multiplier * deviation[i]) };
+  }
+  function fearGreedChannel(bars, prices, kind, config, options) {
+    const { contiguous, valid, times } = candlePatternHistory(bars, options);
+    const lower = Array(bars.length).fill(null), upper = [...lower];
+    const usable = bars.map((bar, i) => finite(prices[i]) && prices[i] > 0
+      && !(bar.cycle?.missingCount > 0) && (options.period !== "cycle" || valid[i])
+      && (options.period === "cycle" || !bar.time || times.includes(bar.time))
+      && (kind !== "fearGreedAtr" || [bar.h, bar.l, bar.c].every(value => finite(value) && value > 0) && bar.h >= bar.l));
+    const breakBefore = bars.map((bar, i) => bar.adjacent === false
+      || i > 0 && (!usable[i - 1] || Boolean(bar.date && bars[i - 1].date && !contiguous[i])));
+    // Run the existing seeded smoothers separately on each continuous segment;
+    // the first valid bar after a break counts toward the new warmup window.
+    let start = 0;
+    while (start < bars.length) {
+      if (!usable[start]) { start++; continue; }
+      let end = start + 1;
+      while (end < bars.length && usable[end] && !breakBefore[end]) end++;
+      const values = prices.slice(start, end);
+      if (kind === "fearGreedBoll") {
+        const bands = boll(values, config.period, config.multiplier);
+        for (let i = start; i < end; i++) { lower[i] = bands.lower[i - start]; upper[i] = bands.upper[i - start]; }
+      } else {
+        const middle = ema(values, config.period);
+        // ATR always reads the real OHLC, independently of the EMA price source.
+        let ranges = null;
+        if (kind === "fearGreedAtr") {
+          const segment = bars.slice(start, end), first = segment[0], previous = bars[start - 1];
+          const adjacent = previous && (contiguous[start] || !first.date || !previous.date) && first.adjacent !== false;
+          const intraday = !["day", "week", "month", "cycle"].includes(options.period);
+          // Yesterday's close is an intraday baseline only at the opening slot.
+          // A missing selected price may reset the EMA while the real preceding
+          // close is still available; retain that actual close for the first TR.
+          const mayUseBaseline = intraday ? !first.time || first.time === times[0] : options.period === "day" || start === 0;
+          const baseline = adjacent && finite(previous.c) && previous.c > 0 ? previous.c
+            : mayUseBaseline ? first.previousPeriodClose ?? first.previousClose : null;
+          segment[0] = { ...first, previousPeriodClose: finite(baseline) && baseline > 0 ? baseline : null, previousClose: null };
+          ranges = atr(segment, config.atrPeriod);
+        }
+        for (let i = start; i < end; i++) {
+          const index = i - start, center = middle[index];
+          const width = ranges ? config.multiplier * ranges[index] : center * config.percent / 100;
+          if (!finite(center) || ranges && !finite(ranges[index])) continue;
+          lower[i] = center - width; upper[i] = center + width;
+        }
+      }
+      start = end;
+    }
+    return { lower, upper, breakBefore };
   }
   function macd(values, fastPeriod = 12, slowPeriod = 26, signalPeriod = 9) {
     const fast = ema(values, fastPeriod), slow = ema(values, slowPeriod);
@@ -1306,6 +1578,7 @@
       ...Object.fromEntries(Object.entries(priceLevelColorModes).map(([mode, value]) => [mode, value.label])),
       ...Object.fromEntries(Object.entries(extremaColorModes).map(([mode, value]) => [mode, value.label])),
       ...Object.fromEntries(Object.entries(stageColorModes).map(([mode, value]) => [mode, value.label])),
+      ...Object.fromEntries(Object.entries(candlePatternModes).map(([mode, value]) => [mode, value.label])),
       ...Object.fromEntries(Object.entries(openingTrendModes).map(([mode, trend]) => [mode, openingTrendNames[trend]])) };
   }
   function colorNamesForPeriod(period = "30") {
@@ -1369,12 +1642,167 @@
       const reason = !valid ? "本根行情无效或涨跌段不完整" : !previous ? "无上一根K线"
         : !adjacent ? "本根与上一根之间缺失交易日／时段或行情不连续"
         : levels.reason || (i - start < settings.lookback ? "回看区间存在无效行情或缺失交易日／时段"
-          : value === null ? "无合格已确认波段" + (spec.level === "support" ? "低点" : "高点") : null);
+          : levels.levelReasons[spec.level] || (value === null ? priceLevelMissingReason(spec.level, settings) : null));
       return { kind: "priceLevelBreak", mode, label: spec.label, level: spec.level, value,
         comparisonValue: finite(bar?.c) && bar.c > 0 ? bar.c : null,
         referenceIndex: i - 1, referenceDate: previous?.date ?? null, referenceTime: previous?.time ?? null,
-        lookback: settings.lookback, confirmation: settings.confirmation, fixedColor: spec.color, reason,
+        lookback: settings.lookback, confirmation: settings.confirmation, method: settings.method,
+        volumeMultiplier: settings.volumeMultiplier, profileBins: settings.profileBins, fixedColor: spec.color, reason,
         highlighted: !reason && (spec.direction === "down" ? bar.c < value : bar.c > value) };
+    });
+  }
+  // Patterns use real OHLC and trading continuity, never display filters.
+  function candlePatternHistory(bars, { times = dayTimes, period = "30", calendar = [] } = {}) {
+    if (["day", "week", "month", "cycle"].includes(period)) times = ["15:00"];
+    const valid = bars.map(bar => [bar.o, bar.h, bar.l, bar.c].every(price => finite(price) && price > 0)
+      && bar.h >= Math.max(bar.o, bar.c) && bar.l <= Math.min(bar.o, bar.c)
+      && (period === "cycle" || times.includes(bar.time)) && !(bar.cycle?.missingCount > 0)
+      && ["Start", "End"].every(endpoint => bar.cycle?.["actual" + endpoint] === undefined
+        || bar.cycle["actual" + endpoint] === bar.cycle[endpoint.toLowerCase()]));
+    const calendarKey = date => {
+      if (period === "month") return date.slice(0, 7);
+      if (period !== "week") return date;
+      const day = new Date(date + "T00:00:00Z");
+      day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
+      return day.toISOString().slice(0, 10);
+    };
+    const days = new Map([...new Set(calendar.map(calendarKey))].map((date, i) => [date, i]));
+    const contiguous = bars.map((bar, i) => {
+      const previous = bars[i - 1];
+      let adjacent = !previous || bar.adjacent !== false
+        && colorBarsContiguous(previous, { ...bar, adjacent: undefined }, times, period);
+      if (previous && period !== "cycle" && previous.date !== bar.date) {
+        const prior = calendarKey(previous.date), current = calendarKey(bar.date);
+        if (days.has(prior) && days.has(current)) adjacent &&= days.get(current) === days.get(prior) + 1;
+      }
+      return adjacent;
+    });
+    return { valid, contiguous, baselines: changeBaselines(bars, period, times), times };
+  }
+  function candlePatternReferences(bars, mode, rawSettings, options = {}) {
+    const p = normalizeCandlePatternColor(rawSettings), spec = structuralCandleModes[mode];
+    if (!spec) throw new Error("K线结构形态模式无效。");
+    const { valid, contiguous } = candlePatternHistory(bars, options);
+    const le = (a, b) => a <= b + 1e-10 * Math.max(1, Math.abs(a), Math.abs(b));
+    const ge = (a, b) => le(b, a);
+    const metrics = bars.map((bar, i) => {
+      if (!valid[i]) return null;
+      const bodyLow = Math.min(bar.o, bar.c), bodyHigh = Math.max(bar.o, bar.c), body = bodyHigh - bodyLow, range = bar.h - bar.l;
+      return { o: bar.o, h: bar.h, l: bar.l, c: bar.c, bodyLow, bodyHigh, body, range,
+        bodyPct: range > 0 ? body / range * 100 : null,
+        upperPct: range > 0 ? (bar.h - bodyHigh) / range * 100 : null,
+        lowerPct: range > 0 ? (bodyLow - bar.l) / range * 100 : null,
+        closeExtremePct: range > 0 ? (spec.bullish === false ? bar.c - bar.l : bar.h - bar.c) / range * 100 : null };
+    });
+    const long = b => b.range > 0 && ge(b.bodyPct, p.longBodyPct);
+    const direction = (b, bullish) => bullish ? b.c > b.o : b.c < b.o;
+    let start = 0;
+    return bars.map((bar, i) => {
+      if (!contiguous[i]) start = i;
+      if (!valid[i]) start = i + 1;
+      const firstIndex = i - spec.bars + 1, firstBar = bars[firstIndex];
+      let reason = !valid[i] ? "本根OHLC无效或涨跌段不完整，历史中断"
+        : firstIndex < 0 ? "形态所需历史不足" : firstIndex < start ? "区间OHLC无效、缺失交易日／时段或交易周期、涨跌段不完整，历史中断" : null;
+      const candles = firstIndex >= start && firstIndex >= 0 ? metrics.slice(firstIndex, i + 1).map(b =>
+        ({ ...b, smallBodyPct: metrics[firstIndex].body > 0 ? b.body / metrics[firstIndex].body * 100 : null })) : [];
+      const first = candles[0], last = candles.at(-1), middle = candles.slice(1, -1);
+      const midpoint = first ? (first.o + first.c) / 2 : null;
+      if (!reason) {
+        const require = (condition, message) => { if (!condition && !reason) reason = message; };
+        const small = b => first.body > 0 && le(b.smallBodyPct, p.smallBodyPct);
+        if (spec.bars === 1) {
+          require(first.range > 0, "一字线振幅为0，不作为十字星");
+          require(first.range > 0 && le(first.bodyPct, p.dojiBodyPct), "实体占自身振幅超过十字实体阈值");
+          if (mode !== "doji") {
+            const dragonfly = mode === "dragonflyDoji";
+            require(le(dragonfly ? first.upperPct : first.lowerPct, p.shortShadowPct), "短影超过短影阈值");
+            require(ge(dragonfly ? first.lowerPct : first.upperPct, p.longShadowPct), "长影未达到长影阈值");
+          }
+        } else if (["bullishHarami", "bearishHarami"].includes(mode)) {
+          require(direction(first, !spec.bullish) && direction(last, spec.bullish), "首末阴阳方向不符或平盘");
+          require(long(first), "首根未达到长实体阈值");
+          require(small(last), "后根超过相对首根的小实体阈值");
+          require(last.bodyLow >= first.bodyLow && last.bodyHigh <= first.bodyHigh
+            && (last.bodyLow > first.bodyLow || last.bodyHigh < first.bodyHigh), "后根实体未内含或两端完全相等");
+        } else if (["piercingLine", "darkCloudCover"].includes(mode)) {
+          require(direction(first, !spec.bullish) && direction(last, spec.bullish), "首末阴阳方向不符或平盘");
+          require(long(first) && long(last), "首末未同时达到长实体阈值");
+          require(spec.bullish ? last.o < midpoint && last.c > midpoint : last.o > midpoint && last.c < midpoint,
+            "后根实体未严格跨过首根实体中点（相等不命中）");
+          require(spec.bullish ? last.c < first.o : last.c > first.o, "后根收盘未留在首根开盘内侧（相等不命中）");
+        } else if (["morningStar", "eveningStar"].includes(mode)) {
+          require(direction(first, !spec.bullish) && direction(last, spec.bullish), "首末阴阳方向不符或平盘");
+          require(long(first) && long(last), "首末未同时达到长实体阈值");
+          require(small(middle[0]), "中间实体超过相对首根的小实体阈值");
+          require(spec.bullish ? middle[0].bodyHigh <= midpoint : middle[0].bodyLow >= midpoint, "中间实体未整体位于首根实体中点指定一侧");
+          require(spec.bullish ? last.c > midpoint : last.c < midpoint, "末根收盘未严格越过首根实体中点（相等不命中）");
+        } else if (["threeWhiteSoldiers", "threeBlackCrows"].includes(mode)) {
+          require(candles.every(b => direction(b, spec.bullish) && long(b)), "三根未全部为同向长实体");
+          require(candles.slice(1).every((b, j) => spec.bullish ? b.c > candles[j].c : b.c < candles[j].c), "收盘未严格逐根递进（相等不命中）");
+          require(candles.slice(1).every((b, j) => b.o >= candles[j].bodyLow && b.o <= candles[j].bodyHigh), "后两根开盘未在前根实体内");
+          require(candles.every(b => le(b.closeExtremePct, p.closeExtremePct)), "收盘距最高／最低超过极值比例阈值");
+        } else {
+          require(direction(first, spec.bullish) && direction(last, spec.bullish) && long(first) && long(last), "首末未同时为指定方向长实体");
+          require(middle.every(small), "中间三根超过相对首根的小实体阈值");
+          require(middle.every(b => b.h <= first.h && b.l >= first.l), "中间三根整根未包含于首根高低范围");
+          require(spec.bullish ? last.c > first.h : last.c < first.l, "末根收盘未严格突破首根最高／最低（相等不命中）");
+        }
+      }
+      return { kind: "candlePattern", mode, label: spec.label, value: null, lookback: spec.bars, settings: p,
+        start: firstBar ? firstBar.cycle?.labelStart || firstBar.cycle?.start || firstBar.periodStart || firstBar.date + " " + firstBar.time : null,
+        end: bar.cycle?.end || bar.date + " " + bar.time, candles, midpoint, firstHigh: first?.h ?? null, firstLow: first?.l ?? null,
+        highlighted: !reason, color: reason ? "#91a1b8" : spec.color, reason };
+    });
+  }
+  function engulfingReferences(bars, mode, comparison = "body", options = {}) {
+    comparison = normalizeEngulfingComparison(comparison);
+    const spec = candlePatternModes[mode], { valid, contiguous } = candlePatternHistory(bars, options);
+    const range = bar => bar ? comparison === "body" ? [Math.min(bar.o, bar.c), Math.max(bar.o, bar.c)] : [bar.l, bar.h] : null;
+    return bars.map((bar, i) => {
+      const previous = bars[i - 1], currentRange = valid[i] ? range(bar) : null;
+      const previousRange = i && valid[i - 1] ? range(previous) : null;
+      const reason = !valid[i] ? "本根OHLC无效或涨跌段不完整，历史中断"
+        : !previous ? "无上一根K线" : !valid[i - 1] ? "上一根OHLC无效或涨跌段不完整"
+          : !contiguous[i] ? "缺失交易日／时段或交易周期，历史中断" : null;
+      const direction = !reason && (spec.bullish ? previous.c < previous.o && bar.c > bar.o : previous.c > previous.o && bar.c < bar.o);
+      const covered = !reason && currentRange[0] <= previousRange[0] && currentRange[1] >= previousRange[1]
+        && (currentRange[0] < previousRange[0] || currentRange[1] > previousRange[1]);
+      const highlighted = Boolean(direction && covered);
+      return { kind: "engulfing", mode, label: spec.label, value: null, comparison, currentRange, previousRange,
+        previousDate: previous?.date ?? null, previousTime: previous?.time ?? null, highlighted,
+        color: highlighted ? spec.color : "#91a1b8", reason: reason || (!direction ? "阴阳方向不符或平盘" : !covered ? "未包覆或两端完全相等" : null) };
+    });
+  }
+  function stageShockReferences(bars, rawSettings, options = {}) {
+    const { lookback, threshold, followBars } = normalizeStageShockColor(rawSettings);
+    const { valid, contiguous, baselines, times } = candlePatternHistory(bars, options), period = options.period || "30";
+    const highs = rollingExtreme(bars.map((bar, i) => valid[i] ? bar.h : null), lookback, true);
+    const lows = rollingExtreme(bars.map((bar, i) => valid[i] ? bar.l : null), lookback, false);
+    let start = 0, lastTrigger = null;
+    return bars.map((bar, i) => {
+      if (!contiguous[i] || !valid[i]) { start = valid[i] ? i : i + 1; lastTrigger = null; }
+      if (lastTrigger && i - lastTrigger.index > followBars) lastTrigger = null;
+      // Read the prior trigger first: this bar's trigger only affects subsequent bars.
+      const trigger = lastTrigger, distance = trigger ? i - trigger.index : null;
+      const firstIndex = i - lookback + 1, first = bars[firstIndex], baseline = baselines[firstIndex];
+      const intradayGap = first && !["day", "week", "month", "cycle"].includes(period) && first.time !== times[0]
+        && (!firstIndex || !contiguous[firstIndex] || !valid[firstIndex - 1]);
+      const periodGap = first && ["week", "month", "cycle"].includes(period)
+        && (!contiguous[firstIndex] || firstIndex > 0 && !valid[firstIndex - 1]);
+      const reason = !valid[i] ? "本根OHLC无效或涨跌段不完整，历史中断"
+        : firstIndex < start ? "回看历史不足或区间行情中断"
+          : !finite(baseline) || baseline <= 0 || intradayGap || periodGap ? "首根前收基准缺失、无效或前序行情中断" : null;
+      const rawAmplitude = !reason ? (highs[i] - lows[i]) / baseline * 100 : null;
+      const amplitudePct = finite(rawAmplitude) ? rawAmplitude : null;
+      const triggered = amplitudePct !== null && amplitudePct >= threshold;
+      const begin = first ? first.cycle?.labelStart || first.cycle?.start || first.periodStart || first.date + " " + first.time : null;
+      const end = bar.cycle?.end || bar.date + " " + bar.time;
+      if (triggered) lastTrigger = { index: i, date: bar.date, time: bar.time, start: begin, end,
+        baseline, amplitudePct, high: highs[i], low: lows[i] };
+      const observing = Boolean(trigger), highlighted = observing && bar.c !== bar.o;
+      return { kind: "stageShock", label: "阶段剧振后续", value: null, lookback, threshold, followBars,
+        start: begin, end, baseline: !reason ? baseline : null, amplitudePct, triggered, trigger, distance, observing, highlighted,
+        color: highlighted ? bar.c > bar.o ? "#f16b73" : "#45c791" : "#91a1b8", reason };
     });
   }
   function amplitudeChangeReferences(bars, rawSettings, { times = dayTimes, period = "30", calendar = [] } = {}) {
@@ -1662,6 +2090,9 @@
   }
   function colorReferences(bars, mode, firstTime = "10:00", dailyBars = null, period = "30", openingTrends = [], records = recordDefaults(), times = dayTimes, colorMaPeriod = 20, extremaColorComparison = "sameField", priceVolumeColorPrice = "highLow", colorRegressionPeriod = 20, colorRegressionBasis = "price", priceSettings = {}, context = {}) {
     if (!Object.hasOwn(colorNames, mode)) throw new Error("K线配色模式无效。");
+    if (["bullishEngulfing", "bearishEngulfing"].includes(mode)) return engulfingReferences(bars, mode, priceSettings.engulfingComparison, { ...context, times, period });
+    if (Object.hasOwn(structuralCandleModes, mode)) return candlePatternReferences(bars, mode, priceSettings.candlePatternColor, { ...context, times, period });
+    if (mode === "stageShock") return stageShockReferences(bars, priceSettings.stageShockColor, { ...context, times, period });
     if (Object.hasOwn(priceLevelColorModes, mode)) return priceLevelColorReferences(bars, mode, priceSettings.priceLevels, { ...context, times, period });
     if (mode === "volumePattern") return volumePatternReferences(bars, priceSettings?.volumePatternColor, times, period);
     if (mode === "amplitudeVsChange") return amplitudeChangeReferences(bars, priceSettings.amplitudeChangeColor, { ...context, times, period });
@@ -1763,6 +2194,22 @@
       if (kind === "boll") {
         const bands = boll(closes, p.boll.period);
         for (const [key, label, color] of [["middle", "BOLL中", colors[0]], ["upper", "BOLL上", colors[1]], ["lower", "BOLL下", colors[2]]]) overlays.push(series("boll" + key, label + p.boll.period, bands[key], color));
+      }
+      if (["fearGreedAtr", "fearGreedBoll", "fearGreedPercent"].includes(kind)) {
+        const channel = fearGreedChannel(bars, closes, kind, p[kind], { times, period, calendar });
+        const style = { fearGreedAtr: [null, "实线"], fearGreedBoll: ["6,4", "虚线"], fearGreedPercent: ["1,4", "点线"] }[kind];
+        for (const [key, label, color] of [["lower", "恐慌线", "#45c791"], ["upper", "贪婪线", "#f16b73"]]) {
+          overlays.push({ ...series(kind + key, overlayNames[kind] + " · " + label + "（" + parameters.summary(kind, p[kind]) + "；" + style[1] + "）", channel[key], color),
+            dash: style[0], breakBefore: channel.breakBefore });
+        }
+      }
+      if (kind === "zigzag") {
+        const { contiguous, valid } = candlePatternHistory(bars, { times, period, calendar });
+        const zig = zigzag(input.map((bar, i) => bar.cycle?.missingCount > 0 || period === "cycle" && !valid[i] ? null : bar.c), p.zigzag.deviation, { contiguous });
+        for (const [key, label, values, dash] of [["zigzag", "已确认", zig.confirmed, null], ["zigzagPending", "待确认（可重绘）", zig.pending, "5,4"]]) {
+          overlays.push({ ...series(key, "ZigZag " + p.zigzag.deviation + "% · " + label, values, "#e8c56c"),
+            dash, repaints: true, pivots: zig.pivots, breakBefore: zig.breakBefore, pivotByBar: zig.pivotByBar });
+        }
       }
       for (const line of overlays.slice(before)) {
         line.priceSource = parameters.priceSummary(settings, kind);
@@ -1930,11 +2377,14 @@
     return sub;
   }
   const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, colorModes, stageColorModes, extremaColorModes, extremaRecords, gapContextColors, normalizeGapColorSpan, findPriceGaps, gapContextReferences, candleStyleNames, candleStyleDescriptions, gapLimits, openingTrendNames, openingTrendModes, openingTrendOrder, classifyOpeningTrend, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,
-    priceLevelTypes, priceLevelDefaults, normalizePriceLevels, createPriceLevelCalculator, priceLevelColorModes, priceLevelColorReferences,
+    priceLevelTypes, priceLevelMethods, priceLevelMethodNotes, priceLevelSummary, priceLevelMissingReason,
+    priceLevelDefaults, normalizePriceLevels, createPriceLevelCalculator, priceLevelColorModes, priceLevelColorReferences,
     subPaneOrder, defaultSubPanes, normalizeSubPane, activateSubPane, updateSubPane, calculateSub, normalizeChangeAmplitudePeriods, changeAmplitudePeriod, periodUnit, listPriceStatsDefaults, normalizeListPriceStats, listThresholdStatsDefaults, normalizeListThresholdStats, colorMaPeriodMax, normalizeColorRegressionPeriod, normalizeColorRegressionBasis, regressionColorBasisNames, regressionColorReferences,
     calculateMain: (bars, settings, options) => calculate(bars, settings, { ...options, includeSub: false }),
     rollingExtreme, previousPrice, sma, ema, wma, vwma, chipRecords, hma, dema, tema, bbi, donchian, dmi, roc, mtm, trix, mfi, cmf, psy, regression, boll, macd, kdj, rsi, cci, williams, obv, atr, supertrend, chandelier, bias, subStates, colorLabelsForPeriod, colorNamesForPeriod, colorReferences, commonReferenceIndices, commonIndexMarker, layoutReferenceLabels, breadthThresholds, resolveIndustry, rankReferenceMarkers, summarizeChangeAmplitude, filterChangeAmplitudeTop, filterRangeReturnTop, annotateTopSignals, calculate };
   Object.assign(api, { amplitudeChangeDefaults, normalizeAmplitudeChangeColor, amplitudeChangePeriod, amplitudeChangeReferences, volumePatterns, volumePatternDefaults, normalizeVolumePatternColor, volumePatternReferences, normalizeBodyChangePeriods, bodyChangePeriod, bodyChanges, compareBodyChange, bodyChangeComparison, normalizeColorBodyChangePeriods, colorBodyChangePeriod, bodyChangeColorReferences, normalizeChangeAmplitudeCompare, normalizeChangeAmplitudeRanking, passesAbsolute, amplitudeAnomaly, regressionRunStats });
+  Object.assign(api, { structuralCandleModes, candlePatternDefaults, normalizeCandlePatternColor, candlePatternReferences, candlePatternRule, candlePatternModes, stageShockDefaults, normalizeStageShockColor, normalizeEngulfingComparison, engulfingReferences, stageShockReferences });
+  Object.assign(api, { zigzag });
   globalThis.KlineIndicators = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

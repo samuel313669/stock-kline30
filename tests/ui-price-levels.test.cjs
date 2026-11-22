@@ -126,9 +126,10 @@ test('offscreen levels retain readings without widening axes, labels separate an
   const line = $('[data-price-level-line="top"]'), c = $('[data-candle-body-index="120"]');
   assert.ok(Number(line.getAttribute('y1')) < Number(c.getAttribute('y')));
   $('.chart-fullscreen').click(); await rendered(ui);
-  assert.equal(full, $('.chart-panel'));
+  assert.equal(full, $('#chart-fullscreen-root'));
   assert.ok(full.querySelector('[data-price-level-line]'));
-  assert.equal($('.price-level-information').closest('.chart-panel'), full);
+  assert.equal($('.price-level-information').closest('.chart-panel'), $('.chart-panel'));
+  assert.equal(full.contains($('.price-level-information')), true);
   await ui.window.document.exitFullscreen(); await rendered(ui);
   assert.deepEqual(ui.errors, []);
 });

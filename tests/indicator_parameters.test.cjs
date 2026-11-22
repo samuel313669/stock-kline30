@@ -37,7 +37,7 @@ test('three-window saved return settings retain custom values and gain a convert
   assert.deepEqual(indicators.normalizeSettings(settings), settings);
 });
 
-test('every indicator period follows the daily trading duration on all eight timeframes', () => {
+test('indicator periods follow daily trading duration except explicit current-bar channels', () => {
   const settings = indicators.defaults();
   const expectedMA20 = { '5': 960, '15': 320, '30': 160, '60': 80, '120': 40, day: 20, week: 4, month: 1, cycle: 20 };
   for (const [period, ratio] of Object.entries(p.ratios)) {
@@ -45,7 +45,7 @@ test('every indicator period follows the daily trading duration on all eight tim
     assert.equal(resolved.ma.periods[2], expectedMA20[period]);
     for (const [group, definition] of Object.entries(p.definitions)) {
       for (const [key, info] of Object.entries(definition.fields)) {
-        const convert = n => info.type === 'number' ? n : Math.max(info.minimum, Math.round(n * ratio));
+        const convert = n => info.type === 'number' || definition.barPeriods ? n : Math.max(info.minimum, Math.round(n * ratio));
         const base = settings.dailyParameters[group][key];
         assert.deepEqual(resolved[group][key], Array.isArray(base) ? base.map(convert) : convert(base));
       }
