@@ -161,6 +161,7 @@ window.ComparisonStats = (() => {
       <div class="comparison-stats-plot-heading"><h5 data-cstats-plot-title></h5><div class="comparison-stats-plot-actions" data-cstats-plot-actions hidden><div class="comparison-stats-layout-controls" data-cstats-layout-controls role="group" aria-label="涨跌阈值柱形模式" hidden><button type="button" class="btn" data-cstats-threshold-layout="grouped" aria-pressed="false">周期并排</button><button type="button" class="btn" data-cstats-threshold-layout="overlay" aria-pressed="false">周期叠放</button></div><label class="comparison-stats-delta-controls">环比效果<select data-cstats-delta-style aria-label="涨跌阈值环比效果"><option value="gain-solid">增实减虚</option><option value="gain-dashed">增虚减实</option></select></label></div></div>
       <div class="comparison-stats-current" data-cstats-current hidden></div>
       <div class="comparison-stats-plot"><canvas class="comparison-stats-base" aria-hidden="true"></canvas><canvas class="comparison-stats-canvas" tabindex="0" role="img" aria-label="对比对象统计副图，移动光标查看数值，点击固定，左右键移动，Esc取消固定"></canvas><div class="comparison-stats-tooltip" data-cstats-tooltip aria-hidden="true" hidden></div><span class="comparison-stats-cursor-date" data-cstats-cursor-date aria-hidden="true" hidden></span></div>
+      <div class="comparison-stats-height-resize" data-cstats-height-resize role="separator" tabindex="0" aria-orientation="horizontal" aria-label="统计副图高度" title="上下拖拽调整统计副图高度，双击或按 Esc 恢复默认"><span>拖拽调整副图高度</span></div>
       <p class="comparison-stats-count-conflict" data-cstats-count-conflict role="status" aria-live="polite" hidden></p>
       <p class="comparison-stats-change-alert" data-cstats-change-alert-summary role="status" aria-live="polite" hidden></p>
       <div class="comparison-stats-legend"><div class="comparison-stats-legend-group" data-cstats-window-group><span class="comparison-stats-legend-label">窗口</span><div data-cstats-window-legend class="comparison-stats-legend-items" role="group" aria-label="窗口显隐"></div></div><div class="comparison-stats-legend-group comparison-stats-type-group"><span class="comparison-stats-legend-label" data-cstats-type-label>类型</span><div data-cstats-legend class="comparison-stats-legend-items" role="group" aria-label="类型显隐"></div></div><div class="comparison-stats-legend-actions"><span class="section-note">移动光标查看数值 · 点击图例切换显隐 · <i class="comparison-stats-conflict-key" aria-hidden="true"></i>金色背景＝短/长周期命中数环比反向</span><button type="button" class="btn" data-cstats-show-all>全部显示</button></div></div>
@@ -179,6 +180,13 @@ window.ComparisonStats = (() => {
       <details class="comparison-stats-method"><summary>统计口径与缺失说明 <span data-cstats-method-summary></span></summary><p class="section-note" data-cstats-method-text></p><p class="section-note" data-cstats-order></p><div data-cstats-reasons></div></details>`;
     const el = name => root.querySelector(`[data-cstats-${name}]`), canvas = root.querySelector(".comparison-stats-canvas"), baseCanvas = root.querySelector(".comparison-stats-base");
     const loadingIndicator = createLoadingIndicator(canvas.parentElement, "统计副图");
+    const statsPlot = canvas.parentElement, statsHeightHandle = el("height-resize");
+    const minStatsHeight = 160, maxStatsHeight = 720, statsHeightKey = "kline30.comparison-stats-height.v1";
+    let statsHeight = null, statsHeightDrag = null;
+    try {
+      const saved = Number(window.localStorage.getItem(statsHeightKey));
+      if (Number.isInteger(saved) && saved >= minStatsHeight && saved <= maxStatsHeight) statsHeight = saved;
+    } catch { }
     if (readoutRoot) {
       readoutRoot.className = "comparison-stats-side";
       readoutRoot.innerHTML = `<h3>统计副图 · 光标读数</h3><p class="comparison-stats-side-view" data-cstats-side-view></p><p class="comparison-stats-side-at" data-cstats-side-at></p><p class="section-note" role="status" data-cstats-side-status></p><p class="comparison-stats-change-alert" data-cstats-side-change-alert hidden></p><label class="comparison-stats-side-picker" data-cstats-side-picker>查看窗口<select data-cstats-side-window></select></label><div data-cstats-side-cursor></div><div class="comparison-stats-side-detail" data-cstats-side-detail></div><p class="section-note" data-cstats-side-summary></p><p class="section-note" data-cstats-side-note></p>`;
@@ -562,6 +570,7 @@ window.ComparisonStats = (() => {
       el("cursor-date").textContent = at;
       const dateWidth = el("cursor-date").getBoundingClientRect().width || 124;
       el("cursor-date").style.left = `${Math.max(0, Math.min(geometry.width - dateWidth, x - dateWidth / 2))}px`;
+      el("cursor-date").style.top = `${geometry.bottom + 1}px`;
       if (!config.showTooltip) { el("tooltip").textContent = ""; return; }
       const shown = bins ? rows.filter(row => row === selected) : rows;
       el("tooltip").classList.toggle("has-many-windows", !bins && shown.length > 4);
@@ -687,7 +696,9 @@ window.ComparisonStats = (() => {
     function selectReadingWindow(key) { readingWindow = key; readings(); drawCursor(); }
     function draw() {
       if (root.hidden || !source.active) return;
-      const width = Math.max(280, canvas.getBoundingClientRect().width || 800), height = 220, ratio = window.devicePixelRatio || 1;
+      const width = Math.max(280, canvas.getBoundingClientRect().width || 800);
+      const height = Math.max(minStatsHeight, Math.round(statsHeight ?? (statsPlot.getBoundingClientRect().height || 220)));
+      const ratio = window.devicePixelRatio || 1;
       baseCanvas.width = Math.round(width * ratio); baseCanvas.height = Math.round(height * ratio);
       let drawing; try { drawing = baseCanvas.getContext("2d"); } catch { return; } if (!drawing) return;
       drawing.setTransform(ratio, 0, 0, ratio, 0, 0); drawing.clearRect(0, 0, width, height);
@@ -696,7 +707,9 @@ window.ComparisonStats = (() => {
       let maximum = 0;
       if (isRecords() && result) for (const point of result.series) for (const row of point.windows) for (const value of Object.values(row.rates)) if (Number.isFinite(value)) maximum = Math.max(maximum, value);
       const upper = isRecords() ? Math.min(100, Math.max(10, Math.ceil(maximum / 10) * 10)) : 100;
-      const geo = geometry = { ...timeGeometry(width, timeline.length), y: n => positiveAxis ? 184 - n / upper * 152 : 108 - n * .76 };
+      const zero = 108 + (height - 220) / 2;
+      const geo = geometry = { ...timeGeometry(width, timeline.length), height, top: 22, bottom: height - 34,
+        rateScale: (height - 68) / 100, y: n => positiveAxis ? height - 36 - n / upper * (height - 68) : zero - n * (height - 68) / 200 };
       drawCursor();
       drawing.font = "11px sans-serif";
       for (const n of stacked ? [0, 25, 50, 75, 100] : positiveAxis ? [0, upper / 2, upper] : [-100, -50, 0, 50, 100]) {
@@ -712,14 +725,14 @@ window.ComparisonStats = (() => {
         const conflicts = countConflictAt(result.byAt.get(timeline[i]));
         if (conflicts.length) countConflictByAt.set(timeline[i], conflicts);
       }
-      drawing.save(); drawing.beginPath(); drawing.rect(geo.left, 22, geo.right - geo.left, 164); drawing.clip();
+      drawing.save(); drawing.beginPath(); drawing.rect(geo.left, geo.top, geo.right - geo.left, geo.bottom - geo.top); drawing.clip();
       if (countConflictByAt.size) {
         drawing.fillStyle = "#e6b34d24";
         const halfSlot = Math.max(1, slot * stride) / 2;
         for (const i of samples) {
           if (!countConflictByAt.has(timeline[i])) continue;
           const left = Math.max(geo.left, geo.x(i) - halfSlot), right = Math.min(geo.right, geo.x(i) + halfSlot);
-          drawing.beginPath(); drawing.rect(left, 22, Math.max(1, right - left), 164); drawing.fill();
+          drawing.beginPath(); drawing.rect(left, geo.top, Math.max(1, right - left), geo.bottom - geo.top); drawing.fill();
         }
       }
       if (isRecords()) {
@@ -804,7 +817,7 @@ window.ComparisonStats = (() => {
             for (const [g, item] of items.entries()) {
               const value = row.rates[item.field][item.key]; if (hidden(item) || value === null || item.key === "flat") continue;
               drawing.fillStyle = stacked ? item.color : colorOf(windowKey(row));
-              if (stacked) { rectangle(x - step * .42, geo.y(bottom + value), step * .84, value * 1.52); bottom += value; }
+              if (stacked) { rectangle(x - step * .42, geo.y(bottom + value), step * .84, value * geo.rateScale); bottom += value; }
               else {
                 const bw = step * (config.view === "changeThreshold" ? .8 : .4);
                 const bx = config.view === "changeThreshold" ? x - bw / 2 : x + (g ? 0 : -bw), y = geo.y(item.sign * value);
@@ -833,7 +846,7 @@ window.ComparisonStats = (() => {
             if (stacked && bottom > 0) {
               drawing.strokeStyle = colorOf(windowKey(row)); drawing.lineWidth = .6;
               drawing.globalAlpha = .4;
-              drawing.beginPath(); drawing.rect(x - step * .42, geo.y(bottom), step * .84, bottom * 1.52); drawing.stroke(); drawing.globalAlpha = 1;
+              drawing.beginPath(); drawing.rect(x - step * .42, geo.y(bottom), step * .84, bottom * geo.rateScale); drawing.stroke(); drawing.globalAlpha = 1;
             }
           });
         }
@@ -846,18 +859,18 @@ window.ComparisonStats = (() => {
           }); drawing.stroke(); drawing.setLineDash([]);
         }
       }
-      drawing.restore(); drawing.fillStyle = "#9baec6"; drawing.textAlign = "left"; drawing.fillText(timeline[0].slice(0, width < 500 ? 10 : 16), geo.left, 216);
-      drawing.textAlign = "right"; drawing.fillText(timeline.at(-1).slice(0, width < 500 ? 10 : 16), geo.right, 216);
+      drawing.restore(); drawing.fillStyle = "#9baec6"; drawing.textAlign = "left"; drawing.fillText(timeline[0].slice(0, width < 500 ? 10 : 16), geo.left, height - 4);
+      drawing.textAlign = "right"; drawing.fillText(timeline.at(-1).slice(0, width < 500 ? 10 : 16), geo.right, height - 4);
       updateCountConflictReadout();
     }
     function drawCursor() {
       if (root.hidden || !source.active || !geometry) return;
       const ratio = window.devicePixelRatio || 1, width = geometry.width;
-      canvas.width = Math.round(width * ratio); canvas.height = Math.round(220 * ratio);
+      canvas.width = Math.round(width * ratio); canvas.height = Math.round(geometry.height * ratio);
       let drawing; try { drawing = canvas.getContext("2d"); } catch { return; } if (!drawing) return;
-      drawing.setTransform(ratio, 0, 0, ratio, 0, 0); drawing.clearRect(0, 0, width, 220);
+      drawing.setTransform(ratio, 0, 0, ratio, 0, 0); drawing.clearRect(0, 0, width, geometry.height);
       if (cursor !== null && source.context?.timeline?.[cursor]) {
-        drawing.strokeStyle = "#e4edf9"; drawing.setLineDash([3, 3]); drawing.beginPath(); drawing.moveTo(geometry.x(cursor), 24); drawing.lineTo(geometry.x(cursor), 186); drawing.stroke(); drawing.setLineDash([]);
+        drawing.strokeStyle = "#e4edf9"; drawing.setLineDash([3, 3]); drawing.beginPath(); drawing.moveTo(geometry.x(cursor), 24); drawing.lineTo(geometry.x(cursor), geometry.bottom); drawing.stroke(); drawing.setLineDash([]);
         const point = result?.byAt.get(source.context.timeline[cursor]);
         if (isBins() && point) {
           const w = point.windows.findIndex(row => windowKey(row) === readingWindow), row = point.windows[w];
@@ -868,9 +881,9 @@ window.ComparisonStats = (() => {
             const x = geometry.x(cursor) + (w - (activeWindows().length - 1) / 2) * step;
             const total = groups().filter(item => !hidden(item)).reduce((sum, item) => sum + (row.rates.bins[item.key] || 0), 0);
             if (total > 0) {
-              drawing.save(); drawing.beginPath(); drawing.rect(geometry.left, 22, geometry.right - geometry.left, 164); drawing.clip();
+              drawing.save(); drawing.beginPath(); drawing.rect(geometry.left, geometry.top, geometry.right - geometry.left, geometry.bottom - geometry.top); drawing.clip();
               drawing.strokeStyle = "#edf2f7"; drawing.lineWidth = 1.4;
-              drawing.beginPath(); drawing.rect(x - step * .42, geometry.y(total), step * .84, total * 1.52); drawing.stroke(); drawing.restore();
+              drawing.beginPath(); drawing.rect(x - step * .42, geometry.y(total), step * .84, total * geometry.rateScale); drawing.stroke(); drawing.restore();
             }
           }
         }
@@ -1077,20 +1090,94 @@ window.ComparisonStats = (() => {
     canvas.addEventListener("pointerup", () => { const previous = drag; drag = null; if (!source.stale && previous?.moved) { suppressClick = true; onPan?.(previous.dx / Math.max(1, geometry.right - geometry.left)); } });
     canvas.addEventListener("pointercancel", () => { drag = null; });
     canvas.addEventListener("dblclick", event => { if (!source.stale) onPointer?.(event); });
+    function syncStatsHeightHandle() {
+      const current = Math.round(statsHeight ?? (statsPlot.getBoundingClientRect().height || 220));
+      statsHeightHandle.setAttribute("aria-valuemin", String(minStatsHeight));
+      statsHeightHandle.setAttribute("aria-valuemax", String(maxStatsHeight));
+      statsHeightHandle.setAttribute("aria-valuenow", String(current));
+      statsHeightHandle.setAttribute("aria-valuetext", (statsHeight === null ? "默认，" : "") + current + "像素");
+    }
+    function saveStatsHeight() {
+      try {
+        if (statsHeight === null) window.localStorage.removeItem(statsHeightKey);
+        else window.localStorage.setItem(statsHeightKey, String(statsHeight));
+      } catch { }
+    }
+    function applyStatsHeight(value, persist = true) {
+      statsHeight = value === null ? null : Math.min(maxStatsHeight, Math.max(minStatsHeight, Math.round(value)));
+      if (statsHeight === null) statsPlot.style.removeProperty("--comparison-stats-height");
+      else statsPlot.style.setProperty("--comparison-stats-height", statsHeight + "px");
+      statsPlot.dataset.plotHeight = statsHeight === null ? "default" : String(statsHeight);
+      syncStatsHeightHandle();
+      if (persist) saveStatsHeight();
+      if (source.active && !root.hidden) draw();
+    }
+    function finishStatsHeightResize(event) {
+      if (!statsHeightDrag || event && (event.pointerId ?? 0) !== statsHeightDrag.id) return;
+      const previous = statsHeightDrag; statsHeightDrag = null;
+      if (statsHeightHandle.hasPointerCapture?.(previous.id)) {
+        try { statsHeightHandle.releasePointerCapture(previous.id); } catch { }
+      }
+      statsHeightHandle.classList.remove("resizing");
+      window.document.documentElement.classList.remove("resizing-comparison-stats-height");
+      if (previous.moved) saveStatsHeight();
+    }
+    function moveStatsHeightResize(event) {
+      if (!statsHeightDrag || (event.pointerId ?? 0) !== statsHeightDrag.id) return;
+      const dy = event.clientY - statsHeightDrag.y;
+      if (!statsHeightDrag.moved && Math.abs(dy) < 3) return;
+      statsHeightDrag.moved = true; event.preventDefault();
+      applyStatsHeight(statsHeightDrag.height + dy, false);
+    }
+    statsHeightHandle.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || event.isPrimary === false || root.hidden) return;
+      event.preventDefault(); event.stopPropagation(); statsHeightHandle.focus({ preventScroll: true });
+      statsHeightDrag = { id: event.pointerId ?? 0, y: event.clientY,
+        height: Math.round(statsHeight ?? (statsPlot.getBoundingClientRect().height || 220)), moved: false };
+      if (Number.isInteger(event.pointerId)) {
+        try { statsHeightHandle.setPointerCapture?.(event.pointerId); } catch { }
+      }
+      statsHeightHandle.classList.add("resizing");
+      window.document.documentElement.classList.add("resizing-comparison-stats-height");
+    });
+    statsHeightHandle.addEventListener("lostpointercapture", finishStatsHeightResize);
+    statsHeightHandle.addEventListener("dblclick", event => {
+      if (event.button !== 0) return;
+      event.preventDefault(); event.stopPropagation(); finishStatsHeightResize(); applyStatsHeight(null);
+    });
+    statsHeightHandle.addEventListener("keydown", event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (["ArrowUp", "ArrowDown", "Escape"].includes(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault(); event.stopPropagation();
+        applyStatsHeight(event.key === "Escape" ? null
+          : (statsHeight ?? (statsPlot.getBoundingClientRect().height || 220)) + (event.key === "ArrowDown" ? 1 : -1) * (event.shiftKey ? 80 : 20));
+      } else if (["ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", " ", "Backspace"].includes(event.key)) {
+        event.preventDefault(); event.stopPropagation();
+      }
+    });
+    window.addEventListener("pointermove", moveStatsHeightResize, { passive: false });
+    window.addEventListener("pointerup", finishStatsHeightResize);
+    window.addEventListener("pointercancel", finishStatsHeightResize);
     function layout() { const width = root.getBoundingClientRect().width; root.classList.toggle("is-narrow", width > 0 && width <= 620); root.classList.toggle("is-compact", width > 0 && width <= 360); draw(); }
     const resize = new ResizeObserver(layout); resize.observe(root);
     let pageWasActive = false;
     function pageHide() { pageWasActive = Boolean(source.active); sync({ ...source, active: false }); }
     function pageShow() { if (pageWasActive) { pageWasActive = false; sync({ ...source, active: true }); } }
     window.addEventListener("pagehide", pageHide); window.addEventListener("pageshow", pageShow);
-    parameters(); controls(); render(); layout();
+    applyStatsHeight(statsHeight, false); parameters(); controls(); render(); layout();
     return { sync, stop, capture: () => copy(config), restore(value, { openInformation = true } = {}) {
       const wasEnabled = config.enabled;
       apply(value || defaults(), openInformation);
       if (openInformation && wasEnabled && config.enabled && !config.showTooltip && source.active) onOpenInformation?.();
     },
       cursor(index, fixed) { if (cursor === index && pinned === fixed) return; cursor = index; pinned = fixed; drawCursor(); readings(); },
-      dispose() { stop(); sideWindow?.removeEventListener("change", changeSideWindow); resize.disconnect(); window.removeEventListener("pagehide", pageHide); window.removeEventListener("pageshow", pageShow); } };
+      dispose() {
+        stop(); sideWindow?.removeEventListener("change", changeSideWindow); resize.disconnect();
+        window.removeEventListener("pagehide", pageHide); window.removeEventListener("pageshow", pageShow);
+        window.removeEventListener("pointermove", moveStatsHeightResize);
+        window.removeEventListener("pointerup", finishStatsHeightResize);
+        window.removeEventListener("pointercancel", finishStatsHeightResize);
+      } };
   }
   return { defaults, validate, create, metricOf, timeGeometry, createLoadingIndicator, periodChange };
 })();

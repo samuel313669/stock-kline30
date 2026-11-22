@@ -2214,9 +2214,16 @@ body[data-workspace-view="trading"] .stock-view .analysis-section { display: non
 .comparison-stats-bins input { flex: 1; min-width: 140px; max-width: 100%; }
 .comparison-stats-applied span { padding: 4px 9px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); font-size: 11px; white-space: nowrap; }
 .comparison-statistics [hidden] { display: none !important; }
-.comparison-stats-plot { position: relative; height: 220px; margin: 0 16px 8px; }
-.comparison-stats-base, .comparison-stats-canvas { position: absolute; inset: 0; width: 100%; height: 220px; display: block; }
+.comparison-stats-plot { position: relative; height: var(--comparison-stats-height, 220px); margin: 0 16px 2px; }
+.comparison-stats-base, .comparison-stats-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .comparison-stats-canvas { touch-action: pan-y; outline-offset: -2px; }
+.comparison-stats-height-resize { position: relative; display: flex; align-items: center; justify-content: center; height: 24px; margin: 0 16px 5px; cursor: ns-resize; touch-action: none; user-select: none; color: var(--muted); font-size: 10px; }
+.comparison-stats-height-resize::before { position: absolute; right: 0; left: 0; top: 50%; height: 1px; background: #40546d; content: ""; }
+.comparison-stats-height-resize > span { position: relative; padding: 2px 12px; border: 1px solid #5e7b9c; border-radius: 9px; background: var(--panel); }
+.comparison-stats-height-resize:hover, .comparison-stats-height-resize:focus-visible, .comparison-stats-height-resize.resizing { color: var(--accent); outline: none; }
+.comparison-stats-height-resize:focus-visible > span, .comparison-stats-height-resize:hover > span, .comparison-stats-height-resize.resizing > span { border-color: var(--accent); }
+.comparison-stats-height-resize:focus-visible::before, .comparison-stats-height-resize:hover::before, .comparison-stats-height-resize.resizing::before { background: var(--accent); }
+html.resizing-comparison-stats-height, html.resizing-comparison-stats-height * { cursor: ns-resize !important; user-select: none !important; }
 .comparison-stats-tooltip { position: absolute; z-index: 2; top: 6px; width: 308px; max-width: calc(100% - 16px); box-sizing: border-box; pointer-events: none; padding: 10px; border: 1px solid #496e99; border-radius: 8px; background: #111f30; box-shadow: 0 5px 16px #0005; font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .comparison-stats-tooltip.has-many-windows, .comparison-stats-tooltip.is-bins { width: 520px; }
 .comparison-stats-tooltip-heading { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid #293f59; line-height: 16px; }

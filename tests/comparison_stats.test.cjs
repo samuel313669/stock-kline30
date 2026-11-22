@@ -1031,6 +1031,33 @@ test('comparison time slots reserve both endpoints and share pointer and zoom co
   assert.equal(api.timeGeometry(800, 0).indexAt(100), null);
 });
 
+test('statistics subchart height drags, persists, and resets without new jobs', async t => {
+  const ui = setup(t), { root, control, window } = ui;
+  const plot = root.querySelector('.comparison-stats-plot'), handle = root.querySelector('[data-cstats-height-resize]');
+  let rectHeight = 220;
+  plot.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: rectHeight, right: 800, bottom: rectHeight });
+  control.sync(ui.state); await tick(); await tick();
+  const before = ui.requests.length;
+  const pointer = (type, y) => {
+    const event = new window.MouseEvent(type, { clientY: y, button: 0, bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'pointerId', { value: 7 });
+    return event;
+  };
+  handle.dispatchEvent(pointer('pointerdown', 100));
+  window.dispatchEvent(pointer('pointermove', 180));
+  window.dispatchEvent(pointer('pointerup', 180));
+  assert.equal(plot.dataset.plotHeight, '300');
+  assert.equal(handle.getAttribute('aria-valuenow'), '300');
+  assert.equal(ui.drawing().fills.length > 0, true);
+  assert.equal(window.localStorage.getItem('kline30.comparison-stats-height.v1'), '300');
+  handle.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  assert.equal(plot.dataset.plotHeight, '320');
+  handle.dispatchEvent(new window.MouseEvent('dblclick', { button: 0, bubbles: true, cancelable: true }));
+  assert.equal(plot.dataset.plotHeight, 'default');
+  assert.equal(window.localStorage.getItem('kline30.comparison-stats-height.v1'), null);
+  assert.equal(ui.requests.length, before);
+});
+
 test('opposite short and long window count changes paint background bands and explain the conflict', async t => {
   let params;
   const ui = setup(t, (path, options) => {
