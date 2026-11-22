@@ -64,6 +64,29 @@ test('comparison paints a responsive time axis with ordered intermediate dates',
   assert.match(summary.querySelector('.comparison-time-axis-summary-label').textContent, /^时间轴/);
 });
 
+test('switching comparison to an empty favorite group clears every data layer without new jobs', async t => {
+  const ui = setup(t, comparisonFixture, null, { 'kline30.favorites.v1': '["000002","000001"]' }), { $, window } = ui;
+  canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  $('[data-view="comparison"]').click(); await waitFor(() => $('#stock-comparison').dataset.drawn === '2');
+  $('[data-navigation-tab="favorites"]').click();
+  await waitFor(() => window.document.querySelectorAll('.stock-nav').length === 2);
+  const before = ui.requests.length, group = $('#favorite-group');
+  group.value = '8'; group.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => $('#stock-comparison').dataset.empty === 'true' && $('#stock-comparison').dataset.drawn === '0');
+  await waitFor(() => $('[data-cstats-empty]').hidden === false && $('[data-comparison-time-axis]').hidden === true);
+  assert.match($('[data-comparison-status]').textContent, /当前列表为空/);
+  assert.equal($('[data-comparison-time-axis-summary]').hidden, true);
+  assert.equal($('.comparison-markers').children.length, 0);
+  assert.equal(window.document.querySelectorAll('[data-comparison-rows] tr[data-comparison-row]').length, 0);
+  assert.match($('[data-cstats-empty]').textContent, /当前列表为空/);
+  assert.equal($('[data-cstats-reading]').hidden, true);
+  assert.equal($('[data-cstats-table]').children.length, 0);
+  assert.equal(ui.requests.slice(before).some(req => req.route === '/api/stock-comparison/query'), false);
+  assert.equal(ui.requests.slice(before).some(req => req.route === '/api/indicator-stats/jobs'), false);
+  assert.deepEqual(ui.errors, []);
+});
+
 test('comparison preserves its anchor while highlighting and opens the selected stock in analysis', async t => {
   const ui = setup(t, comparisonFixture), { $, window } = ui; canvasStub(window);
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
@@ -207,10 +230,11 @@ test('comparison loading shows batch progress and clears after completion or an 
   assert.equal(indicator.hidden, false); assert.match(indicator.textContent, /已处理 8 \/ 9 项/);
   held[1].resolve(comparisonResult(held[1].body)); await waitFor(() => ui.root.getAttribute('aria-busy') === 'false');
   assert.equal(indicator.hidden, true); assert.equal(ui.root.classList.contains('is-loading'), false);
-  ui.setScope([]); ui.module.contextChanged(); assert.equal(indicator.hidden, false);
-  assert.equal(progress.hasAttribute('value'), false);
-  await waitFor(() => ui.root.dataset.processed === '0' && ui.root.getAttribute('aria-busy') === 'false');
+  ui.setScope([]); ui.module.contextChanged();
+  await waitFor(() => ui.root.dataset.processed === '0' && ui.root.dataset.drawn === '0'
+    && ui.root.getAttribute('aria-busy') === 'false');
   assert.equal(indicator.hidden, true);
+  assert.equal(progress.hasAttribute('value'), false);
 });
 
 test('comparison loading clears on reference errors, failed refreshes, filtering cancellation and view exit', async t => {

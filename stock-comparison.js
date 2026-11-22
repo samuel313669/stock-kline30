@@ -1116,6 +1116,22 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     if (key === null) { paintMarkers(); onInformationChange?.(); }
     if (notify) onHighlight?.(key);
   }
+  function showEmptyScope() {
+    cancel();
+    signature = ""; queuedSignature = null; stale = false;
+    scope = []; processed = 0; pending = false; page = 0; extent = [0, 0]; geometry = null;
+    curves.clear(); issues.clear(); marketCaps.clear(); clearDetails();
+    highlighted = null; exact = null; exactKey = null; focusError = "";
+    cursorIndex = null; cursorPinned = false; selectionCleared = false;
+    root.dataset.empty = "true"; root.dataset.drawn = "0";
+    root.dataset.processed = "0"; root.dataset.participating = "0"; root.dataset.excluded = "0";
+    clearPlot();
+    el("rows").replaceChildren(); el("legend").replaceChildren(); el("page").textContent = "";
+    el("range").textContent = `${scopeLabel} · 当前列表为空`;
+    clearRecent();
+    setLoading(false); updateStatus(); highlightedText(); syncWindowControls();
+    syncComparisonStatistics(); syncInformation();
+  }
   async function load(refresh = false) {
     if (!active) return;
     if (refresh) { baselineStatistics.refresh(); intervalColors.refresh(); }
@@ -1125,6 +1141,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     const nextKey = contextKey(next, nextScope.stocks);
     if (!refresh && nextKey === signature && (pending || processed === scope.length)) return;
     cancel(); signature = nextKey; context = next; roundingPoints = roundingTimeline(context); scope = [...nextScope.stocks]; scopeLabel = nextScope.label; syncScopeMetadata();
+    root.dataset.empty = "false";
     if (refresh) infoCache.clear();
     stale = false; informationRefresh = refresh;
     cursorIndex = null; cursorPinned = false;
@@ -1134,6 +1151,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     exact = null; exactKey = null; focusError = ""; cursorIndex = null; cursorPinned = false;
     clearPlot();
     syncWindowControls();
+    if (!scope.length) { showEmptyScope(); return; }
     if (!context?.timeline?.length) {
       el("range").textContent = "跟随行情分析当前窗口";
       el("status").textContent = "当前行情窗口没有可见的已收盘K线。请返回行情分析选择有数据的股票或显示时段。";
@@ -1187,6 +1205,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     if (active && token === generation) { pending = false; detailIndex = null; rebuildColors(); updateStatus(); renderRows(); highlightedText(); scheduleBase(); paintFocus(); }
   }
   function clearPlot() {
+    invalidateBase();
     markerSvg.replaceChildren(); filterSvg.replaceChildren(); markers = []; markerDetails.clear();
     syncFilterLocation();
     timeAxis.replaceChildren(); timeAxis.hidden = true;
@@ -1991,6 +2010,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       syncComparisonStatistics();
       return;
     }
+    if (!nextScope.stocks.length) { queuedSignature = nextKey; void load(); return; }
     cancel(); signature = "";
     queuedSignature = nextKey;
     stale = true; cursorIndex = null; cursorPinned = false; syncInformation();

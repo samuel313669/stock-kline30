@@ -160,6 +160,7 @@ window.ComparisonStats = (() => {
     root.className = "comparison-statistics";
     root.innerHTML = `<div class="comparison-stats-toolbar comparison-stats-heading"><h4>统计副图</h4><label class="comparison-stats-tooltip-toggle"><input type="checkbox" data-cstats-show-tooltip>悬浮读数</label><button type="button" class="btn comparison-stats-open-readout" data-cstats-open-readout hidden>查看右侧读数</button><span class="comparison-stats-scope" data-cstats-scope>全部分页</span><span class="section-note" data-cstats-context></span><span class="section-note comparison-stats-range" data-cstats-range></span></div>
       <div class="comparison-stats-plot-heading"><h5 data-cstats-plot-title></h5><div class="comparison-stats-plot-actions" data-cstats-plot-actions hidden><div class="comparison-stats-layout-controls" data-cstats-layout-controls role="group" aria-label="涨跌阈值柱形模式" hidden><button type="button" class="btn" data-cstats-threshold-layout="grouped" aria-pressed="false">周期并排</button><button type="button" class="btn" data-cstats-threshold-layout="overlay" aria-pressed="false">周期叠放</button></div><label class="comparison-stats-delta-controls">环比效果<select data-cstats-delta-style aria-label="涨跌阈值环比效果"><option value="gain-solid">增实减虚</option><option value="gain-dashed">增虚减实</option></select></label></div></div>
+      <div class="comparison-stats-empty" data-cstats-empty role="status" aria-live="polite" hidden>当前列表为空，暂无可统计对象。</div>
       <div class="comparison-stats-current" data-cstats-current hidden></div>
       <div class="comparison-stats-plot"><svg class="comparison-stats-backgrounds" aria-hidden="true"></svg><canvas class="comparison-stats-base" aria-hidden="true"></canvas><canvas class="comparison-stats-canvas" tabindex="0" role="img" aria-label="对比对象统计副图，红色背景为可见最高值，绿色背景为可见最低值，金色背景为短长周期命中数环比冲突；移动光标查看数值，点击固定，左右键移动，Esc取消固定"></canvas><div class="comparison-stats-tooltip" data-cstats-tooltip aria-hidden="true" hidden></div><span class="comparison-stats-cursor-date" data-cstats-cursor-date aria-hidden="true" hidden></span></div>
       <div class="comparison-stats-height-resize" data-cstats-height-resize role="separator" tabindex="0" aria-orientation="horizontal" aria-label="统计副图高度" title="上下拖拽调整统计副图高度，双击或按 Esc 恢复默认"><span>拖拽调整副图高度</span></div>
@@ -304,7 +305,9 @@ window.ComparisonStats = (() => {
     function body() {
       if (!source.active || source.stale || !source.context?.timeline?.length) return null;
       const context = source.context, timeline = context.statisticsTimeline || context.timeline, metric = metricOf(config.view);
-      const common = { consumer: "comparison-stats", codes: [...new Set(source.stocks.map(stock => stock.key))].sort(), reference: context.stockKey,
+      const codes = [...new Set(source.stocks.map(stock => stock.key))].sort();
+      if (!codes.length) return null;
+      const common = { consumer: "comparison-stats", codes, reference: context.stockKey,
         timeline, period: context.period, adjust: context.adjust, baselineDate: context.baselineDate, cycleContext: context.cycleContext };
       if (isRecords()) return { ...common, analysis: "records", windows: [...config.records.windows] };
       if (isTransition()) return { ...common, analysis: "transition", baselineAt: source.baselineAt || context.timeline[0], ...copy(config.transition) };
@@ -444,7 +447,12 @@ window.ComparisonStats = (() => {
       root.inert = Boolean(source.stale);
       if (!config.enabled || !source.active) { stop(); return; }
       const params = body();
-      if (!params) { message = source.stale ? "名单或行情更新中，暂停统计…" : "等待参考行情…"; stop(); return; }
+      if (!params) {
+        message = source.stale ? "名单或行情更新中，暂停统计…"
+          : !(source.stocks || []).length ? "当前列表为空，暂无可统计对象。"
+          : "等待参考行情…";
+        stop(); return;
+      }
       const key = JSON.stringify(params);
       if (!refresh && key === signature) { render(); return; }
       stop(false); signature = key; result = null; loading = true; message = "正在准备对比统计…"; render();
@@ -687,7 +695,7 @@ window.ComparisonStats = (() => {
     }
     function sideReadings() {
       if (!readoutRoot) return;
-      readoutRoot.hidden = !config.enabled || !source.active;
+      readoutRoot.hidden = !config.enabled || !source.active || !(source.stocks || []).length;
       side("view").textContent = views[config.view];
       const at = source.context?.timeline?.[cursor ?? source.context.timeline.length - 1], point = result?.byAt.get(at);
       const available = config.enabled && source.active && !source.stale && result && point;
@@ -959,7 +967,15 @@ window.ComparisonStats = (() => {
     }
     function render() {
       const busy = Boolean(config.enabled && source.active && loading);
+      const empty = Boolean(config.enabled && source.active && !(source.stocks || []).length);
       root.setAttribute("aria-busy", String(busy)); root.classList.toggle("is-loading", busy);
+      root.classList.toggle("is-empty", empty); el("empty").hidden = !empty;
+      statsPlot.hidden = empty; statsHeightHandle.hidden = empty;
+      if (empty) {
+        el("current").hidden = true; el("current").replaceChildren();
+        el("reading").hidden = true; el("transition-cursor").hidden = true; el("table").replaceChildren();
+        if (readoutRoot) readoutRoot.hidden = true;
+      }
       loadingIndicator(busy, { title: job?.status === "complete" ? "正在载入统计结果…" : "正在载入统计数据…",
         detail: job?.phase || message, processed: job?.status === "complete" ? undefined : job?.processed, total: job?.status === "complete" ? undefined : job?.total });
       el("status").textContent = message;

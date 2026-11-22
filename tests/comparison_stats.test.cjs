@@ -282,11 +282,19 @@ test('late query responses are discarded after switching the scope', async t => 
   assert.match(ui.root.querySelector('[data-cstats-reading]').textContent, /有效 1/);
 });
 
-test('malformed results show a local error and zero denominators display a dash', async t => {
+test('an empty comparison scope clears old readouts without creating a statistics job', async t => {
   const ui = setup(t);
   ui.control.sync({ ...ui.state, stocks: [] }); await tick(); await tick();
-  assert.match(ui.root.querySelector('[data-cstats-reading]').textContent, /有效 0/);
-  assert.match(ui.root.querySelector('[data-cstats-reading]').textContent, /—/);
+  assert.equal(ui.requests.length, 0);
+  assert.equal(ui.root.classList.contains('is-empty'), true);
+  assert.equal(ui.root.querySelector('[data-cstats-empty]').hidden, false);
+  assert.equal(ui.root.querySelector('.comparison-stats-plot').hidden, true);
+  assert.equal(ui.root.querySelector('[data-cstats-reading]').hidden, true);
+  assert.equal(ui.root.querySelector('[data-cstats-table]').children.length, 0);
+  assert.equal(ui.readout.hidden, true);
+});
+
+test('malformed results show a local error and zero denominators display a dash', async t => {
   const malformed = setup(t, (path, options) => path.endsWith('/query') ? { scopeTotal: 999 } : undefined);
   malformed.control.sync(malformed.state); await tick(); await tick();
   assert.match(malformed.root.querySelector('[data-cstats-status]').textContent, /不一致|无效/);
@@ -578,15 +586,21 @@ test('transition shows unfinished and empty cohorts with dashes and late respons
     if (path.endsWith('/query')) return new Promise(resolve => pending.push({ resolve, body: jobs.get(options.body.version) }));
   });
   ui.control.restore({ ...ui.control.capture(), view: 'transitionProbability' }); ui.control.sync(ui.state); await tick();
-  ui.control.sync({ ...ui.state, baselineAt: timeline[1], stocks: [] }); await tick();
+  ui.control.sync({ ...ui.state, baselineAt: timeline[1], stocks: [{ key: '000001' }] }); await tick();
   const data = comparisonStatsResult(pending[1].body);
+  const emptyGroup = () => ({ cohortTotal: 0, eligible: 0, missing: 0, counts: { up: 0, down: 0, flat: 0 },
+    rates: { up: null, down: null, flat: null }, reasons: {} });
+  Object.assign(data.beforeGroups, { up: 0, down: 0, flat: 0, missing: data.scopeTotal,
+    reasons: { '缺少行情': data.scopeTotal } });
+  data.series.forEach(point => { if (point.groups) point.groups = { up: emptyGroup(), down: emptyGroup() }; });
   data.horizons.forEach(row => row.at = null);
+  data.horizons.forEach(row => row.groups = { up: emptyGroup(), down: emptyGroup() });
   pending[1].resolve(data); await tick();
   assert.match(ui.root.querySelector('[data-cstats-table]').textContent, /未到期/);
   assert.match(ui.root.querySelector('[data-cstats-table]').textContent, /—/);
   assert.match(ui.readout.querySelector('[data-cstats-side-detail]').textContent, /未到期.*—/s);
   pending[0].resolve(comparisonStatsResult(pending[0].body)); await tick();
-  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /0个去重对象/);
+  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /1个去重对象/);
   const before = ui.requests.length;
   ui.control.sync({ ...ui.state, stale: true });
   ui.root.querySelector('[data-cstats-series]').click(); ui.change('view', 'direction');
@@ -707,10 +721,21 @@ test('records validate independent overlapping rates, identity and missing count
   }
   const ui = setup(t); ui.control.restore({ ...ui.control.capture(), view: 'records' }); ui.control.sync(ui.state); await tick(); await tick();
   assert.match(ui.root.querySelector('[data-cstats-table]').textContent, /100.00%/); // high and low each 100% is valid.
-  ui.control.sync({ ...ui.state, stocks: [] }); await tick(); await tick();
-  assert.match(ui.root.querySelector('[data-cstats-table]').textContent, /—/);
-  assert.ok([...ui.readout.querySelectorAll('.comparison-stats-value b')].every(cell => cell.textContent === '—'));
-  assert.equal(ui.drawing().strokes.filter(line => line.path.length).length, 3);
+  let zeroParams;
+  const zero = setup(t, (path, options) => {
+    if (path.endsWith('/jobs')) { zeroParams = options.body; return { id: 'zero-records', status: 'complete' }; }
+    if (path.endsWith('/query')) {
+      const data = comparisonStatsResult(zeroParams, 'zero-records');
+      data.series.forEach(point => point.windows.forEach(row => Object.assign(row, { eligible: 0, missing: 1,
+        counts: { high: 0, low: 0 }, rates: { high: null, low: null }, reasons: { '缺少行情': 1 } })));
+      return data;
+    }
+  });
+  zero.control.restore({ ...zero.control.capture(), view: 'records' });
+  zero.control.sync({ ...zero.state, stocks: [{ key: '000001' }] }); await tick(); await tick();
+  assert.match(zero.root.querySelector('[data-cstats-table]').textContent, /—/);
+  assert.ok([...zero.readout.querySelectorAll('.comparison-stats-value b')].every(cell => cell.textContent === '—'));
+  assert.equal(zero.drawing().strokes.filter(line => line.path.length).length, 3);
 });
 
 test('records reject late work after scope changes and pause during filtering without changing saved legends', async t => {
@@ -721,10 +746,10 @@ test('records reject late work after scope changes and pause during filtering wi
   });
   ui.control.restore({ ...ui.control.capture(), view: 'records' }); ui.control.sync(ui.state); await tick();
   ui.root.querySelector('[data-cstats-window-series="5"]').click();
-  ui.control.sync({ ...ui.state, stocks: [] }); await tick();
+  ui.control.sync({ ...ui.state, stocks: [{ key: '000002' }] }); await tick();
   pending[1].resolve(comparisonStatsResult(pending[1].body)); await tick();
   pending[0].resolve(comparisonStatsResult(pending[0].body)); await tick();
-  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /0个去重对象/);
+  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /1个去重对象/);
   ui.control.sync({ ...ui.state, stale: true });
   const before = ui.requests.length; ui.root.querySelector('[data-cstats-show-all]').click();
   assert.equal(ui.requests.length, before); assert.deepEqual(Array.from(ui.control.capture().hiddenWindows.records), ['5']);
