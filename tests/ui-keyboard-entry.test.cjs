@@ -16,7 +16,7 @@ function enter(ui, options = {}) {
   if (!options.repeat) ui.window.document.dispatchEvent(new ui.window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
 }
 function open(ui, options = {}) {
-  ui.$('.chart-scroll').focus(); press(ui, '.', options);
+  (ui.$('.chart-scroll') || ui.$('#stock-other-tab') || ui.window.document.body).focus(); press(ui, '.', options);
   assert.equal(ui.$('#function-commands').open, true);
 }
 const settings = ui => JSON.parse(ui.window.localStorage.getItem('kline30.chart-indicators.v3'));

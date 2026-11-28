@@ -103,6 +103,7 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     if (route === '/api/stocks') value = { stocks, meta: { counts: { sz: 2, sh: 0, bj: 0 } } };
     else if (route === '/api/groups') value = { groups: { industry: [], concept: [], board: [], style: [] }, watchlist: [], meta: {} };
     else if (route === '/api/board-indices') value = { indices, meta: {} };
+    else if (route === '/api/bank-resonance') value = bankResonanceEmpty();
     else if (route === '/api/quotes/calendar') value = { dates, asOf: `${year}-10-17T16:00:00+08:00` };
     else if (route === '/api/quotes/analysis/jobs') {
       const id = 'quotes-' + quoteJobs.size;
@@ -196,6 +197,20 @@ const markerBoards = [
   { id: 'sh:880801', code: '880801.SH', name: '测试风格', category: '风格', hasDailyData: false, searchKeys: ['ceshifengge', 'csfg'] }
 ];
 const jsonResponse = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+const bankResonanceGroups = () => ({
+  'bank-resonance': { id: 'bank-resonance', name: '银行共振60+', indexKey: 'index-custom-equal-bank-resonance', count: 0, codes: [], members: [] },
+  'bank-opposite': { id: 'bank-opposite', name: '银行反向60+', indexKey: 'index-custom-equal-bank-opposite', count: 0, codes: [], members: [] },
+  'bank-remainder': { id: 'bank-remainder', name: '银行其余', indexKey: 'index-custom-equal-bank-remainder', count: 0, codes: [], members: [] }
+});
+const bankResonanceEmpty = () => ({
+  generated: false, status: 'empty', algorithmVersion: 1, refreshThresholdPct: 60, groups: bankResonanceGroups(),
+  indices: [
+    ['resonance', '银行共振60+ · 等权'], ['opposite', '银行反向60+ · 等权'], ['remainder', '银行其余 · 等权']
+  ].map(([id, name]) => ({ id: `index-custom-equal-bank-${id}`, key: `index-custom-equal-bank-${id}`,
+    name, code: null, exchange: null, category: '自定义', synthetic: true, custom: true, generated: false,
+    calculationMethod: 'equal', industryLevel: '自定义共振', memberTotal: 0, hasDailyData: false, hasMinuteData: false })),
+  job: null
+});
 const tradingEngine = require('../trading-engine.js');
 function tradingFixture(req) {
   if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
@@ -299,4 +314,4 @@ function comparisonRecentResult(body) {
       ...(body.includeFuture ? { forwardRanges: Object.fromEntries(Object.keys(future).map(name => [name, { returnPct: key === '000001' ? 2 : null, reason: key === '000001' ? '' : '后续行情缺失' }])) } : {}) })) };
 }
 
-module.exports = { fs, path, JSDOM, indicators, indicatorParameters, currentBarDefaults, allTimeframesFixture, comparisonRecentResult, project, times, year, dates, stocks, summary, coverage, overallSummary, dailySummary, indices, waitFor, setup, markerBoards, jsonResponse, tradingEngine, tradingFixture, tradingStorage, rangeReturnFixture, chipResponse, markerPayload, referenceFixture, setMarkerThresholds, savedPreferences };
+module.exports = { fs, path, JSDOM, indicators, indicatorParameters, currentBarDefaults, allTimeframesFixture, comparisonRecentResult, project, times, year, dates, stocks, summary, coverage, overallSummary, dailySummary, indices, waitFor, setup, markerBoards, jsonResponse, bankResonanceEmpty, bankResonanceGroups, tradingEngine, tradingFixture, tradingStorage, rangeReturnFixture, chipResponse, markerPayload, referenceFixture, setMarkerThresholds, savedPreferences };

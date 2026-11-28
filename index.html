@@ -90,14 +90,21 @@
       <p id="stock-search-status" class="stock-search-status section-note" role="status" hidden></p>
       <button id="retry-search-indices" class="text-button" type="button" hidden>重试读取指数目录</button>
       <div class="stock-navigation-tabs" role="tablist" aria-label="股票导航选项卡" aria-keyshortcuts="Alt+L Alt+Shift+L" title="Alt+L循环切换列表分类，Alt+Shift+L反向切换">
-        <button id="stock-favorites-tab" type="button" role="tab" data-navigation-tab="favorites" data-category="favorites" aria-selected="false" aria-pressed="false" aria-controls="stock-favorites-panel" tabindex="-1">自选 <span id="favorites-count">0</span></button><button id="stock-other-tab" type="button" role="tab" data-navigation-tab="other" aria-selected="true" aria-controls="stock-other-panel" tabindex="0">其他</button>
+        <button id="stock-favorites-tab" type="button" role="tab" data-navigation-tab="favorites" data-category="favorites" aria-selected="false" aria-pressed="false" aria-controls="stock-favorites-panel" tabindex="-1">自选 <span id="favorites-count">0</span></button><button id="stock-resonance-tab" type="button" role="tab" data-navigation-tab="resonance" data-category="resonance" aria-selected="false" aria-pressed="false" aria-controls="stock-resonance-panel" tabindex="-1">共振 <span id="resonance-count">—</span></button><button id="stock-other-tab" type="button" role="tab" data-navigation-tab="other" aria-selected="true" aria-controls="stock-other-panel" tabindex="0">其他</button>
       </div>
       <section id="stock-favorites-panel" class="stock-navigation-panel" role="tabpanel" aria-labelledby="stock-favorites-tab" tabindex="0" hidden>
         <div class="favorite-group-controls"><label for="favorite-group">自选组</label><select id="favorite-group" aria-label="当前自选组" aria-keyshortcuts="Alt+G Alt+Shift+G" title="Alt+G切换下一自选组，Alt+Shift+G反向切换；编辑下拉框时暂停快捷键"></select><button id="manage-favorites" class="btn" type="button" aria-haspopup="dialog" aria-controls="favorite-manager-dialog">管理 / 批量添加</button></div>
       </section>
+      <section id="stock-resonance-panel" class="stock-navigation-panel" role="tabpanel" aria-labelledby="stock-resonance-tab" tabindex="0" hidden>
+        <div class="favorite-group-controls resonance-group-controls"><label for="resonance-group">共振分组</label><select id="resonance-group" aria-label="当前共振分组"></select><button id="refresh-bank-resonance" class="btn" type="button">刷新银行共振指数</button></div>
+        <p id="resonance-status" class="section-note" role="status"></p>
+        <p id="resonance-progress" class="section-note" role="status" hidden></p>
+        <button id="cancel-bank-resonance" class="text-button" type="button" hidden>取消刷新</button>
+        <p id="resonance-note" class="section-note"></p>
+      </section>
       <section id="stock-other-panel" class="stock-navigation-panel" role="tabpanel" aria-labelledby="stock-other-tab" tabindex="0">
       <div class="category-tabs" role="group" aria-label="股票分类">
-        <button type="button" data-category="all" aria-pressed="true">全部</button><button type="button" data-category="industry" aria-pressed="false">行业</button><button type="button" data-category="concept" aria-pressed="false">概念</button><button type="button" data-category="board" aria-pressed="false">板块</button><button type="button" data-category="style" aria-pressed="false">风格</button><button type="button" data-category="marketIndices" aria-pressed="false">大盘指数</button><button type="button" data-category="industryIndices" aria-pressed="false">行业指数</button><button type="button" data-category="conceptIndices" aria-pressed="false">概念指数</button>
+        <button type="button" data-category="all" aria-pressed="true">全部</button><button type="button" data-category="industry" aria-pressed="false">行业</button><button type="button" data-category="concept" aria-pressed="false">概念</button><button type="button" data-category="board" aria-pressed="false">板块</button><button type="button" data-category="style" aria-pressed="false">风格</button><button type="button" data-category="marketIndices" aria-pressed="false">大盘指数</button><button type="button" data-category="industryIndices" aria-pressed="false">行业指数</button><button type="button" data-category="conceptIndices" aria-pressed="false">概念指数</button><button type="button" data-category="customIndices" aria-pressed="false">自定义指数</button>
       </div>
       <div id="industry-index-controls" hidden>
         <div id="industry-index-settings" hidden>
@@ -178,7 +185,7 @@
   <dialog id="comparison-add-dialog" aria-labelledby="comparison-add-title" aria-describedby="comparison-add-note">
     <div class="section-heading"><h3 id="comparison-add-title">添加对比对象</h3><button id="comparison-add-close" type="button" class="btn">完成</button></div>
     <p id="comparison-add-note" class="section-note">当前列表全部参与；手动加入的对象在切换列表后保留。“保留对比”可保留当前列表中的对象。</p>
-    <div class="comparison-picker-controls"><label>对象类型<select id="comparison-add-type"><option value="industryIndices">行业指数</option><option value="conceptIndices">概念指数</option><option value="marketIndices">大盘指数</option><option value="stocks">股票</option></select></label><label id="comparison-industry-type-label">行业指数类型<select id="comparison-industry-type"><option value="original">原始</option><option value="equal">行业等权</option><option value="median">行业中位数</option></select></label><label>搜索<input id="comparison-add-search" type="search" placeholder="名称 / 代码 / 拼音" autocomplete="off"></label></div>
+    <div class="comparison-picker-controls"><label>对象类型<select id="comparison-add-type"><option value="industryIndices">行业指数</option><option value="conceptIndices">概念指数</option><option value="marketIndices">大盘指数</option><option value="customIndices">自定义指数</option><option value="stocks">股票</option></select></label><label id="comparison-industry-type-label">行业指数类型<select id="comparison-industry-type"><option value="original">原始</option><option value="equal">行业等权</option><option value="median">行业中位数</option></select></label><label>搜索<input id="comparison-add-search" type="search" placeholder="名称 / 代码 / 拼音" autocomplete="off"></label></div>
     <div class="comparison-picker-status"><p id="comparison-add-status" class="section-note" role="status" aria-live="polite"></p><button id="comparison-add-refresh" type="button" class="text-button">刷新指数目录</button></div>
     <div id="comparison-add-results"></div>
     <div class="comparison-pagination"><button id="comparison-add-prev" type="button" class="btn">上一页</button><button id="comparison-add-next" type="button" class="btn">下一页</button></div>

@@ -234,7 +234,8 @@ test('a late chart confirmation cannot replace a newer confirmed stock or alter 
 });
 
 test('added stocks can be removed individually or cleared and remain across filter changes', async t => {
-  const ui = createUi(t); await ready(ui); setGroup(ui); await compare(ui, 1);
+  const ui = createUi(t, null, { 'kline30.favorites.v1': '["000001"]' });
+  await ready(ui); setGroup(ui); await compare(ui, 1);
   async function add(key) {
     search(ui, key); ui.$(`.global-stock-result[data-key="${key}"]`).click(); await comparisonReady(ui, 2); ui.$('#global-search-close').click();
   }
@@ -246,9 +247,9 @@ test('added stocks can be removed individually or cleared and remain across filt
   setGroup(ui, 'industry', 'b'); await comparisonReady(ui, 2); assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
   ui.$('[data-market="sz"]').click(); await comparisonReady(ui, 2);
   assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
-  ui.$('[data-category="favorites"]').click(); await comparisonReady(ui, 1);
+  ui.$('[data-category="favorites"]').click(); await comparisonReady(ui, 2);
   assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000']);
-  search(ui, '430001'); ui.$('.global-stock-result[data-key="430001"]').click(); await comparisonReady(ui, 2);
+  search(ui, '430001'); ui.$('.global-stock-result[data-key="430001"]').click(); await comparisonReady(ui, 3);
   ui.$('#clear-list-filters').click(); await comparisonReady(ui, 4);
   assert.deepEqual(storedSettings(ui).comparisonAddedStocks, ['600000', '430001']); assert.deepEqual(ui.errors, []);
 });

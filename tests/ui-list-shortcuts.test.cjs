@@ -24,11 +24,10 @@ test('Alt L cycles every list category in both directions, wraps, and preserves 
   $('.range-preset[data-days="5"]').click();
   const before = quotes(ui), viewport = $('.stock-view').getDateWindow();
   assert.equal(press(ui, 'L', { shiftKey: true }), true); assert.equal(category(ui), 'all');
+  assert.equal(press(ui, 'l', { shiftKey: true }), true); assert.equal(category(ui), 'resonance');
   assert.equal(press(ui, 'l', { shiftKey: true }), true); assert.equal(category(ui), 'favorites');
   assert.deepEqual(codes(ui), ['000001']);
-  assert.equal(press(ui, 'l', { shiftKey: true }), true); assert.equal(category(ui), 'conceptIndices');
-  assert.equal(press(ui, 'l'), true); assert.equal(category(ui), 'favorites');
-  for (const expected of ['all', 'industry', 'concept', 'board', 'style', 'marketIndices', 'industryIndices', 'conceptIndices', 'favorites']) {
+  for (const expected of ['resonance', 'all', 'industry', 'concept', 'board', 'style', 'marketIndices', 'industryIndices', 'conceptIndices', 'customIndices', 'favorites']) {
     assert.equal(press(ui, 'l', { code: 'KeyL' }), true); assert.equal(category(ui), expected);
     if (expected === 'industry') { assert.equal($('#stock-group').value, 'industry:one'); assert.deepEqual(codes(ui), ['000002']); }
   }
@@ -39,6 +38,7 @@ test('Alt L cycles every list category in both directions, wraps, and preserves 
   assert.match($('#shortcut-help').textContent, /循环切换列表分类/);
   assert.equal($('.stock-navigation-tabs').getAttribute('aria-keyshortcuts'), 'Alt+L Alt+Shift+L');
   await waitFor(() => !$('#reload-industry-indices').disabled);
+  if (ui.requests.some(request => request.route === '/api/bank-resonance')) await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(ui.errors, []);
 });
 
@@ -100,10 +100,12 @@ test('list shortcuts work in statistics and a mobile stock drawer while preservi
   $('[data-view="chart"]').click();
   window.innerWidth = 390; window.dispatchEvent(new window.Event('resize'));
   $('#toggle-left-sidebar').click(); $('#stock-favorites-tab').focus();
+  assert.equal(press(ui, 'l', {}, window.document.activeElement), true); assert.equal(category(ui), 'resonance');
   assert.equal(press(ui, 'l', {}, window.document.activeElement), true); assert.equal(category(ui), 'all');
   $('#stock-other-tab').focus();
   assert.equal(press(ui, 'g', {}, window.document.activeElement), true); assert.equal(category(ui), 'favorites');
   assert.equal($('#stock-navigation').getAttribute('aria-modal'), 'true');
   assert.equal($('#stock-search').value, '股票');
+  if (ui.requests.some(request => request.route === '/api/bank-resonance')) await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(ui.errors, []);
 });

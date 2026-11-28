@@ -139,10 +139,12 @@ window.ComparisonStats = (() => {
     };
   }
 
-  function create({ root, toggle, request, initial, onChange, onCursor, onKey, onWheel, onPointer, onPan, readoutRoot, onOpenInformation }) {
+  function create({ root, toggle, request, initial, onChange, onCursor, onKey, onWheel, onPointer, onPan, readoutRoot, onOpenInformation,
+    isPriceRefreshPending = () => false }) {
     let config;
     try { config = validate(initial || defaults()); } catch { config = defaults(); }
     let source = {}, result = null, signature = "", controller = null, job = null, timer = null, generation = 0;
+    let retryCount = 0, retrySignature = "";
     let loading = false;
     let message = "等待参考行情…", cursor = null, cursorY = null, pinned = false, geometry = null, drag = null, suppressClick = false;
     let readingWindow = null, legendKey = "", windowLegendKey = "", readingWindowsKey = "";
@@ -429,16 +431,43 @@ window.ComparisonStats = (() => {
       message = "统计计算完成，正在载入结果…"; render();
       const data = await request("/api/indicator-stats/query", { method: "POST", signal: controller.signal, body: { consumer: "comparison-stats", version: job.version || job.id } });
       if (token !== generation) return;
-      result = validResult(data, params); loading = false; message = params.analysis === "records"
+      result = validResult(data, params); loading = false; retryCount = 0; message = params.analysis === "records"
         ? `${params.codes.length}个去重对象 · 此前${params.windows.join("、")}根当前周期K线 · 完整历史计算`
         : params.analysis === "transition"
         ? `${params.codes.length}个去重对象 · 跟随主图实际0轴 ${params.baselineAt} · 前${params.beforeDays}日 → 后${params.afterWindows.join("、")}日 · 0轴及之前留空`
         : `${params.codes.length}个去重对象 · ${config.comparisonMode === "fixed" ? "跟随主图实际0轴" : "共同交易日历 · " + config.windows.join("、") + "日"} · ${params.metric === "amplitude" ? ({ span: "整段", max: "单根最大", mean: "单根平均" })[config.amplitudeAlgorithm] + "振幅 · " : ""}完整行情计算`;
       render();
     }
+    function transientDependencyError(value) {
+      const message = String(value || "");
+      return ["期间更新", "依赖已变化", "版本已过期", "尚未完成或已失效", "缓存已过期"]
+        .some(fragment => message.includes(fragment));
+    }
     function failure(error, token) {
-      if (token !== generation || error.name === "AbortError" || error.cancelled) return;
-      loading = false; result = null; message = "统计副图：" + (error.message || String(error)); render();
+      if (token !== generation || error?.name === "AbortError" || error?.cancelled) return;
+      loading = false; result = null; job = null;
+      const detail = error?.message || String(error);
+      if (transientDependencyError(detail) && retryCount < 2) {
+        const waiting = "正在等待对比行情和复权因子更新，完成后自动重试统计…";
+        const retry = () => {
+          timer = null;
+          if (token !== generation || !source.active || source.stale || !config.enabled) return;
+          // Keep the current signature until ready so other syncs cannot bypass the wait.
+          if (isPriceRefreshPending()) {
+            if (message !== waiting) { message = waiting; render(); }
+            timer = setTimeout(retry, 1000);
+            return;
+          }
+          retryCount += 1; signature = "";
+          sync(source);
+        };
+        loading = true;
+        message = isPriceRefreshPending() ? waiting : `统计依赖在计算期间更新，正在自动重试（${retryCount + 1}/2）…`;
+        render();
+        timer = setTimeout(retry, retryCount === 0 ? 1000 : 2000);
+        return;
+      }
+      message = "统计副图：" + detail; render();
     }
     function sync(next = source, refresh = false) {
       const entering = next.active && !source.active;
@@ -454,6 +483,7 @@ window.ComparisonStats = (() => {
         stop(); return;
       }
       const key = JSON.stringify(params);
+      if (refresh || key !== retrySignature) { retryCount = 0; retrySignature = key; }
       if (!refresh && key === signature) { render(); return; }
       stop(false); signature = key; result = null; loading = true; message = "正在准备对比统计…"; render();
       const token = generation; controller = new AbortController();
@@ -738,6 +768,17 @@ window.ComparisonStats = (() => {
       let drawing; try { drawing = baseCanvas.getContext("2d"); } catch { return; } if (!drawing) return;
       drawing.setTransform(ratio, 0, 0, ratio, 0, 0); drawing.clearRect(0, 0, width, height);
       const timeline = source.context?.timeline || [], stacked = config.view.endsWith("Bins"), items = groups(), positiveAxis = stacked || isTransition() || isRecords();
+      if (!timeline.length || !(source.stocks || []).length) {
+        geometry = null;
+        backgroundSvg.replaceChildren();
+        let cursorDrawing; try { cursorDrawing = canvas.getContext("2d"); } catch { cursorDrawing = null; }
+        canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+        if (cursorDrawing) {
+          cursorDrawing.setTransform(ratio, 0, 0, ratio, 0, 0);
+          cursorDrawing.clearRect(0, 0, width, height);
+        }
+        return;
+      }
       const gainDashed = config.changeThresholdDeltaStyle === "gain-dashed";
       let maximum = 0;
       if (isRecords() && result) for (const point of result.series) for (const row of point.windows) for (const value of Object.values(row.rates)) if (Number.isFinite(value)) maximum = Math.max(maximum, value);

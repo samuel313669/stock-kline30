@@ -215,7 +215,7 @@ class MarketData:
                 self._groups_signature = signature
             return self._groups
 
-    def factors(self, code, year, dates, refresh=False, *, as_of=None, fill_missing=False):
+    def factors(self, code, year, dates, refresh=False, *, as_of=None, fill_missing=False, cache_only=False):
         cache_file = self.cache_dir / f"{code}-{year}.json"
         # Serialize factor requests and writes, deduplicating concurrent reads.
         with self._factor_lock:
@@ -242,6 +242,13 @@ class MarketData:
                 return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
             valid = (isinstance(raw_factors, dict) and not missing_dates
                      and (fill_missing or len(factors) == len(raw_factors)))
+            if cache_only:
+                # Long comparison batches must not backfill or rewrite factors
+                # while they are reading the same local snapshots.
+                meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+                if missing_dates:
+                    meta["factorMissing"] = sorted(missing_dates)
+                return factors, meta
             # Old files used fetchedAt for the evening update. Backfills have
             # their own timestamps and must not consume that daily update.
             evening_stamp = cached.get("eveningFetchedAt", cached.get("fetchedAt"))

@@ -88,6 +88,8 @@ class IndicatorStats:
         self.industry_indices = IndustryIndices(self)
         from comparison_stats import ComparisonStats
         self.comparison_stats = ComparisonStats(self)
+        from bank_resonance import BankResonance
+        self.bank_resonance = BankResonance(self)
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
                                       ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js", "cycle_periods.py")])
 
@@ -324,6 +326,8 @@ class IndicatorStats:
             return self.list_breadth.start(payload)
         if payload.get("consumer") == "industry-index":
             return self.industry_indices.start(payload)
+        if payload.get("consumer") == "bank-resonance":
+            return self.bank_resonance.start(payload)
         clock = self.clock()
         period, adjustment = str(payload.get("period", "day")), payload.get("adjust", "qfq")
         consumer = payload.get("consumer", "statistics")
@@ -1089,6 +1093,9 @@ class IndicatorStats:
         if isinstance(payload, dict) and (payload.get("consumer") == "industry-breadth"
                 or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "industry-breadth"):
             return self.industry_breadth.query(payload)
+        if isinstance(payload, dict) and (payload.get("consumer") == "bank-resonance"
+                or isinstance(payload.get("version"), str) and self.jobs.get(payload["version"], {}).get("consumer") == "bank-resonance"):
+            return self.bank_resonance.query(payload)
         snapshot = self._snapshot(payload)
         thresholds = self._daily_thresholds(payload["dailyThresholds"]) if "dailyThresholds" in payload else None
         include_daily = payload.get("dailyBreadth", False)

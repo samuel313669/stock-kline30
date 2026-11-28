@@ -32,10 +32,12 @@
     if (!timeSelections.has(period)) timeSelections.set(period, new Set(timesForPeriod(period)));
     return timeSelections.get(period);
   }
-  const isSyntheticKey = key => typeof key === "string" && /^index-industry-(equal|median)-[XT]\d+$/.test(key);
+  const isIndustrySyntheticKey = key => typeof key === "string" && /^index-industry-(equal|median)-[XT]\d+$/.test(key);
+  const isCustomSyntheticKey = key => typeof key === "string" && /^index-custom-equal-bank-(resonance|opposite|remainder)$/.test(key);
+  const isSyntheticKey = key => isIndustrySyntheticKey(key) || isCustomSyntheticKey(key);
   const isIndexKey = key => isSyntheticKey(key) || typeof key === "string" && /^index-(sh|sz|bj)-\d{6}$/.test(key);
-  const stockCacheKey = (key = activeKey, mode = adjustment, period = timeframe, cycleState = null) => key + ":" + (isIndexKey(key) ? "none" : mode) + ":" + (period === "cycle" ? `cycle-${cycleState?.cycleBasePeriod || cycleBasePeriod}-${cycleState?.cycleBasis || cycleBasis}` : period) + (isSyntheticKey(key) ? ":" + industryBaselineDate : "");
-  const instrumentPath = key => (isIndexKey(key) ? !isSyntheticKey(key) && ["行业", "行业（旧版）"].includes(instrumentForKey(key)?.category) ? "/api/industry-indices/" : "/api/board-indices/" : "/api/stocks/") + encodeURIComponent(key);
+  const stockCacheKey = (key = activeKey, mode = adjustment, period = timeframe, cycleState = null) => key + ":" + (isIndexKey(key) ? "none" : mode) + ":" + (period === "cycle" ? `cycle-${cycleState?.cycleBasePeriod || cycleBasePeriod}-${cycleState?.cycleBasis || cycleBasis}` : period) + (isIndustrySyntheticKey(key) ? ":" + industryBaselineDate : "");
+  const instrumentPath = key => (isIndexKey(key) ? isCustomSyntheticKey(key) || !isIndustrySyntheticKey(key) && ["行业", "行业（旧版）"].includes(instrumentForKey(key)?.category) ? "/api/industry-indices/" : "/api/board-indices/" : "/api/stocks/") + encodeURIComponent(key);
   const cycleDescriptor = () => app.querySelector(".stock-view")?.stockData?.cycleContext;
   function cycleQuery(period, context = null) {
     if (period !== "cycle") return "";
@@ -44,7 +46,7 @@
       ...(cycle.reference ? { reference: cycle.reference } : {}), ...(cycle.signature ? { cycleSignature: cycle.signature } : {}) });
   }
   const MARKET_INDEX_CATEGORIES = ["主要指数", "沪市指数", "深市指数", "北证指数"];
-  const isIndexCategory = kind => ["marketIndices", "industryIndices", "conceptIndices"].includes(kind);
+  const isIndexCategory = kind => ["marketIndices", "industryIndices", "conceptIndices", "customIndices"].includes(kind);
   const DEFAULT_WINDOW_DAYS = 60;
   const dateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
   const TODAY = dateFormatter.format(new Date());
@@ -115,20 +117,20 @@
   const isListBreadthPane = kind => kind.startsWith("list") || kind === "industryPriceChange";
   const listThresholdLabel = (stats, key) => `${stats.metric === "change" ? "涨跌幅" : "振幅"} ${key === "greater" ? ">" : "<"} ${stats[stats.metric][key]}%`;
   let stockMarketCounts = {};
-  let marketIndices = [], industryIndices = [], conceptIndices = [], industryIndicesState = "idle", industryIndicesError = "", industryIndicesVersion = 0;
+  let marketIndices = [], industryIndices = [], conceptIndices = [], customIndices = [], industryIndicesState = "idle", industryIndicesError = "", industryIndicesVersion = 0;
   let industryIndexType = "original", industryBaselineDate = "", industryCalendar = [], industryCalendarSource = "", industryBaselineError = "";
   let industryDefaultBaselineDate = "";
   const industryTasks = new Map();
-  const instrumentForKey = key => stocks.find(stock => stock.key === key) || marketIndices.find(index => index.key === key) || industryIndices.find(index => index.key === key) || conceptIndices.find(index => index.key === key);
+  const instrumentForKey = key => stocks.find(stock => stock.key === key) || marketIndices.find(index => index.key === key) || industryIndices.find(index => index.key === key) || conceptIndices.find(index => index.key === key) || customIndices.find(index => index.key === key);
   let indexCatalog = [];
   const searchInstruments = () => [...new Map([...stocks, ...indexCatalog].map(stock => [stock.key, stock])).values()];
-  const favoriteInstruments = () => [...stocks, ...marketIndices, ...industryIndices, ...conceptIndices];
+  const favoriteInstruments = () => [...stocks, ...marketIndices, ...industryIndices, ...conceptIndices, ...customIndices];
   const instrumentTypeLabel = stock => !isIndexKey(stock.key) ? "股票" : stock.synthetic
-    ? "合成行业指数 · " + ({ equal: "等权", median: "中位数" })[stock.calculationMethod]
+    ? (isCustomSyntheticKey(stock.key) ? "自定义等权指数" : "合成行业指数 · " + ({ equal: "等权", median: "中位数" })[stock.calculationMethod])
     : (MARKET_INDEX_CATEGORIES.includes(stock.category) ? "大盘指数" : stock.category === "概念" ? "概念指数" : "行业指数") + " · 原始";
   const hasFavoriteIndices = () => favoriteStore.groups.some(group => [...group.members].some(isIndexKey));
-  const indexListForCategory = kind => kind === "marketIndices" ? marketIndices : kind === "conceptIndices" ? conceptIndices : industryIndices.filter(index => industryIndexType === "original" ? !index.synthetic : index.calculationMethod === industryIndexType);
-  const instrumentLabel = stock => isIndexKey(stock?.key) ? stock.category === "概念" ? "概念指数" : MARKET_INDEX_CATEGORIES.includes(stock.category) ? "大盘指数" : "行业指数" : "股票";
+  const indexListForCategory = kind => kind === "marketIndices" ? marketIndices : kind === "conceptIndices" ? conceptIndices : kind === "customIndices" ? customIndices : industryIndices.filter(index => industryIndexType === "original" ? !index.synthetic : index.calculationMethod === industryIndexType);
+  const instrumentLabel = stock => isIndexKey(stock?.key) ? stock.category === "概念" ? "概念指数" : stock.category === "自定义" ? "自定义指数" : MARKET_INDEX_CATEGORIES.includes(stock.category) ? "大盘指数" : "行业指数" : "股票";
   let activeKey = null;
   let loading = false;
   let page = 0, savedListPage = null;
@@ -552,8 +554,8 @@
   const favoriteStore = new window.KlineFavoriteGroups.Store(favoriteStorage);
   let favoriteManager = null;
   let favoriteOptionsSignature = "";
-  const CATEGORY_NAMES = { all: "全部", favorites: "自选", industry: "行业", concept: "概念", board: "板块", style: "风格", marketIndices: "大盘指数", industryIndices: "行业指数", conceptIndices: "概念指数" };
-  const isOtherCategory = value => typeof value === "string" && value !== "favorites" && Object.hasOwn(CATEGORY_NAMES, value);
+  const CATEGORY_NAMES = { all: "全部", favorites: "自选", resonance: "共振分组", industry: "行业", concept: "概念", board: "板块", style: "风格", marketIndices: "大盘指数", industryIndices: "行业指数", conceptIndices: "概念指数", customIndices: "自定义指数" };
+  const isOtherCategory = value => typeof value === "string" && !["favorites", "resonance"].includes(value) && Object.hasOwn(CATEGORY_NAMES, value);
   const groupSearch = document.getElementById("group-search");
   const groupSelect = document.getElementById("stock-group");
   let category = "all";
@@ -566,6 +568,20 @@
   let tdxWatchlist = [];
   let favorites = favoriteStore.current.members;
   let favoritesInitialized = favoriteStore.initialized;
+  let bankResonance = null, bankResonanceState = "idle", bankResonanceError = "", bankResonanceVersion = 0;
+  let bankResonanceGroup = "bank-resonance", bankResonanceTask = null;
+  const BANK_RESONANCE_GROUPS = [
+    ["bank-resonance", "银行共振"],
+    ["bank-opposite", "银行反向"],
+    ["bank-remainder", "银行其余"]
+  ];
+  const OIL_RESONANCE_GROUPS = [
+    ["oil-resonance", "石油共振"],
+    ["oil-opposite", "石油反向"],
+    ["oil-remainder", "石油剩余"]
+  ];
+  const isOilResonanceGroup = id => OIL_RESONANCE_GROUPS.some(([key]) => key === id);
+  const isResonanceGroup = id => isOilResonanceGroup(id) || BANK_RESONANCE_GROUPS.some(([key]) => key === id);
   let groupsVersion = 0;
   function industryForStock(key) { return indicators.resolveIndustry(groups.industry, key); }
   function industryStatus(key) {
@@ -624,7 +640,7 @@
       if (Number.isInteger(value.windowBars) && value.windowBars >= 1 && value.windowBars <= MAX_DAILY_HISTORY * 48) sharedWindowBars = value.windowBars;
       if (value.year === YEAR && Array.isArray(value.positions)) {
         for (const [key, position] of value.positions.slice(-100).filter(entry => Array.isArray(entry) && entry.length === 2)) {
-          if (!/^(\d{6}|index-(sh|sz|bj)-\d{6}|index-industry-(equal|median)-[XT]\d+):(qfq|hfq|none):(5|15|30|60|120|day|week|month|cycle-(5|15|30|60|120|day|week|month)-(close|body|low|high|open))(:\d{4}-\d{2}-\d{2})?$/.test(key) || !position || typeof position !== "object") continue;
+          if (!/^(\d{6}|index-(sh|sz|bj)-\d{6}|index-industry-(equal|median)-[XT]\d+|index-custom-equal-bank-(resonance|opposite|remainder)):(qfq|hfq|none):(5|15|30|60|120|day|week|month|cycle-(5|15|30|60|120|day|week|month)-(close|body|low|high|open))(:\d{4}-\d{2}-\d{2})?$/.test(key) || !position || typeof position !== "object") continue;
           const date = position.anchorStart;
           const cyclePosition = key.includes(":cycle-");
           const dateOnly = typeof date === "string" ? date.slice(0, 10) : "";
@@ -642,6 +658,7 @@
         }
         if (Object.hasOwn(CATEGORY_NAMES, filters.category)) category = filters.category;
         otherCategory = isOtherCategory(category) ? category : isOtherCategory(filters.otherCategory) ? filters.otherCategory : "all";
+        if (isResonanceGroup(filters.resonanceGroup)) bankResonanceGroup = filters.resonanceGroup;
         if (["all", "sh", "sz", "bj"].includes(filters.market)) market = filters.market;
         if (Number.isInteger(filters.listPage) && filters.listPage >= 0) savedListPage = filters.listPage;
         if (typeof filters.listSearch === "string") search.value = filters.listSearch.slice(0, 200);
@@ -675,7 +692,7 @@
         comparisonFilter: comparisonFilter?.capture() || savedComparisonFilter || window.ComparisonFilter.defaults(),
         timeSelections: Object.fromEntries([...timeSelections].map(([period, slots]) => [period, [...slots]])),
         windows: Object.fromEntries(requestedWindows), windowBars: sharedWindowBars, positions: [...viewStates].slice(-100),
-        filters: { category, otherCategory, market, listSearch: search.value, listPage: page, groupSearch: groupSearch.value, favoriteGroup: favoriteStore.active, groups: Object.fromEntries(groupSelections) } }));
+        filters: { category, otherCategory, market, listSearch: search.value, listPage: page, groupSearch: groupSearch.value, favoriteGroup: favoriteStore.active, resonanceGroup: bankResonanceGroup, groups: Object.fromEntries(groupSelections) } }));
     } catch { /* Keep settings usable when browser storage is unavailable. */ }
   }
   function queuePreferenceSave() {
@@ -996,7 +1013,7 @@
   const requestClient = window.KlineRequests.createClient({ base: API_BASE });
   let boardIndicesPayload = null;
   async function prepareIndustryIndices(keys, { signal, refresh = false, baselineDate = industryBaselineDate } = {}) {
-    const industryIds = [...new Set(keys.filter(isSyntheticKey).map(key => "industry:" + key.split("-").at(-1)))].sort();
+    const industryIds = [...new Set(keys.filter(isIndustrySyntheticKey).map(key => "industry:" + key.split("-").at(-1)))].sort();
     if (!industryIds.length) return;
     if (!baselineDate || !industryCalendar.includes(baselineDate)) throw new Error("请应用已收盘交易日作为行业指数基准日期。");
     const taskKey = JSON.stringify([baselineDate, industryIds, refresh]);
@@ -1037,7 +1054,7 @@
     try {
       const url = new URL(path, location.href);
       const key = url.pathname.split("/")[3];
-      if (isSyntheticKey(key)) {
+      if (isIndustrySyntheticKey(key)) {
         if (!industryBaselineDate) throw new Error("请先应用有效的统一基准日期。");
         url.searchParams.set("baselineDate", industryBaselineDate);
         path = url.pathname + url.search;
@@ -1169,13 +1186,22 @@
   }
 
   function currentListId() {
-    return JSON.stringify([category, category === "favorites" ? favoriteStore.active : groupSelections.get(category) || "", market,
+    return JSON.stringify([category, category === "favorites" ? favoriteStore.active : category === "resonance" ? bankResonanceGroup : groupSelections.get(category) || "", market,
       category === "industryIndices" ? industryIndexType : ""]);
+  }
+
+  function resonanceGroupInfo(id = bankResonanceGroup) {
+    const oil = isOilResonanceGroup(id);
+    const groups = oil ? bankResonance?.oilGrouping?.groups : bankResonance?.groups;
+    if (groups?.[id]) return groups[id];
+    const spec = (oil ? OIL_RESONANCE_GROUPS : BANK_RESONANCE_GROUPS).find(([key]) => key === id);
+    return spec ? { id: spec[0], name: spec[1], count: 0, codes: [], members: [] } : null;
   }
 
   function listAdditionStocks() {
     return [...(listAdditions.get(currentListId()) || [])].map(instrumentForKey)
-      .filter(stock => stock && (category !== "favorites" || favorites.has(stock.key)));
+      .filter(stock => stock && (category !== "favorites" || favorites.has(stock.key))
+        && (category !== "resonance" || (resonanceGroupInfo()?.codes || []).includes(stock.key)));
   }
 
   function withListAdditions(rows) {
@@ -1195,8 +1221,22 @@
     if (isIndexCategory(category)) return withListAdditions(indexListForCategory(category).filter(index => index.synthetic || market === "all" || index.exchange === market));
     const group = currentGroup();
     const byKey = new Map(favoriteInstruments().map(stock => [stock.key, stock]));
-    const candidates = category === "favorites" ? [...favorites].map(key => byKey.get(key)).filter(Boolean) : stocks;
+    const candidates = category === "favorites" ? [...favorites].map(key => byKey.get(key)).filter(Boolean)
+      : category === "resonance" ? (resonanceGroupInfo()?.codes || []).map(key => byKey.get(key)).filter(Boolean)
+        : stocks;
     return withListAdditions(candidates.filter(stock => (stock.synthetic || market === "all" || stock.exchange === market) && (!group || group.members.has(stock.key))));
+  }
+
+  function scopeAllowsActive() {
+    if (!activeKey) return false;
+    if (category === "favorites") return favorites.has(activeKey);
+    if (category === "resonance") return (resonanceGroupInfo()?.codes || []).includes(activeKey);
+    if (category === "marketIndices") return marketIndices.some(index => index.key === activeKey);
+    if (category === "industryIndices") return industryIndices.some(index => index.key === activeKey);
+    if (category === "conceptIndices") return conceptIndices.some(index => index.key === activeKey);
+    if (category === "customIndices") return customIndices.some(index => index.key === activeKey);
+    const group = currentGroup();
+    return group ? group.members.has(activeKey) : stocks.some(stock => stock.key === activeKey);
   }
 
   function filteredStocks() {
@@ -1210,7 +1250,9 @@
   }
 
   function baseScopeLabel() {
-    return CATEGORY_NAMES[category] + (category === "favorites" ? " / " + favoriteStore.current.name : "") + (currentGroup() ? " / " + currentGroup().name : "")
+    return CATEGORY_NAMES[category] + (category === "favorites" ? " / " + favoriteStore.current.name
+      : category === "resonance" ? " / " + (resonanceGroupInfo()?.name || "尚未生成") : "")
+      + (currentGroup() ? " / " + currentGroup().name : "")
       + (category === "industryIndices" && industryIndexType !== "original" ? " / " + ({ equal: "等权", median: "中位数" })[industryIndexType] : market === "all" ? "" : " / " + ({ sh: "沪市", sz: "深市", bj: "北市" })[market]);
   }
 
@@ -1416,21 +1458,26 @@
   }
 
   function syncNavigationTabs() {
-    const favoritesTab = category === "favorites";
+    const favoritesTab = category === "favorites", resonanceTab = category === "resonance";
     for (const button of document.querySelectorAll("[data-navigation-tab]")) {
-      const active = (button.dataset.navigationTab === "favorites") === favoritesTab;
+      const active = button.dataset.navigationTab === (favoritesTab ? "favorites" : resonanceTab ? "resonance" : "other");
       button.setAttribute("aria-selected", String(active)); button.tabIndex = active ? 0 : -1;
     }
-    const favoritePanel = document.getElementById("stock-favorites-panel"), otherPanel = document.getElementById("stock-other-panel");
-    favoritePanel.hidden = !favoritesTab; otherPanel.hidden = favoritesTab;
-    const panel = favoritesTab ? favoritePanel : otherPanel, groupPanel = document.getElementById("group-panel");
-    if (groupPanel.parentElement !== panel) panel.append(groupPanel);
-    groupPanel.setAttribute("aria-label", favoritesTab ? "自选来源" : "分类筛选");
+    const favoritePanel = document.getElementById("stock-favorites-panel");
+    const otherPanel = document.getElementById("stock-other-panel");
+    const resonancePanel = document.getElementById("stock-resonance-panel");
+    favoritePanel.hidden = !favoritesTab; otherPanel.hidden = favoritesTab || resonanceTab;
+    resonancePanel.hidden = !resonanceTab;
+    if (!resonanceTab) {
+      const panel = favoritesTab ? favoritePanel : otherPanel, groupPanel = document.getElementById("group-panel");
+      if (groupPanel.parentElement !== panel) panel.append(groupPanel);
+      groupPanel.setAttribute("aria-label", favoritesTab ? "自选来源" : "分类筛选");
+    }
   }
   function renderGroupControls() {
     syncNavigationTabs();
     const hasGroups = Object.hasOwn(groups, category);
-    document.getElementById("group-panel").hidden = category === "all" || isIndexCategory(category);
+    document.getElementById("group-panel").hidden = category === "all" || category === "resonance" || isIndexCategory(category);
     document.getElementById("group-picker").hidden = !hasGroups;
     document.getElementById("import-watchlist").hidden = category !== "favorites";
     document.getElementById("import-watchlist").disabled = groupsState !== "ready";
@@ -1532,7 +1579,7 @@
       const payload = (!refresh && boardIndicesPayload) || await requestData("/api/board-indices");
       if (version !== industryIndicesVersion) return;
       if (!Array.isArray(payload.indices)) throw new Error("指数目录格式无效。");
-      const indices = payload.indices.filter(index => ["行业", "行业（旧版）", "概念", ...MARKET_INDEX_CATEGORIES].includes(index.category)).map(index => {
+      const indices = payload.indices.filter(index => ["行业", "行业（旧版）", "概念", "自定义", ...MARKET_INDEX_CATEGORIES].includes(index.category)).map(index => {
         if (index.synthetic) {
           if (!isSyntheticKey(index.id) || !["equal", "median"].includes(index.calculationMethod) || typeof index.name !== "string" || index.exchange != null || index.code != null) throw new Error("合成指数目录格式无效。");
           return { ...index, key: index.id, boardId: index.id, code: `${index.industryLevel} · ${index.memberTotal}只` };
@@ -1545,11 +1592,12 @@
       marketIndices = indices.filter(index => MARKET_INDEX_CATEGORIES.includes(index.category));
       industryIndices = indices.filter(index => ["行业", "行业（旧版）"].includes(index.category));
       conceptIndices = indices.filter(index => index.category === "概念");
+      customIndices = indices.filter(index => index.category === "自定义");
       industryCalendar = payload.meta?.industryCalendar || [];
       industryCalendarSource = payload.meta?.industryCalendarSource || "";
       industryDefaultBaselineDate = payload.meta?.industryBaselineDate || "";
       // Reading the global catalog must not change comparison or statistics context.
-      if (!catalogOnly || isIndexCategory(category)) applyDefaultIndustryBaseline();
+      if (!catalogOnly || ["industryIndices", "industry", "concept", "style", "board"].includes(category)) applyDefaultIndustryBaseline();
       industryBaselineError = industryBaselineDate && industryCalendar.length && !industryCalendar.includes(industryBaselineDate) ? "已保存基准日期不在已收盘交易日历中，请重新应用。" : payload.meta?.industryIndexError || "";
       document.getElementById("industry-baseline-date").value = industryBaselineDate;
       industryIndicesState = "ready";
@@ -1557,6 +1605,149 @@
       if (version !== industryIndicesVersion) return;
       industryIndicesState = "error"; industryIndicesError = error.message;
     } finally { if (version === industryIndicesVersion) { renderNavigation(); renderComparisonPicker(); favoriteManager?.sync(); } }
+  }
+
+  let bankResonancePromise = null;
+  function validateBankResonance(value) {
+    if (!value || typeof value.generated !== "boolean" || !value.groups || typeof value.groups !== "object"
+      || !Array.isArray(value.indices)) throw new Error("银行共振快照格式无效。");
+    const checkGroup = (group, id) => {
+      if (!group || group.id !== id || typeof group.name !== "string" || !Array.isArray(group.codes)
+        || !Array.isArray(group.members) || group.count !== group.codes.length) throw new Error("共振分组格式无效。");
+    };
+    for (const [id] of BANK_RESONANCE_GROUPS) checkGroup(value.groups[id], id);
+    if (value.generated && (!value.window || value.window.days !== 240 || typeof value.computedAt !== "string")) throw new Error("银行共振窗口格式无效。");
+    const oil = value.oilGrouping;
+    if (oil?.status === "ready") {
+      if (oil.parentGroupId !== "bank-remainder" || typeof oil.reference?.name !== "string"
+        || !Number.isInteger(oil.reference.memberTotal)) throw new Error("石油分组基准格式无效。");
+      for (const [id] of OIL_RESONANCE_GROUPS) checkGroup(oil.groups?.[id], id);
+    }
+    return value;
+  }
+  function renderBankResonanceControls() {
+    const select = document.getElementById("resonance-group");
+    const oil = bankResonance?.oilGrouping;
+    const oilReady = oil?.status === "ready";
+    if (select.options.length !== BANK_RESONANCE_GROUPS.length + (oilReady ? OIL_RESONANCE_GROUPS.length : 0)) {
+      select.replaceChildren(...BANK_RESONANCE_GROUPS.map(([id, name]) => new Option(name, id)));
+      if (oilReady) {
+        const children = document.createElement("optgroup");
+        children.label = "银行其余 · 石油分组";
+        children.append(...OIL_RESONANCE_GROUPS.map(([id, name]) => new Option(name, id)));
+        select.append(children);
+      }
+    }
+    const selected = resonanceGroupInfo();
+    const oilSelected = oilReady && isOilResonanceGroup(bankResonanceGroup);
+    const generated = bankResonance?.generated === true;
+    for (const option of select.options) {
+      const group = resonanceGroupInfo(option.value);
+      option.textContent = generated ? `${group.name}（${group.count}）` : group.name;
+    }
+    select.value = isOilResonanceGroup(bankResonanceGroup) && !oilReady ? "bank-remainder" : bankResonanceGroup;
+    select.disabled = bankResonanceState === "loading";
+    document.getElementById("resonance-count").textContent = generated ? String(selected.count) : "—";
+    document.getElementById("refresh-bank-resonance").disabled = Boolean(bankResonanceTask) || bankResonanceState === "loading";
+    document.getElementById("cancel-bank-resonance").hidden = !bankResonanceTask;
+    const progress = document.getElementById("resonance-progress");
+    progress.hidden = !bankResonanceTask;
+    if (bankResonanceTask) progress.textContent = `${bankResonanceTask.phase || "正在刷新"} · ${bankResonanceTask.processed || 0}/${bankResonanceTask.total || 0}`;
+    const status = document.getElementById("resonance-status");
+    status.className = "section-note";
+    if (bankResonanceError) status.textContent = bankResonanceError;
+    else if (bankResonanceState === "loading") status.textContent = "正在读取银行共振快照…";
+    else if (!bankResonance?.generated) status.textContent = "尚未生成快照；请点击“刷新银行共振指数”。";
+    else {
+      const empty = selected.count === 0 ? ` · ${selected.name} 当前无成分股` : "";
+      const coverage = oilSelected ? `银行其余 ${bankResonance.groups["bank-remainder"].count}只`
+        : `有效240日 ${bankResonance.diagnostics.eligible240}只 · 样本不足 ${bankResonance.diagnostics.insufficient}只`;
+      status.textContent = `快照 ${bankResonance.computedAt} · 窗口 ${bankResonance.window.start}—${bankResonance.window.end} · ${coverage}${empty}`;
+    }
+    const refreshThreshold = bankResonance?.refreshThresholdPct;
+    const threshold = generated ? bankResonance.window.thresholdPct : refreshThreshold;
+    const thresholdNote = Number.isFinite(threshold) ? ` · 同向或反向严格大于${threshold}%` : "";
+    const refreshNote = generated && Number.isFinite(refreshThreshold) && threshold !== refreshThreshold
+      ? ` · 刷新后采用${refreshThreshold}%阈值` : "";
+    const bank = generated ? `${bankResonance.bankReference.name} ${bankResonance.bankReference.memberTotal}只` : "当前银行行业成员等权指数";
+    const reference = oilSelected ? `石油基准：${oil.reference.name} ${oil.reference.memberTotal}只 · 范围：银行其余` : `银行基准：${bank}`;
+    const oilNote = bankResonanceGroup === "bank-remainder" && generated && !oilReady
+      ? ` ${oil?.message || "点击刷新生成石油子分组。"}` : "";
+    document.getElementById("resonance-note").textContent = `${reference} · 最近240日${thresholdNote}${refreshNote} · 平盘不计分母 · 分组只读，不修改自选组。点击刷新会补齐缺失的历史交易日因子，已有缓存不重复请求。${oilNote}`;
+    if (category === "resonance") {
+      stockList.setAttribute("aria-label", "选择共振分组股票");
+      document.querySelector(".stock-list-scope").textContent = `股票 / 共振分组 · ${selected?.name || "尚未生成"}`;
+    }
+  }
+  async function loadBankResonance(force = false) {
+    if (bankResonanceState === "loading" && !force && bankResonancePromise) return bankResonancePromise;
+    const version = ++bankResonanceVersion;
+    bankResonanceState = "loading"; bankResonanceError = "";
+    bankResonancePromise = (async () => {
+      try {
+        const payload = validateBankResonance(await requestData("/api/bank-resonance"));
+        if (version !== bankResonanceVersion) return;
+        bankResonance = payload;
+        if (isOilResonanceGroup(bankResonanceGroup) && payload.oilGrouping?.status !== "ready") bankResonanceGroup = "bank-remainder";
+        bankResonanceState = "ready";
+        if (payload.job && ["queued", "running"].includes(payload.job.status) && !bankResonanceTask) {
+          void pollBankResonanceJob(payload.job);
+        }
+      } catch (error) {
+        if (version !== bankResonanceVersion) return;
+        bankResonanceState = "error"; bankResonanceError = "银行共振读取失败：" + error.message;
+      } finally {
+        if (version === bankResonanceVersion) {
+          renderBankResonanceControls();
+          if (category === "resonance") filterNavigation();
+          else if (category === "customIndices") renderNavigation();
+        }
+      }
+    })();
+    return bankResonancePromise;
+  }
+  async function pollBankResonanceJob(job) {
+    if (bankResonanceTask?.id === job.id) return;
+    bankResonanceTask = { id: job.id, phase: job.phase, processed: job.processed, total: job.total };
+    renderBankResonanceControls();
+    try {
+      while (bankResonanceTask?.id === job.id) {
+        if (!["queued", "running"].includes(job.status)) break;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        job = await requestData("/api/indicator-stats/jobs/" + encodeURIComponent(job.id));
+        bankResonanceTask = { id: job.id, phase: job.phase, processed: job.processed, total: job.total };
+        renderBankResonanceControls();
+      }
+      const complete = job.status === "complete";
+      bankResonanceTask = null;
+      if (complete) {
+        await loadBankResonance(true);
+        await loadIndustryIndices({ catalogOnly: true });
+        invalidateIndustryViews();
+        if (category === "customIndices") renderNavigation();
+      } else {
+        bankResonanceError = "银行共振刷新失败：" + (job.error || "任务已取消。");
+      }
+    } catch (error) {
+      bankResonanceTask = null;
+      bankResonanceError = "银行共振刷新失败：" + error.message;
+    }
+    renderBankResonanceControls();
+    if (category === "resonance") filterNavigation();
+  }
+  async function refreshBankResonance() {
+    if (bankResonanceTask) return;
+    bankResonanceError = "";
+    bankResonanceTask = { id: null, phase: "等待银行共振刷新", processed: 0, total: 0 };
+    renderBankResonanceControls();
+    try {
+      const job = await requestData("/api/indicator-stats/jobs", { method: "POST", body: { consumer: "bank-resonance", refresh: true } });
+      bankResonanceTask = null;
+      await pollBankResonanceJob(job);
+    } catch (error) {
+      bankResonanceTask = null; bankResonanceError = "银行共振刷新失败：" + error.message;
+      renderBankResonanceControls();
+    }
   }
 
   function clearChartForEmptyList() {
@@ -1575,6 +1766,7 @@
     setPageTitle("行情分析 · K线研究台");
   }
   function renderNavigation() {
+    renderBankResonanceControls();
     const searching = Boolean(normalizeSearch(search.value));
     const currentId = currentListId(), baseEmpty = !searching && !baseFilteredStocks().length;
     if (baseEmpty) {
@@ -1585,28 +1777,38 @@
       }
     } else emptyComparisonListCleared = "";
     const matches = filteredStocks();
-    const indexList = isIndexCategory(category), universe = withListAdditions(indexList ? indexListForCategory(category) : category === "favorites" ? favoriteInstruments() : stocks);
+    const indexList = isIndexCategory(category), universe = withListAdditions(indexList ? indexListForCategory(category)
+      : category === "favorites" ? favoriteInstruments()
+        : category === "resonance" ? (resonanceGroupInfo()?.codes || []).map(instrumentForKey).filter(Boolean) : stocks);
     const mixedFavorites = category === "favorites" && [...favorites].some(isIndexKey);
     const indexLabel = CATEGORY_NAMES[category];
-    const counts = indexList ? universe.reduce((result, index) => { result[index.exchange]++; return result; }, { sh: 0, sz: 0, bj: 0 }) : stockMarketCounts;
+    const counts = indexList || category === "resonance" ? universe.reduce((result, index) => {
+      result[index.exchange] = (result[index.exchange] || 0) + 1; return result;
+    }, { sh: 0, sz: 0, bj: 0 }) : stockMarketCounts;
     document.getElementById("market-counts").textContent = `沪 ${counts.sh ?? "—"} · 深 ${counts.sz ?? "—"} · 北 ${counts.bj ?? "—"}`;
     document.querySelector("#stock-navigation .nav-heading h2").textContent = "股票列表";
     stockList.setAttribute("aria-label", searching || mixedFavorites ? "选择股票或指数" : indexList ? "选择" + indexLabel : "选择股票");
     document.getElementById("industry-index-controls").hidden = !indexList;
-    const syntheticList = category === "industryIndices" && industryIndexType !== "original";
+    const syntheticList = category === "industryIndices" && industryIndexType !== "original" || category === "customIndices";
     document.getElementById("industry-index-settings").hidden = category !== "industryIndices";
     document.getElementById("industry-index-type").value = industryIndexType;
-    document.getElementById("industry-baseline-controls").hidden = industryIndexType === "original";
+    document.getElementById("industry-baseline-controls").hidden = category !== "industryIndices" || industryIndexType === "original";
     document.getElementById("industry-baseline-status").textContent = industryBaselineError || `已应用 ${industryBaselineDate || "—"} · 日历：${industryCalendarSource || "暂无"} · 基准日收盘1000点`;
     document.querySelector(".market-tabs").hidden = syntheticList;
     document.getElementById("market-counts").hidden = syntheticList;
     document.getElementById("reload-industry-indices").disabled = industryIndicesState === "loading";
-    document.getElementById("reload-industry-indices").textContent = "刷新" + indexLabel;
+    document.getElementById("reload-industry-indices").textContent = category === "customIndices" ? "刷新指数目录" : "刷新" + indexLabel;
+    const customMeta = bankResonance?.generated ? `快照 ${bankResonance.computedAt?.slice(0, 16) || "—"} · ${bankResonance.window?.start || "—"}—${bankResonance.window?.end || "—"} · 手动刷新` : "尚未生成快照，请在左侧“共振”页签手动刷新";
     document.getElementById("industry-index-status").textContent = industryIndicesState === "loading" ? "正在读取" + indexLabel + "…"
-      : industryIndicesState === "error" ? indexLabel + "读取失败：" + industryIndicesError : (syntheticList ? "固定基期累计收益 · 成分股归一化价格合成K线 · 跨沪深北" : "通达信" + indexLabel + " · 原始点位") + " · " + (activeView === "comparison" ? "点击高亮对比" : "点击查看K线");
+      : industryIndicesState === "error" ? indexLabel + "读取失败：" + industryIndicesError
+        : category === "customIndices" ? customMeta + " · " + (activeView === "comparison" ? "点击高亮对比" : "点击查看K线")
+          : (syntheticList ? "固定基期累计收益 · 成分股归一化价格合成K线 · 跨沪深北" : "通达信" + indexLabel + " · 原始点位") + " · " + (activeView === "comparison" ? "点击高亮对比" : "点击查看K线");
     document.querySelector('label[for="stock-search"]').textContent = "名单内搜索股票／指数";
     search.title = stockSearchTitle;
-    document.querySelector(".stock-list-scope").textContent = activeView === "quotes" ? "股票 / 指数 · 最新报价" : searching || mixedFavorites ? "股票 / 指数 · 最新值" : indexList ? indexLabel + " / 最新点位" : "股票 / 最新收盘";
+    document.querySelector(".stock-list-scope").textContent = activeView === "quotes" ? "股票 / 指数 · 最新报价"
+      : searching || mixedFavorites ? "股票 / 指数 · 最新值"
+        : category === "resonance" ? "股票 / 共振分组 · " + (resonanceGroupInfo()?.name || "尚未生成")
+          : indexList ? indexLabel + " / 最新点位" : "股票 / 最新收盘";
     document.getElementById("stock-window-price-caption").textContent = activeView === "quotes" ? "最新报价" : searching || mixedFavorites ? "最新值" : indexList ? "最新点位" : "最新收盘";
     if (activeView !== "comparison") document.querySelector(".list-caption > span:last-child").textContent = activeView === "quotes" ? "报价涨跌" : !searching && syntheticList ? "基期累计" : "年内涨跌";
     const searchStatus = document.getElementById("stock-search-status");
@@ -1624,13 +1826,23 @@
       button.type = "button";
       button.className = "stock-nav";
       button.dataset.key = stock.key;
-      button.setAttribute("aria-label", (activeView === "comparison" ? "高亮" : "查看") + stock.name + " " + stock.code + " · " + instrumentTypeLabel(stock));
+      const unavailable = stock.custom && stock.generated === false ? stock.unavailableReason || "尚未生成" : "";
+      button.setAttribute("aria-label", (activeView === "comparison" ? "高亮" : "查看") + stock.name + " " + stock.code
+        + " · " + instrumentTypeLabel(stock) + (unavailable ? " · " + unavailable : ""));
       button.setAttribute("aria-current", String(stock.key === (activeView === "quotes" ? quoteTable?.getSelected() : activeView === "comparison" ? comparisonStockKey : activeKey)));
       const quote = activeView === "quotes" ? quoteTable?.getQuote(stock.key) : null;
       const summary = activeView === "quotes" ? quote?.latest != null ? { close: quote.latest, change: quote.changePct } : null : summaries.get(stockCacheKey(stock.key));
       const rank = activeView === "comparison" ? stockComparison?.getRanking(stock.key) : null;
-      const change = activeView === "comparison" ? rank?.value : summary?.change;
-      button.innerHTML = `<span class="nav-line"><strong title="${escapeHTML(stock.name)}">${escapeHTML(stock.name)}</strong><span class="nav-change ${direction(change)}" title="${escapeHTML(rank?.reason || quote?.missing?.changePct || "")}">${Number.isFinite(change) ? signed(change) + "%" : "—"}</span></span><span class="nav-line"><span class="nav-code" title="${escapeHTML(stock.code)}">${escapeHTML(stock.code)}</span><span class="nav-price${summary ? "" : " unloaded"}" title="${escapeHTML(quote?.missing?.latest || "")}">${summary ? summary.close.toFixed(2) : activeView === "quotes" ? quote ? "—" : "正在报价" : activeView === "comparison" ? "点击高亮" : "点击加载"}</span></span>`;
+      const resonanceMember = category === "resonance"
+        ? (resonanceGroupInfo()?.members || []).find(row => row.key === stock.key) : null;
+      const change = activeView === "comparison" ? rank?.value
+        : resonanceMember ? (["bank-opposite", "oil-opposite"].includes(bankResonanceGroup) ? resonanceMember.oppositePct : resonanceMember.samePct)
+          : summary?.change;
+      const changeTitle = rank?.reason || (resonanceMember
+        ? `同向 ${Number.isFinite(resonanceMember.samePct) ? resonanceMember.samePct.toFixed(2) + "%" : "—"} · 反向 ${Number.isFinite(resonanceMember.oppositePct) ? resonanceMember.oppositePct.toFixed(2) + "%" : "—"} · 有效 ${resonanceMember.commonDays}/240${resonanceMember.reason ? " · " + resonanceMember.reason : ""}`
+        : quote?.missing?.changePct || "");
+      button.title = changeTitle;
+      button.innerHTML = `<span class="nav-line"><strong title="${escapeHTML(stock.name)}">${escapeHTML(stock.name)}</strong><span class="nav-change ${direction(change)}" title="${escapeHTML(changeTitle)}">${Number.isFinite(change) ? signed(change) + "%" : "—"}</span></span><span class="nav-line"><span class="nav-code" title="${escapeHTML(stock.code)}">${escapeHTML(stock.code)}</span><span class="nav-price${summary ? "" : " unloaded"}" title="${escapeHTML(unavailable || quote?.missing?.latest || "")}">${summary ? summary.close.toFixed(2) : activeView === "quotes" ? quote ? "—" : "正在报价" : unavailable ? "待刷新" : activeView === "comparison" ? "点击高亮" : "点击加载"}</span></span>`;
       if (searching) {
         const type = document.createElement("span"); type.className = "nav-instrument-type";
         type.textContent = instrumentTypeLabel(stock); button.append(type);
@@ -1677,7 +1889,7 @@
     syncListBreadthScope();
     if (activeView === "quotes") quoteTable?.syncScope();
     if (activeView === "chart" && stocks.length && !searching && !loading) {
-      if (!matches.length) clearChartForEmptyList();
+      if (!matches.length && !scopeAllowsActive()) clearChartForEmptyList();
       else if (!activeKey && !loading) void selectStock(matches[0].key, false, false);
     }
   }
@@ -1992,7 +2204,13 @@
   function appendIndustryCoverage(information, stock) {
     if (!stock.meta?.synthetic) return;
     const details = document.createElement("details"); details.className = "industry-index-coverage";
-    details.innerHTML = `<summary>行业指数覆盖详情 · ${stock.meta.memberTotal}只</summary><p class="section-note">基准日期 ${escapeHTML(stock.meta.baselineDate)} · ${escapeHTML(stock.meta.industryLevel)} · ${escapeHTML(stock.meta.notice)}</p><div class="table-scroll"><table class="market-table"><thead><tr><th>交易日</th><th>有效 / 缺失</th><th>缺失原因</th></tr></thead><tbody>${stock.coverage.map(day => `<tr><td>${escapeHTML(day.date)}</td><td>${day.eligible} / ${day.missing}</td><td>${escapeHTML(day.issues.map(issue => issue.name + "：" + issue.reason).join("；") || "完整")}</td></tr>`).join("")}</tbody></table></div>`;
+    const title = stock.meta.custom ? "自定义指数覆盖详情" : "行业指数覆盖详情";
+    const snapshot = stock.meta.custom ? ` · 快照 ${escapeHTML(stock.meta.snapshotAsOf || stock.meta.baselineDate)}` : "";
+    details.innerHTML = `<summary>${title} · ${stock.meta.memberTotal}只</summary><p class="section-note">基准日期 ${escapeHTML(stock.meta.baselineDate)}${snapshot} · ${escapeHTML(stock.meta.industryLevel)} · ${escapeHTML(stock.meta.notice)}</p><div class="table-scroll"><table class="market-table"><thead><tr><th>交易日</th><th>有效 / 缺失</th><th>缺失原因</th></tr></thead><tbody>${stock.coverage.map(day => {
+      const reasons = day.issues ? day.issues.map(issue => issue.name + "：" + issue.reason).join("；")
+        : Object.entries(day.reasons || {}).map(([reason, count]) => `${reason} ${count}只`).join("；");
+      return `<tr><td>${escapeHTML(day.date)}</td><td>${day.eligible} / ${day.missing}</td><td>${escapeHTML(reasons || "完整")}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
     information.append(details);
   }
   function buildStock(stock, cacheKey, refresh = false) {
@@ -4888,13 +5106,14 @@
       if (!Array.isArray(catalog.stocks) || !catalog.stocks.every(s => /^\d{6}$/.test(s.key) && typeof s.name === "string" && typeof s.code === "string" && ["sh", "sz", "bj"].includes(s.exchange))) throw new Error("股票目录格式无效。");
       stocks = catalog.stocks;
       if (isIndexCategory(category) || isIndexKey(activeKey) || isIndexKey(comparisonStockKey) || [...comparisonAddedStocks].some(isIndexKey) || [...listAdditions.values()].some(keys => [...keys].some(isIndexKey)) || hasFavoriteIndices()) await loadIndustryIndices();
-      const validCodes = new Set([...stocks, ...marketIndices, ...industryIndices, ...conceptIndices].map(stock => stock.key));
+      const validCodes = new Set([...stocks, ...marketIndices, ...industryIndices, ...conceptIndices, ...customIndices].map(stock => stock.key));
       for (const key of comparisonAddedStocks) if (!validCodes.has(key) && (!isIndexKey(key) || industryIndicesState === "ready")) comparisonAddedStocks.delete(key);
       if (!stocks.length) throw new Error("通达信目录暂无 A 股，请更新通达信股票列表。");
       for (const view of views.values()) view.dispose?.();
       views.clear();
       search.disabled = false;
       if (activeView === "quotes") await loadGroups(); else loadGroups();
+      if (["resonance", "customIndices"].includes(category)) void loadBankResonance();
       stockMarketCounts = catalog.meta?.counts || {};
       const initial = instrumentForKey(activeKey) ? activeKey : stocks.some(s => s.key === "002407") ? "002407" : stocks[0].key;
       page = savedListPage ?? Math.max(0, Math.floor(filteredStocks().findIndex(s => s.key === initial) / PAGE_SIZE));
@@ -4935,6 +5154,7 @@
     if (activeView === "comparison" && next === "industryIndices" && industryIndexType !== "original" && /^\d+$/.test(selectedBasePeriod())) changeTimeframe("day");
     if (isOtherCategory(next)) otherCategory = next;
     if (isIndexCategory(category) && industryIndicesState === "idle") loadIndustryIndices();
+    if (["resonance", "customIndices"].includes(category) && bankResonanceState === "idle") loadBankResonance();
     if (!keepGroupSearch) groupSearch.value = "";
     for (const tab of document.querySelectorAll("[data-category]")) tab.setAttribute("aria-pressed", String(tab.dataset.category === category));
     renderGroupControls(); filterNavigation();
@@ -4951,7 +5171,7 @@
   for (const button of document.querySelectorAll("[data-category]")) {
     button.addEventListener("click", () => selectCategory(button.dataset.category, button.hasAttribute("data-navigation-tab")));
   }
-  document.getElementById("stock-other-tab").addEventListener("click", () => { if (category === "favorites") selectCategory(otherCategory, true); });
+  document.getElementById("stock-other-tab").addEventListener("click", () => { if (["favorites", "resonance"].includes(category)) selectCategory(otherCategory, true); });
   document.querySelector(".stock-navigation-tabs").addEventListener("keydown", event => {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     const buttons = [...document.querySelectorAll("[data-navigation-tab]")], current = buttons.indexOf(event.target);
@@ -4963,6 +5183,18 @@
   groupSearch.addEventListener("input", renderGroupControls);
   groupSelect.addEventListener("change", () => {
     groupSelections.set(category, groupSelect.value); renderGroupControls(); filterNavigation();
+  });
+  document.getElementById("resonance-group").addEventListener("change", event => {
+    if (!isResonanceGroup(event.target.value)) return;
+    bankResonanceGroup = event.target.value;
+    renderBankResonanceControls(); filterNavigation(); queuePreferenceSave();
+  });
+  document.getElementById("refresh-bank-resonance").addEventListener("click", refreshBankResonance);
+  document.getElementById("cancel-bank-resonance").addEventListener("click", async () => {
+    const id = bankResonanceTask?.id;
+    if (!id) return;
+    try { await requestData(`/api/indicator-stats/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST", body: {} }); }
+    catch (error) { bankResonanceError = "取消银行共振刷新失败：" + error.message; renderBankResonanceControls(); }
   });
   document.getElementById("comparison-added-clear").addEventListener("click", () => { comparisonAddedStocks.clear(); filterNavigation(); queuePreferenceSave(); });
   document.getElementById("reload-groups").addEventListener("click", loadGroups);
@@ -5451,7 +5683,7 @@
     favoriteStore.select(Number(event.target.value)); favoritesChanged(); favoriteManager?.sync();
   });
   favoriteManager = window.KlineFavoriteGroups.createManager({ dialog: document.getElementById("favorite-manager-dialog"), store: favoriteStore,
-    getStocks: () => stocks, getIndices: () => [...marketIndices, ...industryIndices, ...conceptIndices],
+    getStocks: () => stocks, getIndices: () => [...marketIndices, ...industryIndices, ...conceptIndices, ...customIndices],
     getIndexState: () => ({ status: industryIndicesState, error: industryIndicesError }), loadIndices: loadIndustryIndices,
     onChange: favoritesChanged, onOpen: () => { app.querySelector(".stock-view")?.stopPlayback?.(); } });
   document.getElementById("manage-favorites").addEventListener("click", event => favoriteManager.open(event.currentTarget));
@@ -6922,7 +7154,7 @@
         comparisonStats: stockComparison.getComparisonStats(),
         comparisonAddedStocks: [...comparisonAddedStocks],
         comparisonFilter: comparisonFilter.capture(),
-        filters: { category, otherCategory, market, listSearch: search.value, listPage: page, favoriteGroup: favoriteStore.active, groups: Object.fromEntries(groupSelections) },
+        filters: { category, otherCategory, market, listSearch: search.value, listPage: page, favoriteGroup: favoriteStore.active, resonanceGroup: bankResonanceGroup, groups: Object.fromEntries(groupSelections) },
         chart: { ...views.get(stockCacheKey())?.captureState?.(), period: selectedBasePeriod(), cycleEnabled: timeframe === "cycle", cycleBasePeriod, cycleBasis, priceScale, selectedTimes: [...selectionForPeriod(timeframe)], indicators: indicators.normalizeSettings(chartSettings) },
         referenceMarkers: chartMarkers.getSettings(), dailyThresholds: window.dailyReturnStats.getSettings(), statistics: marketStatistics.captureState(activeView === "statistics" && statisticsTab === "slots"),
         statisticsTab, indicatorStatistics: indicatorStatistics.captureState(),
@@ -6937,6 +7169,7 @@
         || (value.filters.listPage !== undefined && (!Number.isInteger(value.filters.listPage) || value.filters.listPage < 0))
         || (value.filters.search !== undefined && typeof value.filters.search !== "string") || !value.filters.groups || typeof value.filters.groups !== "object") throw new Error("方案筛选设置无效。");
       if (value.filters.favoriteGroup !== undefined && (!Number.isInteger(value.filters.favoriteGroup) || value.filters.favoriteGroup < 0 || value.filters.favoriteGroup >= 9)) throw new Error("方案自选组设置无效。");
+      if (value.filters.resonanceGroup !== undefined && !isResonanceGroup(value.filters.resonanceGroup)) throw new Error("方案共振分组设置无效。");
       if (value.filters.otherCategory !== undefined && !isOtherCategory(value.filters.otherCategory)) throw new Error("方案其他分类设置无效。");
       const [catalog, categories] = await Promise.all([requestData("/api/stocks"), requestData("/api/groups")]);
       if (value.comparisonBaselineDate != null && value.comparisonBaselineDate !== "" && !comparisonBaselineValue(value.comparisonBaselineDate)) throw new Error("方案0轴日期无效。");
@@ -6953,7 +7186,7 @@
         if (industryIndicesState !== "ready") throw new Error("方案指数目录读取失败：" + industryIndicesError);
       }
       if (value.industryIndex?.baselineDate && !industryCalendar.includes(value.industryIndex.baselineDate)) throw new Error("方案行业基准日期须为已收盘交易日。");
-      const validInstruments = new Set([...catalog.stocks, ...marketIndices, ...industryIndices, ...conceptIndices].map(stock => stock.key));
+      const validInstruments = new Set([...catalog.stocks, ...marketIndices, ...industryIndices, ...conceptIndices, ...customIndices].map(stock => stock.key));
       if (!validInstruments.has(value.stock)) throw new Error(isIndexKey(value.stock) ? "方案中的指数已不存在，请修改方案。" : "方案中的股票已不存在，请修改方案。");
       if ((value.comparisonAddedStocks || []).some(key => !validInstruments.has(key))) throw new Error("方案中的新增对比对象已不存在，请修改方案。");
       for (const [kind, id] of Object.entries(value.filters.groups)) {
@@ -6997,7 +7230,7 @@
       for (const view of views.values()) view.dispose?.(); views.clear(); summaries.clear();
       stocks = preparedScheme.catalog.stocks; groupsVersion++;
       const valid = new Set(stocks.map(stock => stock.key));
-      const validInstruments = new Set([...valid, ...marketIndices.map(index => index.key), ...industryIndices.map(index => index.key), ...conceptIndices.map(index => index.key)]);
+      const validInstruments = new Set([...valid, ...marketIndices.map(index => index.key), ...industryIndices.map(index => index.key), ...conceptIndices.map(index => index.key), ...customIndices.map(index => index.key)]);
       stockComparison.setBaselineDate(value.comparisonBaselineDate || "");
       comparisonBaselineDate = stockComparison.getBaselineDate();
       stockComparison.setComparisonCurve(value.comparisonCurve);
@@ -7011,6 +7244,7 @@
       tdxWatchlist = (preparedScheme.categories.watchlist || []).filter(code => valid.has(code));
       category = value.filters.category; market = value.filters.market; search.value = (value.filters.listSearch || "").slice(0, 200);
       otherCategory = isOtherCategory(category) ? category : isOtherCategory(value.filters.otherCategory) ? value.filters.otherCategory : "all";
+      if (isResonanceGroup(value.filters.resonanceGroup)) bankResonanceGroup = value.filters.resonanceGroup;
       if (value.filters.favoriteGroup !== undefined) favoriteStore.select(value.filters.favoriteGroup);
       favorites = favoriteStore.current.members;
       groupSelections.clear(); for (const [kind, id] of Object.entries(value.filters.groups)) if (groups[kind]?.some(group => group.id === id)) groupSelections.set(kind, id);
@@ -7029,6 +7263,7 @@
       for (const button of document.querySelectorAll("[data-market]")) button.setAttribute("aria-pressed", String(button.dataset.market === market));
       document.getElementById("stock-count").textContent = stocks.length;
       renderGroupControls(); renderNavigation();
+      if (["resonance", "customIndices"].includes(category)) void loadBankResonance();
       await marketStatistics.restoreState(value.statistics);
       statisticsTab = value.statisticsTab || "slots";
       if (value.indicatorStatistics !== undefined) indicatorStatistics.restoreState(value.indicatorStatistics);

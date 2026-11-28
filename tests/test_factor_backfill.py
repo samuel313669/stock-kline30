@@ -366,6 +366,18 @@ class FactorBackfillTests(BackfillFixture):
         self.assertEqual(self.fetch.call_count, 1)
         self.assertNotIn('backfillFailedAt', self.payload())
 
+    def test_explicit_cache_only_returns_partial_factors_without_fetch_or_cache_write(self):
+        self.seed({self.day: 2.})
+        before = self.cache.read_bytes()
+        self.clock = self.clock.replace(hour=18)
+        result, meta = self.provider.factors(self.code, 2026, {self.day, '2026-01-07'}, True,
+                                             as_of=self.clock, fill_missing=True, cache_only=True)
+        self.assertEqual(result, {self.day: 2.})
+        self.assertEqual(meta['factorMissing'], ['2026-01-07'])
+        self.assertTrue(meta['factorCache'])
+        self.fetch.assert_not_called()
+        self.assertEqual(self.cache.read_bytes(), before)
+
     def test_concurrent_manual_requests_share_success_and_failure_including_after_18(self):
         for hour in (16, 18):
             for fail in (False, True):

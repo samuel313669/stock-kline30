@@ -162,7 +162,7 @@ def split_dates(rows, calendar, start, end, thresholds):
 
 
 class BoardIndices:
-    def __init__(self, home, clock=now, *, industry=None, provider=None):
+    def __init__(self, home, clock=now, *, industry=None, provider=None, bank_resonance=None):
         self.home = Path(home)
         self.clock = clock
         self.lock = threading.Lock()
@@ -173,6 +173,7 @@ class BoardIndices:
         self.catalog_at = 0.
         self.industry = industry
         self.provider = provider
+        self.bank_resonance = bank_resonance
 
     def synthetic_reader(self):
         if self.industry is None:
@@ -190,7 +191,8 @@ class BoardIndices:
             result = {"indices": [], "meta": {"warnings": ["缺少通达信原始指数目录。"]}}
         try:
             synthetic = self.synthetic_reader().catalog()
-            result = {**result, "indices": [*result["indices"], *synthetic]}
+            custom = self.bank_resonance.catalog() if self.bank_resonance else []
+            result = {**result, "indices": [*result["indices"], *synthetic, *custom]}
             if not result["indices"] and original_error:
                 raise original_error
             days, source, _ = self.industry.calendar()
@@ -298,6 +300,12 @@ class BoardIndices:
         if adjustment != "none":
             raise DataError("指数使用原始指数点位，不适用个股复权。")
         from industry_indices import is_synthetic
+        from bank_resonance import is_custom_key
+        if is_custom_key(key):
+            if not self.bank_resonance:
+                raise DataError("银行共振自定义指数服务未初始化。")
+            return self.bank_resonance.chart(key, baseline_date, period=period, history_days=history_days,
+                                             refresh=refresh, daily=daily, all_history=all_history)
         if is_synthetic(key):
             return self.synthetic_reader().chart(key, baseline_date, period=period, history_days=history_days,
                                                  refresh=refresh, daily=daily, all_history=all_history)

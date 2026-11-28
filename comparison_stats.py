@@ -574,19 +574,9 @@ class ComparisonStats:
                 if saved is not None and all(valid_factor(day, saved["factors"].get(day)) for day in needed):
                     factors = saved["factors"]
                 else:
-                    factors = self.owner.provider.factors(stock["code"], clock.year, needed, refresh, as_of=clock, fill_missing=True)[0]
+                    factors = self.owner.provider.factors(stock["code"], clock.year, needed, refresh,
+                                                          as_of=clock, fill_missing=True, cache_only=True)[0]
                 cacheable = all(valid_factor(day, factors.get(day)) for day in needed)
-            except (DataError, OSError):
-                cacheable = False
-                # Partial factor coverage must not invalidate independently valid endpoints.
-                files = prepared["factorFiles"].get(stock["code"], {}) if prepared else historical_factor_fingerprints(getattr(self.owner.provider, "cache_dir", self.owner.path.parent / "factors"), [stock["code"]])
-                for path in sorted(files, key=lambda name: files[name][1] if files[name] else 0):
-                    try:
-                        cached = json.loads(Path(path).read_text(encoding="utf-8"))
-                        if cached.get("source") == "Tushare" and cached.get("code") == stock["code"]:
-                            factors.update({day: value for day, value in cached.get("factors", {}).items() if day in needed and valid_factor(day, value)})
-                    except (OSError, ValueError, TypeError, AttributeError):
-                        pass
             finally:
                 if prepared is not None:
                     prepared["factorSeconds"] = time.perf_counter() - factor_started

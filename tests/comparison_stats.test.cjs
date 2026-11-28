@@ -6,7 +6,7 @@ const { comparisonStatsResult } = require('./comparison-stats-fixture.cjs');
 
 const timeline = ['2026-01-05 10:00', '2026-01-05 10:30'];
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-function setup(t, override, initial) {
+function setup(t, override, initial, isPriceRefreshPending) {
   const dom = new JSDOM('<button id="toggle"></button><section id="root"></section><aside id="readout"></aside>', { runScripts: 'outside-only', url: 'http://localhost' });
   t.after(() => dom.window.close());
   const { window } = dom, requests = [], jobs = new Map();
@@ -43,6 +43,7 @@ function setup(t, override, initial) {
   };
   const readout = window.document.getElementById('readout'), opened = [];
   const control = api.create({ root, toggle, request, initial, readoutRoot: readout, onOpenInformation: () => opened.push(window.document.activeElement),
+    isPriceRefreshPending,
     onChange: value => changes.push(value), onCursor: (...args) => cursors.push(args), onPan: value => pans.push(value) });
   t.after(() => control.dispose());
   const state = { active: true, stale: false, context: { stockKey: '000001', period: '30', adjust: 'qfq', timeline }, stocks: [{ key: '000001' }, { key: '000002' }, { key: '000001' }], baselineAt: timeline[0] };
@@ -292,6 +293,66 @@ test('an empty comparison scope clears old readouts without creating a statistic
   assert.equal(ui.root.querySelector('[data-cstats-reading]').hidden, true);
   assert.equal(ui.root.querySelector('[data-cstats-table]').children.length, 0);
   assert.equal(ui.readout.hidden, true);
+});
+
+test('clearing a stale source blanks both canvases without throwing and can resume', async t => {
+  const ui = setup(t);
+  ui.control.sync(ui.state); await tick(); await tick();
+  assert.ok(ui.drawing().labels.length > 0);
+  assert.doesNotThrow(() => ui.control.sync({ active: true, stale: true, context: null, stocks: [] }));
+  assert.equal(ui.drawing().labels.length, 0);
+  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /暂停统计/);
+  assert.equal(ui.requests.filter(req => req.path.endsWith('/jobs')).length, 1);
+  ui.control.sync(ui.state); await tick(); await tick();
+  assert.ok(ui.drawing().labels.length > 0);
+  assert.equal(ui.requests.filter(req => req.path.endsWith('/jobs')).length, 2);
+});
+
+test('a dependency race retries automatically and then renders data', async t => {
+  let attempts = 0, params;
+  const ui = setup(t, (path, options) => {
+    if (path.endsWith('/jobs')) {
+      params = options.body; attempts += 1;
+      return attempts === 1
+        ? { id: 'race', status: 'failed', error: '复权因子或合成指数依赖在统计期间更新，请刷新重试。' }
+        : { id: 'retried', status: 'complete' };
+    }
+    if (path.endsWith('/query')) return comparisonStatsResult(params, 'retried');
+  });
+  ui.control.sync(ui.state); await tick(); await tick();
+  assert.equal(attempts, 1);
+  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /自动重试（1\/2）/);
+  await new Promise(resolve => setTimeout(resolve, 1200)); await tick(); await tick();
+  assert.equal(attempts, 2);
+  assert.ok(ui.drawing().labels.length > 0);
+  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /2个去重对象/);
+});
+
+test('change threshold waits for pending price updates without using up retries', async t => {
+  let updating = true, attempts = 0;
+  const ui = setup(t, path => {
+    if (path.endsWith('/jobs') && ++attempts === 1) {
+      return { id: 'race', status: 'failed', error: '复权因子或合成指数依赖在统计期间更新，请刷新重试。' };
+    }
+  }, undefined, () => updating);
+  let retry;
+  ui.window.setTimeout = callback => { retry = callback; return 0; };
+  ui.change('view', 'changeThreshold');
+  ui.control.sync(ui.state); await tick();
+  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /等待对比行情和复权因子更新/);
+  for (let i = 0; i < 4; i++) {
+    ui.control.sync(ui.state);
+    retry(); await tick();
+    assert.equal(attempts, 1);
+    assert.equal(ui.root.getAttribute('aria-busy'), 'true');
+  }
+  updating = false;
+  retry(); await tick();
+  assert.equal(attempts, 2);
+  assert.equal(ui.root.getAttribute('aria-busy'), 'false');
+  assert.match(ui.root.querySelector('[data-cstats-status]').textContent, /完整行情计算/);
+  assert.match(ui.root.querySelector('[data-cstats-table]').textContent, /50\.00%/);
+  assert.ok(ui.drawing().strokes.some(stroke => stroke.path.some(rect => rect.length === 4 && rect[3] > 0)));
 });
 
 test('malformed results show a local error and zero denominators display a dash', async t => {

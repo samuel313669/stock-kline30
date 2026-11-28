@@ -45,7 +45,7 @@ class DistributionSpeedTests(unittest.TestCase):
             (self.provider.cache_dir / f"{stock['code']}-2026.json").write_text(json.dumps({
                 "source": "Tushare", "code": stock["code"], "factors": {self.days[-4]: 1, self.days[-1]: 2}}))
         self.stats.input_cache.budget = 0
-        with patch.object(self.provider, "factors", side_effect=DataError("模拟补齐失败")):
+        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
             for adjust in ("none", "qfq", "hfq"):
                 for period in ("day", "week", "month"):
                     for metric, algorithm in (("change", "span"), ("amplitude", "span"), ("amplitude", "max"), ("amplitude", "mean")):
@@ -56,6 +56,7 @@ class DistributionSpeedTests(unittest.TestCase):
                                 _, serial = self.result(**spec)
                             _, parallel = self.result(**spec)
                             self.assertEqual(self.plain(serial), self.plain(parallel))
+        self.assertTrue(all(call.kwargs["cache_only"] for call in factors.call_args_list))
 
     def test_threshold_and_bins_reuse_the_instrument_without_reading_prices_or_factors(self):
         with patch.object(self.provider, "factors", return_value=(dict.fromkeys(self.days, 1), {})) as factors:
@@ -155,17 +156,19 @@ class DistributionSpeedTests(unittest.TestCase):
         _, fresh = self.result(**spec, refresh=True)
         self.assertEqual(self.plain(reused), self.plain(fresh))
 
-    def test_failed_backfill_never_caches_even_with_valid_partial_endpoints(self):
+    def test_cache_only_partial_factors_never_cache_inconsistent_results(self):
         self.provider.cache_dir.mkdir(exist_ok=True)
         (self.provider.cache_dir / "000001.SZ-2026.json").write_text(json.dumps({
-            "source": "Tushare", "code": "000001.SZ", "factors": dict.fromkeys(self.days, 1)}))
-        with patch.object(self.provider, "factors", side_effect=DataError("模拟补齐失败")) as factors:
-            _, result = self.result(codes=["000001"], adjust="qfq")
+            "source": "Tushare", "code": "000001.SZ", "factors": {self.days[-2]: 1, self.days[-1]: 1}}))
+        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
+            _, result = self.result(codes=["000001"], adjust="qfq", windows=[1, 3])
             self.assertEqual(result["series"][0]["windows"][0]["eligible"], 1)
-            job, _ = self.result(codes=["000001"], adjust="qfq", bins=[0])
+            self.assertEqual(result["series"][0]["windows"][1]["eligible"], 0)
+            job, _ = self.result(codes=["000001"], adjust="qfq", windows=[1, 3], bins=[0])
             self.assertEqual(job["cached"], 0)
             self.assertEqual(factors.call_count, 2)
             self.assertFalse(self.stats.input_cache.entries)
+        self.assertTrue(all(call.kwargs["cache_only"] for call in factors.call_args_list))
 
     def test_cycle_reuses_raw_rows_but_rebuilds_changed_reference_groups(self):
         selected = self.days[-6:]

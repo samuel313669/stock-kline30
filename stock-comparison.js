@@ -330,6 +330,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   }
   const comparisonStatistics = window.ComparisonStats.create({ root: statsRoot, toggle: statsToggle, request,
     initial: initialComparisonStats, onChange: onComparisonStatsChange,
+    isPriceRefreshPending: () => pending || recentPending || Boolean(focusPending || informationPending),
     readoutRoot: statsReadout, onOpenInformation: openStatisticsInformation,
     onCursor(index, pinned) { if (!active || stale || filtering) return; cursorIndex = index; cursorPinned = pinned; paintFocus(); },
     onKey: forwardStatsEvent, onWheel: forwardStatsEvent, onPointer: forwardStatsEvent,
@@ -1170,12 +1171,13 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       highlightedText(); syncWindowControls(); return;
     }
     anchorAt = resolved.at; root.dataset.baseline = anchorAt || "";
+    pending = true;
     syncComparisonStatistics(refresh);
     el("baseline").textContent = baselineText();
     if (!selectionCleared && !scope.some(stock => stock.key === highlighted)) highlighted = scope.some(stock => stock.key === context.stockKey) ? context.stockKey : scope[0]?.key || null;
     onHighlight?.(highlighted);
     const abort = new AbortController(); controller = abort; const token = generation;
-    let offset = 0; pending = Boolean(scope.length);
+    let offset = 0;
     rebuildColors(); updateStatus(); renderRows(); highlightedText(); scheduleBase();
     async function worker() {
       while (active && token === generation && offset < scope.length) {

@@ -123,6 +123,11 @@ class ComparisonStatsJobTests(unittest.TestCase):
             self.prices[key][-1] = last
             self.write(key)
 
+    def save_factors(self, code, values):
+        self.provider.cache_dir.mkdir(exist_ok=True)
+        (self.provider.cache_dir / f"{code}-2026.json").write_text(json.dumps({
+            "code": code, "source": "Tushare", "factors": values, "fetchedAt": self.clock.isoformat()}))
+
     def test_signed_strict_thresholds_bins_dedup_and_overlapping(self):
         self.signed()
         _, result = self.result(codes=["000001", "000001", "000002", "000003"], bins=[-10, 0, 10], thresholds=dict(greater=10, less=-10))
@@ -166,14 +171,17 @@ class ComparisonStatsJobTests(unittest.TestCase):
 
     def test_mixed_raw_index_and_adjusted_stock(self):
         self.signed()
+        self.save_factors("000001.SZ", {day: 1 for day in self.days})
         path = self.home / "vipdoc/sh/lday/sh000001.day"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"".join(daily(day, 1000) for day in self.days))
         stock = dict(key="index-sh-000001", code="000001.SH", exchange="sh", name="上证指数", instrumentType="market-index")
         catalog = {row["key"]: row for row in self.stocks}; catalog[stock["key"]] = stock
-        with patch.object(self.manager.comparison_stats.manager, "_catalog", return_value=catalog), patch.object(self.provider, "factors", return_value=({day: 1 for day in self.days}, {})) as factors:
+        with patch.object(self.manager.comparison_stats.manager, "_catalog", return_value=catalog), \
+                patch.object(self.provider, "factors", return_value=({day: 1 for day in self.days}, {})) as factors:
             _, result = self.result(codes=["000001", stock["key"]], adjust="qfq")
         self.assertEqual(factors.call_count, 1)
+        self.assertTrue(factors.call_args.kwargs["cache_only"])
         self.assertEqual(result["series"][0]["windows"][0]["eligible"], 2)
 
     def test_cross_year_and_missing_interval_affects_amplitude_only(self):
@@ -189,14 +197,22 @@ class ComparisonStatsJobTests(unittest.TestCase):
 
     def test_partial_factor_cache_keeps_independent_endpoints(self):
         self.signed()
-        self.provider.cache_dir.mkdir(exist_ok=True)
-        (self.provider.cache_dir / "000001.SZ-2026.json").write_text(json.dumps({
-            "code": "000001.SZ", "source": "Tushare", "factors": {self.days[-3]: 1, self.days[-1]: 1}}))
-        with patch.object(self.provider, "factors", side_effect=DataError("缺少区间因子")):
+        self.save_factors("000001.SZ", {self.days[-3]: 1, self.days[-1]: 1})
+        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
             _, result = self.result(codes=["000001"], adjust="qfq", windows=[2])
             self.assertEqual(result["series"][0]["windows"][0]["eligible"], 1)
             _, result = self.result(codes=["000001"], adjust="qfq", windows=[2], metric="amplitude")
             self.assertEqual(result["series"][0]["windows"][0]["eligible"], 0)
+        self.assertTrue(factors.call_args.kwargs["cache_only"])
+
+    def test_adjusted_statistics_cache_only_and_missing_cache_stays_missing(self):
+        self.signed()
+        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
+            _, result = self.result(codes=["000001"], adjust="qfq", windows=[2])
+        row = result["series"][0]["windows"][0]
+        self.assertEqual((row["eligible"], row["missing"]), (0, 1))
+        self.assertIn("复权因子", next(iter(row["reasons"])))
+        self.assertTrue(factors.call_args.kwargs["cache_only"])
 
     def test_cycle_uses_reference_ranges_and_clips_partial_relative_window(self):
         selected = self.days[-6:]

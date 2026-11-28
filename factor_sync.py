@@ -22,7 +22,7 @@ def day_cache_signature(day, directory):
         return None
 
 
-def cached_day_factors(day, directory, clock, fetcher):
+def cached_day_factors(day, directory, clock, fetcher, *, allow_early=False):
     """Share one persisted evening update across statistics consumers."""
     clock = local_time(clock)
     path = Path(directory) / "days" / f"{day}.json"
@@ -44,7 +44,7 @@ def cached_day_factors(day, directory, clock, fetcher):
                 "signature": day_cache_signature(day, directory)}
         if valid and (not updates_allowed(clock) or updated_today(cached.get("fetchedAt"), clock)):
             return values, meta
-        if not updates_allowed(clock):
+        if not updates_allowed(clock) and not allow_early:
             raise DataError(CACHE_ONLY_ERROR)
         if updated_today(cached.get("attemptedAt"), clock):
             if valid:

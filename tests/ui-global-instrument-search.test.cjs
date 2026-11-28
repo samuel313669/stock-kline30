@@ -121,7 +121,7 @@ test('mixed-result keyboard confirmation respects index adjustment and global pa
       ...data, key: 'index-sh-000001', name: boards[0].name, code: boards[0].code,
       meta: { ...data.meta, instrumentType: 'market-index', adjustmentKey: 'none', adjustment: '指数点位（不复权）' }
     }));
-  });
+  }, { 'kline30.favorites.v1': '["000001"]' });
   await ready(ui); ui.$('[data-category="favorites"]').click();
   search(ui, '导航对象'); await waitFor(() => keys(ui).length === 60);
   assert.equal(ui.$('#global-search-page').textContent, '1 / 2'); ui.$('#global-search-next').click();
@@ -129,7 +129,8 @@ test('mixed-result keyboard confirmation respects index adjustment and global pa
   search(ui, '000001'); assert.deepEqual(keys(ui), ['000001', 'index-sh-000001']); ui.$('#global-stock-search-input').focus();
   const press = (key, options = {}) => ui.$('#global-stock-search-input').dispatchEvent(new ui.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
   const reads = ui.requests.length; press('ArrowDown', { isComposing: true }); assert.equal(ui.requests.length, reads);
-  press('ArrowDown'); assert.equal(ui.$('.stock-view').stockData.key, '000001'); press('Enter'); await waitFor(() => ui.$('.stock-view').stockData.key === 'index-sh-000001' && ui.$('#app').getAttribute('aria-busy') === 'false');
+  press('ArrowDown'); await waitFor(() => ui.$('.stock-view')?.stockData?.key === '000001');
+  press('Enter'); await waitFor(() => ui.$('.stock-view').stockData.key === 'index-sh-000001' && ui.$('#app').getAttribute('aria-busy') === 'false');
   assert.equal(ui.$('#global-stock-search-input').value, '');
   assert.equal(ui.$('#adjustment').disabled, true); assert.equal(ui.$('#adjustment').value, 'none');
   assert.equal(ui.$('#global-stock-search').hidden, true); assert.deepEqual(keys(ui), []);

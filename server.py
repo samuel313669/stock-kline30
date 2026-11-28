@@ -78,7 +78,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
     statistics = statistics or MarketStats(provider)
     periods = periods or PeriodStats(provider, statistics)
     indicators = indicators or IndicatorStats(provider, clock=statistics.clock)
-    boards = BoardIndices(provider.home, clock=statistics.clock, industry=getattr(indicators, "industry_indices", None), provider=provider)
+    boards = BoardIndices(provider.home, clock=statistics.clock, industry=getattr(indicators, "industry_indices", None),
+                          provider=provider, bank_resonance=getattr(indicators, "bank_resonance", None))
     factor_path = getattr(indicators, "path", None)
     quotes = Quotes(provider, boards, factor_path=factor_path if isinstance(factor_path, (str, os.PathLike)) else None,
                     clock=statistics.clock)
@@ -268,6 +269,10 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     self.json(200, provider.catalog())
                 elif parsed.path == "/api/groups":
                     self.json(200, provider.groups())
+                elif parsed.path == "/api/bank-resonance":
+                    if not hasattr(indicators, "bank_resonance"):
+                        raise DataError("银行共振服务未初始化。")
+                    self.json(200, indicators.bank_resonance.summary())
                 elif parsed.path == "/api/board-indices":
                     self.json(200, boards.chart_catalog())
                 elif parsed.path.startswith(("/api/industry-indices/", "/api/board-indices/")):

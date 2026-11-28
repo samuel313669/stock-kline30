@@ -9,9 +9,9 @@ const fixture = req => req.route === '/api/groups' ? jsonResponse({ groups: {
 }, watchlist: [], meta: {} }) : allTimeframesFixture(req);
 const storage = { 'kline30.favorites.v1': '["000001"]' };
 
-test('two navigation tabs separate controls and restore the other category and group while sharing search and market filters', async t => {
+test('three navigation tabs separate controls and restore the other category and group while sharing search and market filters', async t => {
   const ui = setup(t, fixture, null, storage), { $, window } = ui; await ready(ui);
-  assert.equal(window.document.querySelectorAll('.stock-navigation-tabs [role="tab"]').length, 2);
+  assert.equal(window.document.querySelectorAll('.stock-navigation-tabs [role="tab"]').length, 3);
   assert.equal($('#stock-other-tab').getAttribute('aria-selected'), 'true');
   assert.equal($('#stock-favorites-panel').hidden, true);
   assert.equal($('#stock-other-panel').hidden, false);
@@ -26,6 +26,7 @@ test('two navigation tabs separate controls and restore the other category and g
   assert.equal($('#stock-favorites-tab').getAttribute('aria-selected'), 'true');
   assert.equal($('#stock-favorites-panel').hidden, false);
   assert.equal($('#stock-other-panel').hidden, true);
+  assert.equal($('#stock-resonance-panel').hidden, true);
   assert.equal($('#group-panel').parentElement, $('#stock-favorites-panel'));
   assert.deepEqual(codes(ui), ['000001']);
   assert.equal($('#favorite-group').options.length, 9);
@@ -50,9 +51,11 @@ test('tab keyboard navigation changes the list and keeps focus; reload and schem
   $('#stock-group').value = 'industry:one'; $('#stock-group').dispatchEvent(new window.Event('change', { bubbles: true }));
   $('#stock-other-tab').focus();
   $('#stock-other-tab').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
-  assert.equal(window.document.activeElement, $('#stock-favorites-tab'));
-  assert.equal($('#stock-favorites-tab').tabIndex, 0);
+  assert.equal(window.document.activeElement, $('#stock-resonance-tab'));
+  assert.equal($('#stock-resonance-tab').tabIndex, 0);
   assert.equal($('#stock-other-tab').tabIndex, -1);
+  $('#stock-resonance-tab').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement, $('#stock-favorites-tab'));
   assert.deepEqual(codes(ui), ['000001']);
   const restored = setup(t, fixture, null, savedPreferences(ui)); await ready(restored);
   assert.equal(restored.$('#stock-favorites-tab').getAttribute('aria-selected'), 'true');
