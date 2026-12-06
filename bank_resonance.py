@@ -245,7 +245,8 @@ class BankResonance:
                     cached, _ = cached_day_factors(
                         day, directory, clock,
                         lambda value: fetch_day_factors(value, self.owner.provider.network_gate),
-                        allow_early=day < clock.date().isoformat())
+                        allow_early=day < clock.date().isoformat(),
+                        cache_only=not getattr(self.owner.provider, "allow_factor_network", True))
                 except DataError as exc:
                     raise DataError(f"补齐{day}复权因子失败：{exc}") from exc
                 backfilled += 1

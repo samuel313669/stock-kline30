@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from comparison_inputs import ComparisonInputCache, retained_size
-from market_data import DataError
+from market_data import DataError, factor_cache_fingerprint
 from runtime_support import NetworkGate
 import test_comparison_stats as fixtures
 from test_board_indices import daily
@@ -45,7 +45,12 @@ class DistributionSpeedTests(unittest.TestCase):
             (self.provider.cache_dir / f"{stock['code']}-2026.json").write_text(json.dumps({
                 "source": "Tushare", "code": stock["code"], "factors": {self.days[-4]: 1, self.days[-1]: 2}}))
         self.stats.input_cache.budget = 0
-        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
+        original = self.provider.factors
+        def cached_only(*args, **kwargs):
+            if kwargs.get("cache_only"):
+                return original(*args, **kwargs)
+            raise DataError("测试环境不补齐复权因子。")
+        with patch.object(self.provider, "factors", side_effect=cached_only) as factors:
             for adjust in ("none", "qfq", "hfq"):
                 for period in ("day", "week", "month"):
                     for metric, algorithm in (("change", "span"), ("amplitude", "span"), ("amplitude", "max"), ("amplitude", "mean")):
@@ -56,7 +61,8 @@ class DistributionSpeedTests(unittest.TestCase):
                                 _, serial = self.result(**spec)
                             _, parallel = self.result(**spec)
                             self.assertEqual(self.plain(serial), self.plain(parallel))
-        self.assertTrue(all(call.kwargs["cache_only"] for call in factors.call_args_list))
+        self.assertTrue(any(call.kwargs.get("cache_only") for call in factors.call_args_list))
+        self.assertTrue(any(not call.kwargs.get("cache_only") for call in factors.call_args_list))
 
     def test_threshold_and_bins_reuse_the_instrument_without_reading_prices_or_factors(self):
         with patch.object(self.provider, "factors", return_value=(dict.fromkeys(self.days, 1), {})) as factors:
@@ -141,7 +147,7 @@ class DistributionSpeedTests(unittest.TestCase):
             with patch("comparison_stats.daily_records", wraps=__import__("comparison_stats").daily_records) as read:
                 job, _ = self.result(adjust="qfq", windows=[60])
             self.assertEqual(job["cached"], 0)
-            self.assertEqual(read.call_count, 3)
+            self.assertEqual(read.call_count, 6)
 
     def test_minute_period_reuse_clips_later_rows_and_matches_fresh_load(self):
         for key in self.prices:
@@ -156,19 +162,24 @@ class DistributionSpeedTests(unittest.TestCase):
         _, fresh = self.result(**spec, refresh=True)
         self.assertEqual(self.plain(reused), self.plain(fresh))
 
-    def test_cache_only_partial_factors_never_cache_inconsistent_results(self):
+    def test_partial_factor_backfill_never_cache_inconsistent_results(self):
         self.provider.cache_dir.mkdir(exist_ok=True)
         (self.provider.cache_dir / "000001.SZ-2026.json").write_text(json.dumps({
             "source": "Tushare", "code": "000001.SZ", "factors": {self.days[-2]: 1, self.days[-1]: 1}}))
-        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
+        original = self.provider.factors
+        def cached_only(*args, **kwargs):
+            if kwargs.get("cache_only"):
+                return original(*args, **kwargs)
+            raise DataError("测试环境不补齐复权因子。")
+        with patch.object(self.provider, "factors", side_effect=cached_only) as factors:
             _, result = self.result(codes=["000001"], adjust="qfq", windows=[1, 3])
             self.assertEqual(result["series"][0]["windows"][0]["eligible"], 1)
             self.assertEqual(result["series"][0]["windows"][1]["eligible"], 0)
             job, _ = self.result(codes=["000001"], adjust="qfq", windows=[1, 3], bins=[0])
             self.assertEqual(job["cached"], 0)
-            self.assertEqual(factors.call_count, 2)
+            self.assertEqual(factors.call_count, 4)
             self.assertFalse(self.stats.input_cache.entries)
-        self.assertTrue(all(call.kwargs["cache_only"] for call in factors.call_args_list))
+        self.assertEqual([call.kwargs.get("cache_only", False) for call in factors.call_args_list], [True, False, True, False])
 
     def test_cycle_reuses_raw_rows_but_rebuilds_changed_reference_groups(self):
         selected = self.days[-6:]
@@ -250,6 +261,40 @@ class DistributionSpeedTests(unittest.TestCase):
         self.assertIn("复权因子", self.manager.status(job["id"])["error"])
         self.assertNotIn(job["id"], self.stats.snapshots)
         self.assertFalse(self.stats.input_cache.entries)
+
+    def test_factor_replacement_after_preparation_rejects_every_analysis(self):
+        self.provider.cache_dir.mkdir(exist_ok=True)
+        factor_path = self.provider.cache_dir / "000001.SZ-2026.json"
+        original = self.stats.prepare_factors
+        for analysis in ("distribution", "records", "transition"):
+            with self.subTest(analysis=analysis):
+                factor_path.write_text(json.dumps({"source": "Tushare", "code": "000001.SZ",
+                    "factors": {self.days[-1]: 1}}))
+                self.stats.input_cache.invalidate({"000001"})
+                def factors(code, year, dates, refresh, **kwargs):
+                    if kwargs.get("cache_only"):
+                        return {self.days[-1]: 1}, {"factorCacheFingerprint": factor_cache_fingerprint(factor_path)}
+                    factor_path.write_text(json.dumps({"source": "Tushare", "code": code,
+                        "factors": dict.fromkeys(self.days, 1)}))
+                    return dict.fromkeys(self.days, 1), {"factorCacheFingerprint": factor_cache_fingerprint(factor_path)}
+                def replace_after_preparation(*args, **kwargs):
+                    prepared = original(*args, **kwargs)
+                    factor_path.write_text(json.dumps({"source": "Tushare", "code": "000001.SZ",
+                        "factors": dict.fromkeys(self.days, 2.0)}))
+                    return prepared
+                body = {**self.body(), "codes": ["000001"], "adjust": "qfq", "analysis": analysis}
+                if analysis == "transition":
+                    body.update(baselineAt=self.days[-6] + " 15:00", beforeDays=1, afterWindows=[1])
+                with patch.object(self.provider, "factors", side_effect=factors), \
+                        patch.object(self.stats, "prepare_factors", side_effect=replace_after_preparation):
+                    job = self.manager.start(body)
+                    for worker in self.manager.workers:
+                        worker.join(5)
+                status = self.manager.status(job["id"])
+                self.assertEqual(status["status"], "failed")
+                self.assertIn("复权因子", status["error"])
+                self.assertNotIn(job["id"], self.stats.snapshots)
+                self.assertFalse(self.stats.input_cache.entries)
 
     def test_unexpected_worker_failure_drains_and_rejects_the_snapshot(self):
         original = self.stats.load

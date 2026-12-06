@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from factor_policy import local_time, updates_allowed
+from factor_policy import local_time
 from factor_sync import cached_day_factors, fetch_day_factors
 from market_data import DataError, MarketData, ROOT, now, read_minute_bars
 from runtime_support import redact
@@ -115,7 +115,7 @@ def refresh_targets(provider, stocks, days, clock, emit=print):
                 counts["skipped"] += 1
                 emit(f"[{index}/{total}] {label} 跳过：无有效缓存日期或已完成的本地行情。")
                 continue
-            values, meta = provider.factors(code, year, dates, as_of=clock)
+            values, meta = provider.factors(code, year, dates, as_of=clock, force=True)
             report(index, label, values, meta)
         except Exception as exc:
             counts["failed"] += 1
@@ -128,7 +128,7 @@ def refresh_targets(provider, stocks, days, clock, emit=print):
                     raise DataError("Tushare 未返回该交易日的复权因子。")
                 return result
             values, meta = cached_day_factors(day, provider.cache_dir, clock,
-                fetch)
+                fetch, force=True)
             report(index, f"交易日 {day}", values, meta)
         except Exception as exc:
             counts["failed"] += 1
@@ -138,7 +138,7 @@ def refresh_targets(provider, stocks, days, clock, emit=print):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="刷新本地复权因子缓存（北京时间18:00后，每日一次）")
+    parser = argparse.ArgumentParser(description="刷新本地复权因子缓存（不受18:00与每日一次限制）")
     parser.add_argument("codes", nargs="*", help="股票代码，如 000001 或 600900.SH；默认刷新已有缓存")
     parser.add_argument("--all", action="store_true", help="预缓存通达信目录中的全部 A 股，并刷新已有交易日缓存")
     parser.add_argument("--days", nargs="+", type=parse_day, help="刷新指定交易日的全市场因子快照")
@@ -174,9 +174,6 @@ def main(argv=None):
             for day in sorted(days):
                 print(f"交易日 {day}")
             return 0
-        if not updates_allowed(clock):
-            print("北京时间18:00前不刷新复权因子缓存，请18:00后运行。")
-            return 1
         # Existing caches can be refreshed even when TDX is unavailable. The
         # explicit stock selection above still requires a real local catalogue.
         if provider is None:

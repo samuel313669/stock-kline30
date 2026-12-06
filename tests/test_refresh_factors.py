@@ -85,15 +85,16 @@ class RefreshFactorTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(main(['--cache-dir', str(self.home / 'empty')]), 0)
 
-    def test_before_18_does_not_fetch_or_write(self):
+    def test_before_18_still_refreshes_existing_cache(self):
         path = self.stock_cache()
-        before = path.read_bytes()
-        with patch('refresh_factors.now', return_value=self.clock.replace(hour=17, minute=59)):
+        with patch('refresh_factors.now', return_value=self.clock.replace(hour=17, minute=59)), \
+                patch('market_data.find_tdx_home', side_effect=DataError('missing TDX')):
             status, output = self.run_cli([])
-        self.assertEqual(status, 1)
-        self.assertIn('18:00', output)
-        self.assertEqual(before, path.read_bytes())
-        self.fetch.assert_not_called()
+        self.assertEqual(status, 0)
+        self.assertNotIn('18:00前', output)
+        self.assertEqual(self.fetch.call_count, 1)
+        payload = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(payload['factors'], {self.day: 2.})
 
     def test_required_dates_cover_daily_history_baseline_minute_only_days_and_cached_history(self):
         self.stock_cache(factors={'2024-01-05': 1., '2026-01-05': 1.})
@@ -109,26 +110,26 @@ class RefreshFactorTests(unittest.TestCase):
         self.assertEqual(dates, {'2024-01-05', '2024-12-31', '2025-12-31', self.day, '2026-01-06'})
         self.fetch.assert_not_called()
 
-    def test_daily_only_stock_is_created_and_reused_without_minute_files(self):
+    def test_daily_only_stock_is_created_and_force_refreshes_without_minute_files(self):
         path = self.home / 'vipdoc/sh/lday/sh600900.day'
         path.parent.mkdir(parents=True)
         path.write_bytes(daily(self.day, 1000))
-        for expected in ('updated', 'cached'):
+        for _ in range(2):
             result = refresh_targets(self.provider, {(self.code, 2026)}, [], self.clock, self.output.append)
-            self.assertEqual(result[expected], 1)
+            self.assertEqual(result['updated'], 1)
             self.assertEqual(result['failed'], 0)
-        self.assertEqual(self.fetch.call_count, 1)
+        self.assertEqual(self.fetch.call_count, 2)
         payload = json.loads((self.directory / f'{self.code}-2026.json').read_text(encoding='utf-8'))
         self.assertEqual(payload['factors'], {self.day: 2.})
         self.assertNotIn('refresh-test-secret', json.dumps(payload))
 
-    def test_incomplete_factor_response_preserves_old_cache_and_reports_warning_once(self):
+    def test_incomplete_factor_response_preserves_old_cache_and_force_retries(self):
         path = self.stock_cache()
         self.fetch.return_value = types.SimpleNamespace(to_dict=lambda _: [])
         for _ in range(2):
             result = refresh_targets(self.provider, {(self.code, 2026)}, [], self.clock, self.output.append)
             self.assertEqual(result['warnings'], 1)
-        self.assertEqual(self.fetch.call_count, 1)
+        self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['factors'], {self.day: 1.})
         self.assertIn('未覆盖', '\n'.join(self.output))
 
@@ -160,21 +161,21 @@ class RefreshFactorTests(unittest.TestCase):
             self.assertNotIn('refresh-test-secret', cache.read_text(encoding='utf-8'))
             self.assertNotIn('second-secret', cache.read_text(encoding='utf-8'))
 
-    def test_day_snapshot_reused_and_empty_response_preserves_valid_old_values(self):
+    def test_day_snapshot_force_retries_and_empty_response_preserves_valid_old_values(self):
         path = self.day_cache()
         with patch('refresh_factors.fetch_day_factors', return_value={}) as fetch_day:
             for _ in range(2):
                 result = refresh_targets(self.provider, [], [self.day], self.clock, self.output.append)
                 self.assertEqual(result['warnings'], 1)
-            fetch_day.assert_called_once()
+            self.assertEqual(fetch_day.call_count, 2)
         self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['factors'], {self.code: 1.})
         with patch('refresh_factors.fetch_day_factors', return_value={self.code: 2.}) as fetch_day:
             tomorrow = self.clock + dt.timedelta(days=1)
-            updated = refresh_targets(self.provider, [], [self.day], tomorrow, self.output.append)
-            cached = refresh_targets(self.provider, [], [self.day], tomorrow, self.output.append)
-            self.assertEqual(updated['updated'], 1)
-            self.assertEqual(cached['cached'], 1)
-            fetch_day.assert_called_once()
+            first = refresh_targets(self.provider, [], [self.day], tomorrow, self.output.append)
+            second = refresh_targets(self.provider, [], [self.day], tomorrow, self.output.append)
+            self.assertEqual(first['updated'], 1)
+            self.assertEqual(second['updated'], 1)
+            self.assertEqual(fetch_day.call_count, 2)
 
     def test_skip_stocks_without_dates_and_fail_malformed_local_files(self):
         result = refresh_targets(self.provider, {(self.code, 2026)}, [], self.clock, self.output.append)

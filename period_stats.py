@@ -209,7 +209,9 @@ class PeriodStats(SnapshotReader):
                 changed = source is not None and (not applied or applied[0] != source)
                 if changed or not has_cached or updates_allowed(as_of) and (not stamp or not updated_today(stamp[0], as_of)):
                     try:
-                        factors, meta = cached_day_factors(day, directory, as_of, self.factor_fetcher)
+                        factors, meta = cached_day_factors(
+                            day, directory, as_of, self.factor_fetcher,
+                            cache_only=not getattr(self.provider, "allow_factor_network", True))
                         self._check(job_id, context["version"])
                         with db:
                             # A successful snapshot replaces that date, including delisted/missing codes.

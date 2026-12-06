@@ -46,6 +46,14 @@ def valid_factor(day, value):
         return False
 
 
+def factor_cache_fingerprint(path):
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return [stat.st_size, stat.st_mtime_ns]
+
+
 def backfill_error(reason, failed_at):
     retry_at = failed_at + BACKFILL_COOLDOWN
     return (f"复权因子补齐失败：{redact(reason)} 自动补齐冷却5分钟，可在北京时间"
@@ -162,10 +170,11 @@ def adjust_bars(bars, factors, adjustment):
 
 
 class MarketData:
-    def __init__(self, home=None, cache_dir=None):
+    def __init__(self, home=None, cache_dir=None, *, allow_factor_network=True):
         from chip_costs import ChipCosts
         self.home = Path(home) if home else find_tdx_home()
         self.cache_dir = Path(cache_dir) if cache_dir else ROOT / ".cache" / "factors"
+        self.allow_factor_network = bool(allow_factor_network)
         self.chip_store = ChipCosts(self)
         self._catalog = None
         self._catalog_signature = None
@@ -215,7 +224,7 @@ class MarketData:
                 self._groups_signature = signature
             return self._groups
 
-    def factors(self, code, year, dates, refresh=False, *, as_of=None, fill_missing=False, cache_only=False):
+    def factors(self, code, year, dates, refresh=False, *, as_of=None, fill_missing=False, cache_only=False, force=False):
         cache_file = self.cache_dir / f"{code}-{year}.json"
         # Serialize factor requests and writes, deduplicating concurrent reads.
         with self._factor_lock:
@@ -225,6 +234,9 @@ class MarketData:
             lock.acquire()
         try:
             clock = local_time(as_of or now())
+            if not self.allow_factor_network:
+                cache_only = True
+                force = False
             cached = {}
             try:
                 cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -239,21 +251,25 @@ class MarketData:
             required_dates = set(dates)
             missing_dates = required_dates - factors.keys()
             if fill_missing and not required_dates:
-                return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+                return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                                 "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
             valid = (isinstance(raw_factors, dict) and not missing_dates
                      and (fill_missing or len(factors) == len(raw_factors)))
             if cache_only:
                 # Long comparison batches must not backfill or rewrite factors
                 # while they are reading the same local snapshots.
-                meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+                meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                        "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
                 if missing_dates:
                     meta["factorMissing"] = sorted(missing_dates)
                 return factors, meta
             # Old files used fetchedAt for the evening update. Backfills have
             # their own timestamps and must not consume that daily update.
             evening_stamp = cached.get("eveningFetchedAt", cached.get("fetchedAt"))
-            if valid and (waited or not updates_allowed(clock) or updated_today(evening_stamp, clock)):
-                meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True}
+            gated = not force and (not updates_allowed(clock) or updated_today(evening_stamp, clock))
+            if valid and (waited or gated):
+                meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                        "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
                 if updated_today(cached.get("attemptedAt"), clock) and cached.get("factorWarning"):
                     meta["factorWarning"] = redact(cached["factorWarning"])
                 return factors, meta
@@ -267,13 +283,14 @@ class MarketData:
                         and not (refresh and not waited)):
                     raise DataError(backfill_error(cached.get("backfillError") or "上次补齐未成功。", failed_at))
             else:
-                if not updates_allowed(clock):
+                if not force and not updates_allowed(clock):
                     raise DataError(CACHE_ONLY_ERROR)
-                if updated_today(cached.get("attemptedAt"), clock):
+                if not force and updated_today(cached.get("attemptedAt"), clock):
                     warning = redact(cached.get("factorWarning") or "今日18:00后已尝试更新复权因子，但缓存未覆盖全部行情日期。")
                     if valid:
                         return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
-                                         "factorWarning": warning}
+                                         "factorWarning": warning,
+                                         "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
                     raise DataError(warning)
             payload = {key: cached[key] for key in ("fetchedAt", "fetchedDate", "attemptedAt", "factorWarning",
                 "backfillFetchedAt", "backfillFailedAt", "backfillError") if key in cached}
@@ -337,7 +354,8 @@ class MarketData:
                         payload.update(attemptedAt=stamp, eveningFetchedAt=stamp)
                         payload.pop("factorWarning", None)
                     write_json_cache(cache_file, payload, allow_nan=False)
-                    return factors, {"factorFetchedAt": stamp, "factorCache": False}
+                    return factors, {"factorFetchedAt": stamp, "factorCache": False,
+                                     "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
                 except Exception as exc:
                     failure = "Tushare 复权因子获取失败：" + redact(exc)[:240]
             # Failed attempts also survive restarts, avoiding repeated requests.
@@ -349,10 +367,13 @@ class MarketData:
                 payload.update(attemptedAt=failed_at.isoformat(timespec="seconds"), factorWarning=warning)
             write_json_cache(cache_file, payload, allow_nan=False)
             if backfill:
-                raise DataError(backfill_error(warning, failed_at))
+                error = DataError(backfill_error(warning, failed_at))
+                error.factorCacheFingerprint = factor_cache_fingerprint(cache_file)
+                raise error
             if valid:
                 return payload["factors"], {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
-                                          "factorWarning": warning + " 使用已缓存且覆盖全部行情日期的复权因子。"}
+                                          "factorWarning": warning + " 使用已缓存且覆盖全部行情日期的复权因子。",
+                                          "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
             raise DataError(failure)
         finally:
             lock.release()
@@ -499,6 +520,11 @@ class MarketData:
                 if not baseline_dates - bar_dates:
                     raise
                 factors, factor_meta = self.factors(stock["code"], year, bar_dates, refresh=False)
+        # cache_only / offline reads return partial maps; fail with DataError
+        # before KeyError on the qfq anchor or baseline scaling.
+        missing = sorted(bar_dates - factors.keys())
+        if missing:
+            raise DataError(f"Tushare 缺少 {missing[0]} 等 {len(missing)} 个交易日的复权因子，不能生成复权行情；可切换不复权查看。")
         anchor = factors[bars[-1][0]] if adjustment == "qfq" else 1
         if factor_values is not None:
             factor_values.update(factors)

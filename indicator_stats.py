@@ -597,7 +597,9 @@ class IndicatorStats:
                         or allow_updates and any(not is_current(rows[code][1]) for code in required[date])):
                     try:
                         fetcher = self.factor_fetcher or (lambda day: fetch_day_factors(day, self.network_gate))
-                        values, meta = cached_day_factors(date, directory, clock, fetcher)
+                        values, meta = cached_day_factors(
+                            date, directory, clock, fetcher,
+                            cache_only=not getattr(self.provider, "allow_factor_network", True))
                         self._check(job_id)
                         with db:
                             db.execute("DELETE FROM factor_imports")

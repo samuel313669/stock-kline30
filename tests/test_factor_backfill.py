@@ -547,26 +547,22 @@ class StockBackfillTests(BackfillFixture):
         finally:
             connection.close()
 
-    def test_http_chart_enables_backfill_and_refresh_bypasses_persisted_failure(self):
+    def test_http_chart_reads_local_factor_cache_without_network(self):
+        self.provider.allow_factor_network = False
         service = self.start_http()
-        self.fetch.side_effect = RuntimeError('backfill-secret unavailable')
         route = '/api/stocks/600900?year=2026&adjust=qfq&period=day'
         status, payload = self.get(service, route)
         self.assertEqual(status, 422)
         self.assertNotIn('bars', payload)
-        self.assertIn('unavailable', payload['error'])
-        self.assertNotIn('backfill-secret', payload['error'])
-        self.assertNotIn('18:00', payload['error'])
-        self.assertEqual(self.get(service, route)[0], 422)
-        self.assertEqual(self.fetch.call_count, 1)
-        self.fetch.side_effect = None
-        self.fetch.return_value = types.SimpleNamespace(to_dict=lambda _: self.records)
+        self.assertIn('复权因子', payload['error'])
+        self.assertEqual(self.fetch.call_count, 0)
+        self.seed({day: 1. for day in ('2024-12-31', '2025-12-31', '2026-01-05', self.day)})
         status, payload = self.get(service, route + '&refresh=1')
         self.assertEqual(status, 200)
-        self.assertEqual(payload['bars'][0][5], 5.)
-        self.assertEqual(self.fetch.call_count, 2)
+        self.assertTrue(payload['bars'])
+        self.assertEqual(self.fetch.call_count, 0)
 
-    def test_only_http_chart_route_passes_the_internal_backfill_flag(self):
+    def test_http_chart_route_does_not_enable_factor_backfill(self):
         service = self.start_http()
         with patch.object(self.provider, 'stock', return_value={}) as stock, \
                 patch.object(self.provider, 'daily_returns', return_value={}) as returns, \
@@ -574,7 +570,7 @@ class StockBackfillTests(BackfillFixture):
                 patch('server.load_strategy_context', return_value={}) as context:
             for suffix in ('', '?period=day', '?period=week', '?period=month', '?period=15'):
                 self.assertEqual(self.get(service, '/api/stocks/600900' + suffix)[0], 200)
-                self.assertTrue(stock.call_args.kwargs['fill_missing'])
+                self.assertNotIn('fill_missing', stock.call_args.kwargs)
             for suffix in ('/daily-returns', '/daily-returns?historyDays=480', '/chip-costs', '/strategy-context'):
                 self.assertEqual(self.get(service, '/api/stocks/600900' + suffix)[0], 200)
             self.assertNotIn('fill_missing', returns.call_args.kwargs)

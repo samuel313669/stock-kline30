@@ -70,7 +70,8 @@ class RecordsJobTests(unittest.TestCase):
         catalog = {row["key"]: row for row in [*self.stocks, index]}
         with patch.object(self.manager.comparison_stats.manager, "_catalog", return_value=catalog), patch.object(self.provider, "factors", return_value=({}, {})) as factors:
             _, data = self.result(codes=["000001", index["key"]], adjust="qfq", windows=[1])
-        self.assertEqual(factors.call_count, 1)
+        self.assertEqual(factors.call_count, 2)
+        self.assertEqual([call.kwargs.get("cache_only", False) for call in factors.call_args_list], [True, False])
         row = data["series"][0]["windows"][0]
         self.assertEqual((row["eligible"], row["missing"]), (1, 1))
 

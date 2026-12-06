@@ -35,7 +35,7 @@ class TransitionProbabilityTests(unittest.TestCase):
         stocks = [dict(key=f"{i + 1:06}", code=f"{i + 1:06}.SZ", exchange="sz") for i in range(len(specs))]
         catalog = {stock["key"]: stock for stock in stocks}
         before, base, after = self.days[-11], self.days[-6], self.days[-5]
-        def load(stock, config, calendar, clock, refresh):
+        def load(stock, config, calendar, clock, refresh, **kwargs):
             values = specs[int(stock["key"]) - 1]
             rows = [[day, "15:00", value, value, value, value, 1] for day, value in zip((before, base, after), values) if value is not None]
             return Instrument(rows, rows, {}, "none", calendar, "day", None, single=False)
@@ -144,8 +144,8 @@ class TransitionProbabilityTests(unittest.TestCase):
     def test_cancel_during_read_does_not_publish(self):
         entered, release = threading.Event(), threading.Event()
         original = self.manager.comparison_stats.load
-        def delayed(*args):
-            entered.set(); release.wait(5); return original(*args)
+        def delayed(*args, **kwargs):
+            entered.set(); release.wait(5); return original(*args, **kwargs)
         with patch.object(self.manager.comparison_stats, "load", side_effect=delayed):
             job = self.manager.start(self.body())
             self.assertTrue(entered.wait(5))

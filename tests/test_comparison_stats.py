@@ -198,21 +198,31 @@ class ComparisonStatsJobTests(unittest.TestCase):
     def test_partial_factor_cache_keeps_independent_endpoints(self):
         self.signed()
         self.save_factors("000001.SZ", {self.days[-3]: 1, self.days[-1]: 1})
-        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
+        original = self.provider.factors
+        def cached_only(*args, **kwargs):
+            if kwargs.get("cache_only"):
+                return original(*args, **kwargs)
+            raise DataError("测试环境不补齐复权因子。")
+        with patch.object(self.provider, "factors", side_effect=cached_only) as factors:
             _, result = self.result(codes=["000001"], adjust="qfq", windows=[2])
             self.assertEqual(result["series"][0]["windows"][0]["eligible"], 1)
             _, result = self.result(codes=["000001"], adjust="qfq", windows=[2], metric="amplitude")
             self.assertEqual(result["series"][0]["windows"][0]["eligible"], 0)
-        self.assertTrue(factors.call_args.kwargs["cache_only"])
+        self.assertTrue(any(call.kwargs.get("cache_only") for call in factors.call_args_list))
+        self.assertTrue(any(not call.kwargs.get("cache_only") for call in factors.call_args_list))
 
-    def test_adjusted_statistics_cache_only_and_missing_cache_stays_missing(self):
+    def test_adjusted_statistics_backfill_cold_cache_before_parallel_reads(self):
         self.signed()
-        with patch.object(self.provider, "factors", wraps=self.provider.factors) as factors:
+        calls = []
+        def factors(code, year, dates, refresh, **kwargs):
+            calls.append(kwargs)
+            return ({} if kwargs.get("cache_only") else dict.fromkeys(self.days, 1)), {}
+        with patch.object(self.provider, "factors", side_effect=factors) as fetched:
             _, result = self.result(codes=["000001"], adjust="qfq", windows=[2])
         row = result["series"][0]["windows"][0]
-        self.assertEqual((row["eligible"], row["missing"]), (0, 1))
-        self.assertIn("复权因子", next(iter(row["reasons"])))
-        self.assertTrue(factors.call_args.kwargs["cache_only"])
+        self.assertEqual((row["eligible"], row["missing"]), (1, 0))
+        self.assertEqual([call.kwargs.get("cache_only", False) for call in fetched.call_args_list], [True, False])
+        self.assertEqual(calls, [call.kwargs for call in fetched.call_args_list])
 
     def test_cycle_uses_reference_ranges_and_clips_partial_relative_window(self):
         selected = self.days[-6:]
@@ -240,9 +250,9 @@ class ComparisonStatsJobTests(unittest.TestCase):
     def test_cancellation_during_read_cannot_publish_snapshot(self):
         entered, release = threading.Event(), threading.Event()
         original = self.manager.comparison_stats.load
-        def delayed(*args):
+        def delayed(*args, **kwargs):
             entered.set(); release.wait(5)
-            return original(*args)
+            return original(*args, **kwargs)
         with patch.object(self.manager.comparison_stats, "load", side_effect=delayed):
             job = self.manager.start(self.body())
             self.assertTrue(entered.wait(5))
@@ -254,8 +264,8 @@ class ComparisonStatsJobTests(unittest.TestCase):
 
     def test_mid_calculation_price_change_fails_instead_of_caching_inconsistent_data(self):
         original = self.manager.comparison_stats.load
-        def changed(*args):
-            value = original(*args)
+        def changed(*args, **kwargs):
+            value = original(*args, **kwargs)
             self.prices[1][-1] += 1; self.write(1)
             return value
         with patch.object(self.manager.comparison_stats, "load", side_effect=changed):

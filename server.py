@@ -353,7 +353,7 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                         if query.get("allHistory") == ["1"]:
                             options["all_history"] = True
                     elif not daily:
-                        options = {"period": period, "fill_missing": True}
+                        options = {"period": period}
                         if "historyDays" in query:
                             options["history_days"] = int(query["historyDays"][0])
                     self.json(200, method(key, year, mode, query.get("refresh") == ["1"], **options))
@@ -379,7 +379,8 @@ def main():
     parser = argparse.ArgumentParser(description="通达信行情 + Tushare复权，本地30分钟K线研究台")
     parser.add_argument("--port", type=int, default=18788)
     args = parser.parse_args()
-    provider = MarketData()
+    # Web service only reads local factor cache; use 03-refresh-factors.bat to fetch.
+    provider = MarketData(allow_factor_network=False)
     indicators = IndicatorStats(provider)
     try:
         server = LocalHTTPServer(("127.0.0.1", args.port), make_handler(provider, indicators=indicators))

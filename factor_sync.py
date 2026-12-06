@@ -22,7 +22,7 @@ def day_cache_signature(day, directory):
         return None
 
 
-def cached_day_factors(day, directory, clock, fetcher, *, allow_early=False):
+def cached_day_factors(day, directory, clock, fetcher, *, allow_early=False, force=False, cache_only=False):
     """Share one persisted evening update across statistics consumers."""
     clock = local_time(clock)
     path = Path(directory) / "days" / f"{day}.json"
@@ -42,11 +42,15 @@ def cached_day_factors(day, directory, clock, fetcher, *, allow_early=False):
                          and type(v) in (int, float) and math.isfinite(v) and v > 0 for code, v in values.items()))
         meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
                 "signature": day_cache_signature(day, directory)}
-        if valid and (not updates_allowed(clock) or updated_today(cached.get("fetchedAt"), clock)):
+        if cache_only and not force:
+            if valid:
+                return values, meta
+            raise DataError(f"本地复权因子缓存缺少交易日 {day}，请先运行 03-refresh-factors.bat 刷新。")
+        if not force and valid and (not updates_allowed(clock) or updated_today(cached.get("fetchedAt"), clock)):
             return values, meta
-        if not updates_allowed(clock) and not allow_early:
+        if not force and not updates_allowed(clock) and not allow_early:
             raise DataError(CACHE_ONLY_ERROR)
-        if updated_today(cached.get("attemptedAt"), clock):
+        if not force and updated_today(cached.get("attemptedAt"), clock):
             if valid:
                 return values, {**meta, "factorWarning": cached.get("error", "今日18:00后已尝试更新，使用有效因子缓存。")}
             raise DataError(cached.get("error") or "今日18:00后已尝试更新复权因子，请使用有效本地缓存。")

@@ -174,13 +174,19 @@ class CatalogAndCacheTests(unittest.TestCase):
             factors, meta = provider.factors(code, year, {day})
             self.assertEqual(factors[day], 2)
             self.assertTrue(meta["factorCache"])
+            first_fingerprint = meta["factorCacheFingerprint"]
+            self.assertEqual(first_fingerprint, [cache.stat().st_size, cache.stat().st_mtime_ns])
             payload["fetchedDate"] = "2000-01-01"
             payload["fetchedAt"] = "2000-01-01T18:00:00+08:00"
             cache.write_text(json.dumps(payload))
-            self.assertIn("factorWarning", provider.factors(code, year, {day})[1])
+            warning_meta = provider.factors(code, year, {day})[1]
+            self.assertIn("factorWarning", warning_meta)
+            self.assertNotEqual(warning_meta["factorCacheFingerprint"], first_fingerprint)
             self.assertIn("factorWarning", provider.factors(code, year, {day}, refresh=True)[1])
-            with self.assertRaises(DataError):
-                provider.factors(code, year, {day, f"{year}-01-06"})
+            with self.assertRaises(DataError) as failed:
+                provider.factors(code, year, {day, f"{year}-01-06"}, fill_missing=True)
+            self.assertEqual(failed.exception.factorCacheFingerprint,
+                             [cache.stat().st_size, cache.stat().st_mtime_ns])
             payload["code"] = "600900.SH"
             cache.write_text(json.dumps(payload))
             with self.assertRaises(DataError):
