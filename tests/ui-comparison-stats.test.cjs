@@ -31,6 +31,36 @@ function canvasStub(window) {
   window.HTMLCanvasElement.prototype.getContext = () => drawing;
 }
 
+test('statistics waits for the comparison curve load so cold factors are ready first', async t => {
+  const fallback = fixture();
+  let releaseMain;
+  const ui = setup(t, req => {
+    if (req.route === '/api/stock-comparison/query' && !releaseMain) {
+      return new Promise(resolve => { releaseMain = () => resolve(fallback(req)); });
+    }
+    return fallback(req);
+  });
+  const { $, window } = ui; canvasStub(window);
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+  const before = ui.requests.length;
+  $('[data-view="comparison"]').click();
+  try {
+    await waitFor(() => releaseMain);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const pending = ui.requests.slice(before);
+    assert.equal(pending.filter(req => req.route === '/api/indicator-stats/jobs' && req.body.consumer === 'comparison-stats').length, 0);
+    releaseMain();
+    await waitFor(() => $('[data-cstats-reading]').textContent.includes('有效 2'));
+    const completed = ui.requests.slice(before);
+    const mainIndex = completed.findIndex(req => req.route === '/api/stock-comparison/query');
+    const statsIndex = completed.findIndex(req => req.route === '/api/indicator-stats/jobs' && req.body.consumer === 'comparison-stats');
+    assert.ok(mainIndex >= 0 && statsIndex > mainIndex);
+    assert.deepEqual(ui.errors, []);
+  } finally {
+    releaseMain?.();
+  }
+});
+
 test('change alert edits avoid statistics jobs and persist through preferences, reload and research schemes', async t => {
   const ui = setup(t, fixture()), { $, window } = ui; canvasStub(window);
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');

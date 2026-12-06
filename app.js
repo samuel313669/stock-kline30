@@ -20,6 +20,18 @@
     for (const start of [570, 780]) for (let end = start + minutes; end <= start + 120; end += minutes) ends.push(`${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`);
     return ends;
   }
+  function slotRange(time, period = timeframe) {
+    if (["day", "week", "month"].includes(period)) return "全天";
+    const minutes = period === "cycle" ? Number(cycleBasePeriod) : Number(period);
+    const [hour, minute] = time.split(":").map(Number), start = hour * 60 + minute - minutes;
+    return `${String(Math.floor(start / 60)).padStart(2, "0")}:${String(start % 60).padStart(2, "0")}–${time}`;
+  }
+  function heatTone(value, maxAbs = 0) {
+    if (!Number.isFinite(value) || Math.abs(value) < 0.005) return "heat-flat";
+    const ratio = maxAbs > 0 ? Math.abs(value) / maxAbs : 1;
+    const level = ratio >= .7 ? 3 : ratio >= .35 ? 2 : 1;
+    return `${value > 0 ? "heat-up" : "heat-down"}-${level}`;
+  }
   const barsPerWindowUnit = period => period === "cycle" ? 1 : timesForPeriod(period).length;
   let timeframe = "30";
   const selectedBasePeriod = () => timeframe === "cycle" ? cycleBasePeriod : timeframe;
@@ -2289,6 +2301,7 @@
         <div class="baseline-span" data-chart-baseline-span hidden aria-label="0轴前后涨跌"></div>
       </header>
       <div class="range-toolbar" role="group" aria-label="日期窗口与缩放操作"><div class="chart-period-options" role="group" aria-label="价格走势周期">${Object.entries(BASE_PERIODS).map(([key, label]) => `<button class="btn chart-period-button" type="button" data-period="${key}" aria-pressed="${key === selectedBasePeriod()}" tabindex="${key === selectedBasePeriod() ? 0 : -1}">${label}</button>`).join("")}</div><div class="range-presets">${rangePresets.filter(days => days < dates.length || days >= 960 && days !== dates.length).map(days => `<button class="btn range-preset" type="button" data-days="${days}" aria-pressed="false" title="显示${days}${rangeUnit}${days > dates.length ? "（本地仅有" + dates.length + rangeUnit + "，显示全部）" : ""}">${days}</button>`).join("")}<button class="btn range-preset" type="button" data-days="${dates.length}" aria-pressed="false" title="全部已载入行情">${["day", "week", "month", "cycle"].includes(period) ? dates.length : "全年"}</button></div><strong class="window-range" aria-live="polite"></strong></div>
+      <section class="metrics-grid window-metrics" aria-label="当前日期窗口统计"></section>
       <section class="panel chart-panel" aria-label="K线图表">
         <div class="section-heading chart-heading"><h3>价格走势</h3><div class="chart-main-shortcuts indicator-strip" role="group" aria-label="主图指标（可叠加）">${Object.entries(mainLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-overlay="${key}" aria-pressed="false" title="${escapeHTML(indicators.overlayNames[key] || "纯K线（无叠加）")}">${label}</button>`).join("")}</div><div class="chart-view-actions"><button class="btn chart-background-toggle" type="button" data-chart-backgrounds aria-pressed="${chartSettings.showBackgroundBlocks}" title="显示或隐藏新高新低、量能及副图信号背景和数字">背景色块：${chartSettings.showBackgroundBlocks ? "开" : "关"}</button><button class="btn chart-gap-toggle" type="button" data-chart-gaps aria-pressed="${chartSettings.showGaps}" title="显示或隐藏价格缺口色块、边框和编号">缺口：${chartSettings.showGaps ? "开" : "关"}</button><button class="btn" type="button" data-chart-parameters>参数</button><div class="chart-reference-controls" role="group" aria-label="竖线显示"><button class="btn" type="button" data-chart-references="indices" aria-pressed="false">指数竖线</button><button class="btn" type="button" data-chart-references="industries" aria-pressed="false">行业竖线</button></div><button class="btn sub-pane-expand" type="button" aria-expanded="false" title="加高或恢复副图绘图区">展开副图</button><button class="btn trading-chart-expand" type="button" aria-expanded="false">展开K线</button><details class="chart-key"><summary>图例</summary><div class="chart-legend"><span class="candle-style-legend"></span><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span title="涨跌幅条件达标时按当日涨跌幅着色，幅度越大越深；多来源优先涨跌幅达标来源"><i class="reference-marker-dot"></i>指数涨跌触发 · 红涨绿跌</span><span title="仅振幅达标时按来源指数当天涨跌分色：橙涨、蓝跌、紫色平盘；振幅越大越深，多来源取最大振幅"><i class="reference-amplitude-dot"></i>仅振幅触发 · 橙涨蓝跌</span><span><i class="reference-amplitude-flat-dot"></i>振幅触发 · 平盘</span></div></details></div></div>
         <div class="chart-playback" role="group" aria-label="K线自动播放"><button class="btn" type="button" data-playback-toggle aria-pressed="false">自动播放</button><button class="btn" type="button" data-playback-restart title="从当前窗口第一根可见K线重新播放">从头播放</button><label>速度<select data-playback-speed aria-label="自动播放速度">${PLAYBACK_SPEEDS.map(speed => `<option value="${speed}">${speed}根/秒</option>`).join("")}</select></label><span data-playback-status role="status" aria-live="polite">逐根播放已显示时段</span></div>
@@ -2310,8 +2323,7 @@
         <div class="chart-navigation"><div class="window-actions"><button class="btn first-window" type="button">最早</button><button class="btn previous-window" type="button" title="前移10${rangeUnit}">← 前移</button><button class="btn next-window" type="button" title="后移10${rangeUnit}">后移 →</button><button class="btn latest-window" type="button">最新</button></div><div class="zoom-actions"><span class="zoom-size"></span><button class="btn zoom-out" type="button" aria-label="缩小图表" title="增加显示天数">－</button><button class="btn zoom-in" type="button" aria-label="放大图表" title="减少显示天数">＋</button><button class="btn reset-zoom" type="button" title="恢复最近${defaultWindowDays}${rangeUnit}">重置</button><button class="btn chart-fullscreen" type="button">全屏</button></div></div>
         <details class="slot-filter ${TIMES.length > 8 ? "extended-slots" : ""}"><summary>时段筛选 · ${TIMES.length}个时段（可多选）</summary><div class="controls"><div class="control-heading"><span>显示时段 <span class="visible-count" aria-live="polite"></span></span><div class="control-actions"><button class="btn show-all" type="button">全部显示</button><button class="btn hide-all" type="button">全部隐藏</button></div></div><div class="slot-panel" aria-label="时段筛选"></div></div></details>
       </section>
-      <details class="analysis-section" aria-label="窗口分析"><summary>窗口分析 <span>窗口统计 · 每日分布 · 价格缺口 · 时段统计</span></summary>
-      <section class="metrics-grid window-metrics" aria-label="当前日期窗口统计"></section>
+      <details class="analysis-section" aria-label="窗口分析"><summary>窗口分析 <span>每日分布 · 价格缺口 · 时段统计</span></summary>
       <div class="analysis-tabs" role="tablist" aria-label="窗口分析类型" aria-keyshortcuts="Alt+P Alt+Shift+P" title="切换窗口分析（Alt+P / Alt+Shift+P）">${[["daily", "每日涨跌"], ["gaps", "价格缺口"], ["slots", "时段统计"]].map(([key, label]) => `<button class="btn analysis-tab" type="button" id="analysis-tab-${stock.key}-${key}" data-analysis="${key}" role="tab" aria-selected="${key === "daily"}" aria-controls="analysis-panel-${stock.key}-${key}" tabindex="${key === "daily" ? 0 : -1}">${label}</button>`).join("")}</div>
       <section class="panel daily-return-panel analysis-panel" id="analysis-panel-${stock.key}-daily" role="tabpanel" aria-labelledby="analysis-tab-${stock.key}-daily" tabindex="0" data-analysis="daily"></section>
       <section class="panel gap-panel analysis-panel" id="analysis-panel-${stock.key}-gaps" role="tabpanel" aria-labelledby="analysis-tab-${stock.key}-gaps" tabindex="0" data-analysis="gaps" hidden>
@@ -2322,6 +2334,7 @@
       </section>
       <section class="panel analysis-panel" id="analysis-panel-${stock.key}-slots" role="tabpanel" aria-labelledby="analysis-tab-${stock.key}-slots" tabindex="0" data-analysis="slots" hidden>
         <div class="section-heading"><h3>时段统计</h3><span class="section-note">当前日期窗口内统计 · 汇总随已选时段更新</span></div>
+        <div class="slot-rhythm" data-slot-rhythm role="list" aria-label="各时段交易节奏"></div>
         <div class="selection-stats" aria-live="polite"></div>
         <div class="table-scroll"><table aria-label="各${periodLabel}时段统计"><thead><tr><th scope="col">时段</th><th scope="col">样本数</th><th scope="col">涨 / 跌 / 平</th><th scope="col">上涨占比</th><th scope="col">平均涨跌幅</th><th scope="col">平均振幅</th><th scope="col">平均成交量 / ${escapeHTML(volumeUnit)}</th></tr></thead><tbody class="slot-stats-body"></tbody></table></div>
         <details class="stat-method"><summary>统计口径</summary><p>${period === "day" ? "日线最多载入最近" + (stock.meta?.historyDays || 480) + "个已收盘交易日，可跨年；默认展示最近480个，历史不足时显示已有数据。" : longPeriod ? "周、月线汇总本地全部已收盘日线，默认展示最近480" + rangeUnit + "；不足时显示已有数据。" : "数据范围为北京时间今年1月1日至今；默认窗口为最近60个交易日，不足60日时显示已有数据，可放大至1个交易日或缩小至年内全部数据。"}左侧涨跌幅使用年内全部数据，最新收盘固定为最新行情；窗口指标、缺口和时段明细使用当前日期窗口，随平移及缩放更新。隐藏时段不改变窗口指标。</p><p>窗口涨跌幅 =（末根收盘 − 首根开盘）/ 首根开盘；窗口振幅 =（最高价 − 最低价）/ 首根开盘。最大回撤为窗口内收盘价相对此前最高收盘价的最大跌幅，以正值表示。</p><p>时段汇总仅统计当前窗口内已显示K线。上涨 / 下跌 / 平盘分别按收盘价大于 / 小于 / 等于本根开盘价判断；上涨占比 = 上涨根数 / 样本数（含平盘）。平均涨跌幅、平均振幅分别为每根（收 − 开）/ 开、（高 − 低）/ 开的算术平均，不代表策略累计收益。时段标签为K线结束时间。</p></details>
@@ -3760,6 +3773,11 @@
       const visible = windowBars.filter(b => selected.has(b.time));
       const summary = summarize(visible);
       const availableSelected = TIMES.filter(time => selected.has(time) && slots.get(time).length);
+      const maxSlotReturn = Math.max(0, ...TIMES.map(time => Math.abs(slotStats.get(time).avgReturn || 0)));
+      card.querySelector("[data-slot-rhythm]").innerHTML = TIMES.map(time => {
+        const s = slotStats.get(time), tone = heatTone(s.avgReturn, maxSlotReturn);
+        return `<div class="slot-rhythm-card ${tone} ${selected.has(time) ? "" : "is-muted"}" role="listitem" aria-label="${slotRange(time)}，平均涨跌幅 ${s.avgReturn === null ? "无样本" : signed(s.avgReturn) + "%"}，上涨占比 ${percent(s.upRate)}，${s.count}根K线"><span class="slot-rhythm-time">${slotRange(time)}</span><strong>${s.avgReturn === null ? "—" : signed(s.avgReturn) + "%"}</strong><span class="slot-rhythm-detail">${s.count} 根 · ${percent(s.upRate)} 上涨</span></div>`;
+      }).join("");
       card.querySelector(".visible-count").textContent = `${availableSelected.length} / ${TIMES.length} 个 · ${visible.length} / ${windowBars.length} 根`;
       for (const [time, toggle] of toggles) toggle.setAttribute("aria-pressed", String(selected.has(time) && !toggle.disabled));
       card.querySelector(".selection-stats").innerHTML =

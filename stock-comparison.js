@@ -336,8 +336,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     onKey: forwardStatsEvent, onWheel: forwardStatsEvent, onPointer: forwardStatsEvent,
     onPan(fraction) { const range = getChartWindow(); if (range) changeWindow(range.startIndex - Math.round(fraction * range.count), range.count); }
   });
-  function syncComparisonStatistics(refresh = false) {
-    comparisonStatistics.sync({ active, stale: stale || filtering || Boolean(!rolling() && baselineDate && !anchorAt),
+  function syncComparisonStatistics(refresh = false, waiting = false) {
+    comparisonStatistics.sync({ active, stale: waiting || pending || stale || filtering || Boolean(!rolling() && baselineDate && !anchorAt),
       context, stocks: scope, baselineAt: anchorAt || context?.timeline?.[0] }, refresh);
   }
   const intervalColors = window.createComparisonIntervalColors({ root: el("color-controls"), request, onChange(repaint) {
@@ -1172,7 +1172,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     }
     anchorAt = resolved.at; root.dataset.baseline = anchorAt || "";
     pending = true;
-    syncComparisonStatistics(refresh);
+    syncComparisonStatistics(refresh, true);
     el("baseline").textContent = baselineText();
     if (!selectionCleared && !scope.some(stock => stock.key === highlighted)) highlighted = scope.some(stock => stock.key === context.stockKey) ? context.stockKey : scope[0]?.key || null;
     onHighlight?.(highlighted);
@@ -1204,7 +1204,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
       }
     }
     await Promise.all([worker(), worker()]);
-    if (active && token === generation) { pending = false; detailIndex = null; rebuildColors(); updateStatus(); renderRows(); highlightedText(); scheduleBase(); paintFocus(); }
+    if (active && token === generation) { pending = false; detailIndex = null; rebuildColors(); updateStatus(); renderRows(); highlightedText(); scheduleBase(); paintFocus(); syncComparisonStatistics(refresh); }
   }
   function clearPlot() {
     invalidateBase();

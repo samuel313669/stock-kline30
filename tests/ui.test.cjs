@@ -551,6 +551,9 @@ test('analysis tabs preserve data and the candle cursor while keyboard navigatio
   key('End');
   assert.equal($('.analysis-tab[aria-selected="true"]').dataset.analysis, 'slots');
   assert.equal($('.analysis-panel[data-analysis="slots"]').hidden, false);
+  assert.equal($('.window-metrics').nextElementSibling.classList.contains('chart-panel'), true);
+  assert.equal(window.document.querySelectorAll('.slot-rhythm-card').length, 8);
+  assert.match($('.slot-rhythm-card').getAttribute('aria-label'), /^09:30–10:00/);
   key('Home');
   assert.equal($('.daily-return-panel').hidden, false);
   assert.equal($('.daily-metrics').textContent, daily);
@@ -1331,6 +1334,11 @@ test('rankings, comparison exports and index favorites use applied settings', as
   await waitFor(() => $('.stock-view'));
   $('[data-view="statistics"]').click();
   await waitFor(() => !$('#stats-results').hidden && !$('#stats-ranking-panel .export-button').disabled);
+  assert.equal(window.document.querySelectorAll('.stats-rhythm-card').length, 8);
+  assert.match($('.stats-rhythm-card').textContent, /09:30–10:00/);
+  $('.stats-rhythm-card[data-stats-slot="14:00"]').click();
+  await waitFor(() => $('#stats-ranking-title').textContent.includes('14:00'));
+  assert.equal($('.stats-rhythm-card[data-stats-slot="14:00"]').getAttribute('aria-pressed'), 'true');
   $('#stats-ranking-panel .export-button').click();
   await waitFor(() => ui.downloads.length === 1);
   const first = ui.requests.find(r => r.route === '/api/exports/csv');

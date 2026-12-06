@@ -2,6 +2,7 @@
 "use strict";
 window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTML: esc, year, today }) => {
   const times = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
+  const slotStarts = ["09:30", "10:00", "10:30", "11:00", "13:00", "13:30", "14:00", "14:30"];
   const state = { days: 0, start: null, end: null, scope: "all", slot: "10:00", sort: "upRate", order: "desc", search: "", minSamples: 0, page: 1 };
   const fields = [["count", "样本数"], ["up", "上涨"], ["down", "下跌"], ["flat", "平盘"], ["upRate", "上涨占比"], ["avgReturn", "平均涨跌"], ["avgAmplitude", "平均振幅"], ["totalVolume", "总成交量"], ["avgVolume", "平均成交量"]];
   let started = false, building = false, ready = false, generation = 0, timer = null, poll = null;
@@ -29,7 +30,13 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
   const volume = value => value >= 1e8 ? (value / 1e8).toFixed(2) + "亿" : value >= 1e4 ? (value / 1e4).toFixed(2) + "万" : number(Math.round(value));
   const format = (key, value) => value === null ? "—" : key.endsWith("Volume") ? volume(value) : ["upRate", "avgReturn", "avgAmplitude"].includes(key) ? (key === "avgReturn" && value > 0 ? "+" : "") + value.toFixed(2) + "%" : number(value);
   const tone = (key, value) => key === "avgReturn" ? (value > 0 ? "up" : value < 0 ? "down" : "") : "";
-  const cells = row => fields.map(([key]) => `<td class="${tone(key, row[key])}" title="${esc(row[key] ?? "无样本")}">${format(key, row[key])}</td>`).join("");
+  const heatTone = (value, maxAbs = 0) => {
+    if (!Number.isFinite(value) || Math.abs(value) < 0.005) return "heat-flat";
+    const ratio = maxAbs > 0 ? Math.abs(value) / maxAbs : 1;
+    const level = ratio >= .7 ? 3 : ratio >= .35 ? 2 : 1;
+    return `${value > 0 ? "heat-up" : "heat-down"}-${level}`;
+  };
+  const cells = (row, maxReturn = 0) => fields.map(([key]) => `<td class="${tone(key, row[key])}${key === "avgReturn" ? " " + heatTone(row[key], maxReturn) : ""}" title="${esc(row[key] ?? "无样本")}">${format(key, row[key])}</td>`).join("");
 
   root.innerHTML = `
     <section class="panel stats-filter-panel" aria-label="统计范围">
@@ -69,6 +76,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
       <h3 id="stats-selected-range" class="selected-range-heading" hidden></h3>
       <div id="stats-coverage" class="stats-coverage"></div>
       <section id="stats-summary-panel" class="panel"><div class="section-heading"><h3>8个时段 · 市场汇总</h3><p class="section-note">点击时段或按 1–8 查看对应排名</p></div>
+        <div id="stats-rhythm" class="stats-rhythm" role="group" aria-label="八时段市场节奏"></div>
         <div class="table-scroll" tabindex="0" aria-label="时段汇总表，可横向滚动"><table class="market-table"><thead><tr><th scope="col">时段</th><th scope="col">参与股票</th>${fields.map(([, label]) => `<th scope="col">${label}</th>`).join("")}</tr></thead><tbody id="stats-summary"></tbody></table></div>
       </section>
       <section id="stats-ranking-panel" class="panel"><div class="section-heading"><div><h3 id="stats-ranking-title">10:00 · 个股排名</h3><p id="stats-ranking-note" class="section-note">点击股票打开图表；点击列名排序，同值按样本数、代码排序</p></div><span id="stats-ranking-count" class="badge"></span></div>
@@ -504,13 +512,19 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     }
     const c = result.coverage;
     el("coverage").innerHTML = `<div><span>本范围参与 / 总股票</span><strong>${number(c.participating)} <small>/ ${number(c.total)}</small></strong></div><div><span>成功 / 缺文件 / 无今年数据 / 错误</span><strong>${number(c.success)} / ${number(c.missing)} / ${number(c.empty)} / ${number(c.error)}</strong></div><div><span>所选日期无有效样本</span><strong>${number(c.noSamples)} <small>只</small></strong></div><div><span>各股行情截至日 · 最早 / 最晚</span><strong class="stats-asof">${c.earliestLastDate || "—"} / ${c.latestLastDate || "—"}</strong></div>`;
-    el("summary").innerHTML = result.summary.map((row, i) => `<tr class="${row.slot === state.slot ? "selected-stat-slot" : ""}"><th scope="row"><button type="button" class="text-button" data-stats-slot="${row.slot}" aria-keyshortcuts="${i + 1}" title="查看 ${row.slot} 排名（${i + 1}）" aria-pressed="${row.slot === state.slot}">${row.slot}</button></th><td>${number(row.stocks)}</td>${cells(row)}</tr>`).join("");
+    const maxReturn = result.summary.reduce((max, row) => Math.max(max, Math.abs(row.avgReturn || 0)), 0);
+    const rankingMaxReturn = result.ranking.reduce((max, row) => Math.max(max, Math.abs(row.avgReturn || 0)), 0);
+    el("rhythm").innerHTML = result.summary.map(row => {
+      const index = times.indexOf(row.slot);
+      return `<button type="button" class="stats-rhythm-card ${heatTone(row.avgReturn, maxReturn)} ${row.slot === state.slot ? "is-selected" : ""}" data-stats-slot="${esc(row.slot)}" aria-pressed="${row.slot === state.slot}" aria-label="${slotStarts[index]}至${row.slot}，平均涨跌${format("avgReturn", row.avgReturn)}，上涨占比${format("upRate", row.upRate)}"><span>${slotStarts[index]}–${row.slot}</span><strong>${format("avgReturn", row.avgReturn)}</strong><small>${format("upRate", row.upRate)} 上涨 · ${number(row.stocks)} 只</small></button>`;
+    }).join("");
+    el("summary").innerHTML = result.summary.map((row, i) => `<tr class="${row.slot === state.slot ? "selected-stat-slot" : ""}"><th scope="row"><button type="button" class="text-button" data-stats-slot="${row.slot}" aria-keyshortcuts="${i + 1}" title="查看 ${row.slot} 排名（${i + 1}）" aria-pressed="${row.slot === state.slot}">${row.slot}</button></th><td>${number(row.stocks)}</td>${cells(row, maxReturn)}</tr>`).join("");
     el("slot").value = state.slot;
     el("ranking-title").textContent = (segmented() ? `第${selectedSegment.number}段 · ` : "") + state.slot + " · 个股排名";
     el("ranking-count").textContent = number(result.total) + " 只符合条件";
     const heading = (key, label) => `<th scope="col" aria-sort="${state.sort === key ? state.order === "asc" ? "ascending" : "descending" : "none"}"><button type="button" data-stats-sort="${key}" title="按${label}排序">${label}${state.sort === key ? state.order === "asc" ? " ↑" : " ↓" : ""}</button></th>`;
     el("ranking-head").innerHTML = `<tr><th scope="col">排名</th>${heading("key", "股票代码")}${heading("name", "名称")}${fields.map(([key, label]) => heading(key, label)).join("")}</tr>`;
-    el("ranking").innerHTML = result.ranking.length ? result.ranking.map((row, i) => `<tr><td>${(result.page - 1) * result.pageSize + i + 1}</td><td><button type="button" class="text-button" data-stats-stock="${esc(row.key)}" aria-label="打开 ${esc(row.name)} 图表">${esc(row.code)}</button></td><th scope="row">${esc(row.name)}</th>${cells(row)}</tr>`).join("") : '<tr><td colspan="12" class="stats-empty">没有符合条件的有效样本，可调整日期、股票范围或最少样本数。</td></tr>';
+    el("ranking").innerHTML = result.ranking.length ? result.ranking.map((row, i) => `<tr><td>${(result.page - 1) * result.pageSize + i + 1}</td><td><button type="button" class="text-button" data-stats-stock="${esc(row.key)}" aria-label="打开 ${esc(row.name)} 图表">${esc(row.code)}</button></td><th scope="row">${esc(row.name)}</th>${cells(row, rankingMaxReturn)}</tr>`).join("") : '<tr><td colspan="12" class="stats-empty">没有符合条件的有效样本，可调整日期、股票范围或最少样本数。</td></tr>';
     const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
     el("page").textContent = `${result.page} / ${pages} 页 · 每页${result.pageSize}只`;
     el("prev").disabled = result.page === 1;
