@@ -2068,7 +2068,19 @@
     queuePreferenceSave();
   }
 
-  async function selectStock(key, refresh = false, reveal = true, preserveMarkerSources = false, { keepNavigationOpen = false, quoteDate = null } = {}) {
+  const missingFactorError = error => typeof error?.message === "string" && error.message.includes("复权因子");
+  const FACTOR_FALLBACK_NOTE = "本地没有可用复权因子，已按不复权显示。";
+  function showUnadjustedFallback(view) {
+    const note = view?.querySelector(".period-notice");
+    if (note) {
+      note.hidden = false;
+      if (!note.textContent.includes(FACTOR_FALLBACK_NOTE)) note.textContent = note.textContent ? FACTOR_FALLBACK_NOTE + " " + note.textContent : FACTOR_FALLBACK_NOTE;
+      return;
+    }
+    const panel = view?.querySelector(".state-panel p");
+    if (panel && !panel.textContent.includes(FACTOR_FALLBACK_NOTE)) panel.textContent = FACTOR_FALLBACK_NOTE + " " + panel.textContent;
+  }
+  async function selectStock(key, refresh = false, reveal = true, preserveMarkerSources = false, { keepNavigationOpen = false, quoteDate = null, unadjustedFallback = false } = {}) {
     const stock = instrumentForKey(key);
     if (!stock) return;
     if (isSyntheticKey(key) || activeView === "comparison" && comparisonCandidates().stocks.some(stock => isSyntheticKey(stock.key))) applyDefaultIndustryBaseline();
@@ -2131,6 +2143,7 @@
         const payload = await requestData(path, { signal });
         if (version !== selectionVersion) return;
         const data = normalizeData({ [key]: payload })[0];
+        if (unadjustedFallback) data.meta = { ...data.meta, factorFallback: true, factorWarning: FACTOR_FALLBACK_NOTE, adjustment: "不复权", adjustmentKey: "none", adjustmentSource: null };
         const first = data.bars.find(bar => bar.date.startsWith(YEAR + "-")), last = data.bars.at(-1);
         if (last) summaries.set(cacheKey, { close: last.c, change: data.meta?.synthetic ? (last.c / 1000 - 1) * 100 : first ? (last.c - first.o) / first.o * 100 : null });
         views.set(cacheKey, buildStock(data, cacheKey, refresh));
@@ -2163,10 +2176,16 @@
       view.syncVisibility?.();
       renderNavigation();
       if (isSyntheticKey(key)) syncCycleControls();
-      loadStatus.textContent = stocks.length + " 只 · 通达信 / Tushare";
+      if (unadjustedFallback) showUnadjustedFallback(view);
+      loadStatus.textContent = stocks.length + " 只 · 通达信 / Tushare" + (unadjustedFallback ? " · 已按不复权显示" : "");
       return true;
     } catch (error) {
       if (version !== selectionVersion || error.cancelled) return;
+      if (!unadjustedFallback && !isIndexKey(key) && mode !== "none" && missingFactorError(error)) {
+        adjustment = "none";
+        adjustmentSelect.value = "none";
+        return selectStock(key, refresh, reveal, preserveMarkerSources, { keepNavigationOpen, quoteDate, unadjustedFallback: true });
+      }
       const retrySelection = () => {
         if (timeframe !== period) {
           setTimeframe(period);
@@ -2306,7 +2325,7 @@
         <div class="section-heading chart-heading"><h3>价格走势</h3><div class="chart-main-shortcuts indicator-strip" role="group" aria-label="主图指标（可叠加）">${Object.entries(mainLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-overlay="${key}" aria-pressed="false" title="${escapeHTML(indicators.overlayNames[key] || "纯K线（无叠加）")}">${label}</button>`).join("")}</div><div class="chart-view-actions"><button class="btn chart-background-toggle" type="button" data-chart-backgrounds aria-pressed="${chartSettings.showBackgroundBlocks}" title="显示或隐藏新高新低、量能及副图信号背景和数字">背景色块：${chartSettings.showBackgroundBlocks ? "开" : "关"}</button><button class="btn chart-gap-toggle" type="button" data-chart-gaps aria-pressed="${chartSettings.showGaps}" title="显示或隐藏价格缺口色块、边框和编号">缺口：${chartSettings.showGaps ? "开" : "关"}</button><button class="btn" type="button" data-chart-parameters>参数</button><div class="chart-reference-controls" role="group" aria-label="竖线显示"><button class="btn" type="button" data-chart-references="indices" aria-pressed="false">指数竖线</button><button class="btn" type="button" data-chart-references="industries" aria-pressed="false">行业竖线</button></div><button class="btn sub-pane-expand" type="button" aria-expanded="false" title="加高或恢复副图绘图区">展开副图</button><button class="btn trading-chart-expand" type="button" aria-expanded="false">展开K线</button><details class="chart-key"><summary>图例</summary><div class="chart-legend"><span class="candle-style-legend"></span><span><i class="up-dot"></i>高于昨收</span><span><i class="down-dot"></i>低于昨收</span><span title="按相对昨收的幅度连续加深，20%及以上为最深色"><i class="color-depth-dot"></i>幅度越大越深</span><span><i class="flat-dot"></i>等于昨收 / 缺昨收</span><span><i class="previous-close-dot"></i>每日昨收</span><span><i class="gap-dot gap-up-dot"></i>向上跳空</span><span><i class="gap-dot gap-down-dot"></i>向下跳空</span><span title="涨跌幅条件达标时按当日涨跌幅着色，幅度越大越深；多来源优先涨跌幅达标来源"><i class="reference-marker-dot"></i>指数涨跌触发 · 红涨绿跌</span><span title="仅振幅达标时按来源指数当天涨跌分色：橙涨、蓝跌、紫色平盘；振幅越大越深，多来源取最大振幅"><i class="reference-amplitude-dot"></i>仅振幅触发 · 橙涨蓝跌</span><span><i class="reference-amplitude-flat-dot"></i>振幅触发 · 平盘</span></div></details></div></div>
         <div class="chart-playback" role="group" aria-label="K线自动播放"><button class="btn" type="button" data-playback-toggle aria-pressed="false">自动播放</button><button class="btn" type="button" data-playback-restart title="从当前窗口第一根可见K线重新播放">从头播放</button><label>速度<select data-playback-speed aria-label="自动播放速度">${PLAYBACK_SPEEDS.map(speed => `<option value="${speed}">${speed}根/秒</option>`).join("")}</select></label><span data-playback-status role="status" aria-live="polite">逐根播放已显示时段</span></div>
         <div class="indicator-legend" aria-label="叠加指标图例" hidden></div>
-        <div class="record-legend" aria-label="新高新低与量能背景图例" hidden></div><p class="period-notice section-note" ${stock.meta?.periodNotice || stock.meta?.historyNotice || (period === "day" && dates.length < 480) ? "" : "hidden"}>${escapeHTML(stock.meta?.periodNotice || stock.meta?.historyNotice || (period === "day" && dates.length < 480 ? "本地历史不足480日，显示已有" + dates.length + "个交易日。" : ""))}</p>
+        <div class="record-legend" aria-label="新高新低与量能背景图例" hidden></div><p class="period-notice section-note" ${stock.meta?.factorWarning || stock.meta?.periodNotice || stock.meta?.historyNotice || (period === "day" && dates.length < 480) ? "" : "hidden"}>${escapeHTML([stock.meta?.factorWarning, stock.meta?.periodNotice || stock.meta?.historyNotice || (period === "day" && dates.length < 480 ? "本地历史不足480日，显示已有" + dates.length + "个交易日。" : "")].filter(Boolean).join(" "))}</p>
         <div class="chart-statistics-summary" data-chart-statistics-summary aria-label="当前K线统计信息" hidden></div>
         <div class="sub-pane-switches" role="group" aria-label="副图显隐（Alt+1～9）"></div><div class="chart-wrap"><div class="chart-scroll" tabindex="0" role="group" aria-label="左右方向键移动K线游标，Ctrl或Command加左右键快移10根，再加Shift快移50根；Ctrl或Command加Home和End定位首末K线；方括号切换同一时段的前后交易日；Shift加左右键平移日期窗口" aria-keyshortcuts="ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight Meta+ArrowLeft Meta+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Control+Home Control+End Meta+Home Meta+End [ ] Shift+ArrowLeft Shift+ArrowRight Escape"><svg class="chart-svg" viewBox="0 0 1200 600" role="img" aria-label="${escapeHTML(stock.name)}${periodLabel}K线与成交量"></svg><div class="main-pane-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="主图高度" title="上下拖拽调整主图高度，双击或按 Esc 恢复自动"></div></div><div class="sub-chart-toolbar indicator-strip" role="group" aria-label="副图指标">${Object.entries(subLabels).map(([key, label]) => `<button class="btn" type="button" data-chart-sub="${key}" aria-pressed="false" title="${escapeHTML(indicators.subNames[key])}">${label}</button>`).join("")}</div><div class="tooltip"></div></div>
         <div class="sub-indicator-legend indicator-legend" aria-label="副图指标图例">

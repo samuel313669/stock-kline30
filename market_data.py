@@ -224,7 +224,8 @@ class MarketData:
                 self._groups_signature = signature
             return self._groups
 
-    def factors(self, code, year, dates, refresh=False, *, as_of=None, fill_missing=False, cache_only=False, force=False):
+    def factors(self, code, year, dates, refresh=False, *, as_of=None, fill_missing=False, cache_only=False,
+                force=False, missing_only=False):
         cache_file = self.cache_dir / f"{code}-{year}.json"
         # Serialize factor requests and writes, deduplicating concurrent reads.
         with self._factor_lock:
@@ -237,6 +238,8 @@ class MarketData:
             if not self.allow_factor_network:
                 cache_only = True
                 force = False
+            missing_only = missing_only and not force
+            fill_missing = fill_missing or missing_only
             cached = {}
             try:
                 cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -267,10 +270,10 @@ class MarketData:
             # their own timestamps and must not consume that daily update.
             evening_stamp = cached.get("eveningFetchedAt", cached.get("fetchedAt"))
             gated = not force and (not updates_allowed(clock) or updated_today(evening_stamp, clock))
-            if valid and (waited or gated):
+            if valid and (missing_only or waited or gated):
                 meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
                         "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
-                if updated_today(cached.get("attemptedAt"), clock) and cached.get("factorWarning"):
+                if not missing_only and updated_today(cached.get("attemptedAt"), clock) and cached.get("factorWarning"):
                     meta["factorWarning"] = redact(cached["factorWarning"])
                 return factors, meta
             backfill = fill_missing and not valid

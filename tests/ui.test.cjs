@@ -73,16 +73,40 @@ test('initial factor failure can be retried immediately and refresh keeps sendin
   await waitFor(() => $('#app .retry-stock') && $('#app').getAttribute('aria-busy') === 'false');
   assert.ok($('#app [role="alert"]').textContent.includes(reason));
   const requests = () => ui.requests.filter(req => req.route === '/api/stocks/000001');
-  assert.equal(requests().length, 1);
+  assert.equal(requests().length, 2);
+  assert.equal(new URL(requests()[0].url, 'http://localhost').searchParams.get('adjust'), 'qfq');
+  assert.equal(new URL(requests()[1].url, 'http://localhost').searchParams.get('adjust'), 'none');
   assert.equal(new URL(requests()[0].url, 'http://localhost').searchParams.has('refresh'), false);
+  assert.equal(new URL(requests()[1].url, 'http://localhost').searchParams.has('refresh'), false);
   available = true;
   $('#app .retry-stock').click();
   await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
   assert.equal(new URL(requests().at(-1).url, 'http://localhost').searchParams.get('refresh'), '1');
   assert.equal($('.retry-stock'), null);
   $('#refresh-stock').click();
-  await waitFor(() => requests().length === 3 && $('#app').getAttribute('aria-busy') === 'false');
+  await waitFor(() => requests().length === 4 && $('#app').getAttribute('aria-busy') === 'false');
   assert.equal(new URL(requests().at(-1).url, 'http://localhost').searchParams.get('refresh'), '1');
+  assert.deepEqual(ui.errors, []);
+});
+
+test('missing adjustment factors still show the unadjusted chart', async t => {
+  const reason = 'Tushare 缺少 2026-01-05 等 1 个交易日的复权因子，不能生成复权行情；可切换不复权查看。';
+  const ui = setup(t, req => {
+    if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
+    const adjust = new URL(req.url, 'http://localhost').searchParams.get('adjust');
+    if (adjust !== 'none') return new Response(JSON.stringify({ error: reason }), { status: 422 });
+    return allTimeframesFixture(req);
+  }), { $ } = ui;
+  await waitFor(() => $('.chart-svg') && $('#adjustment').value === 'none' && $('#app').getAttribute('aria-busy') === 'false');
+  assert.match($('.period-notice').textContent, /已按不复权显示/);
+  assert.equal($('.stock-load-toast').hidden, true);
+  assert.equal($('.retry-stock'), null);
+  const requests = ui.requests.filter(req => req.route === '/api/stocks/000001');
+  assert.equal(requests.length, 2);
+  assert.equal(new URL(requests[0].url, 'http://localhost').searchParams.get('adjust'), 'qfq');
+  assert.equal(new URL(requests[1].url, 'http://localhost').searchParams.get('adjust'), 'none');
+  assert.equal($('.stock-view').stockData.meta.adjustmentKey, 'none');
+  assert.equal($('.stock-view').stockData.meta.factorFallback, true);
   assert.deepEqual(ui.errors, []);
 });
 

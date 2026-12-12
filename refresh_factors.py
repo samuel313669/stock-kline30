@@ -89,7 +89,7 @@ def required_dates(provider, code, year, clock):
     return dates
 
 
-def refresh_targets(provider, stocks, days, clock, emit=print):
+def refresh_targets(provider, stocks, days, clock, emit=print, *, force=False):
     counts = {key: 0 for key in ("updated", "cached", "warnings", "failed", "skipped")}
     total = len(stocks) + len(days)
 
@@ -101,7 +101,7 @@ def refresh_targets(provider, stocks, days, clock, emit=print):
             status = "更新未完成，保留有效旧缓存：" + meta["factorWarning"]
         elif meta.get("factorCache"):
             counts["cached"] += 1
-            status = "复用今日缓存"
+            status = "复用已有缓存"
         else:
             counts["updated"] += 1
             status = "已更新"
@@ -115,7 +115,8 @@ def refresh_targets(provider, stocks, days, clock, emit=print):
                 counts["skipped"] += 1
                 emit(f"[{index}/{total}] {label} 跳过：无有效缓存日期或已完成的本地行情。")
                 continue
-            values, meta = provider.factors(code, year, dates, as_of=clock, force=True)
+            values, meta = provider.factors(code, year, dates, refresh=True, as_of=clock,
+                                            force=force, missing_only=not force)
             report(index, label, values, meta)
         except Exception as exc:
             counts["failed"] += 1
@@ -127,8 +128,8 @@ def refresh_targets(provider, stocks, days, clock, emit=print):
                 if not result:
                     raise DataError("Tushare 未返回该交易日的复权因子。")
                 return result
-            values, meta = cached_day_factors(day, provider.cache_dir, clock,
-                fetch, force=True)
+            values, meta = cached_day_factors(day, provider.cache_dir, clock, fetch,
+                                              force=force, missing_only=not force)
             report(index, f"交易日 {day}", values, meta)
         except Exception as exc:
             counts["failed"] += 1
@@ -138,10 +139,11 @@ def refresh_targets(provider, stocks, days, clock, emit=print):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="刷新本地复权因子缓存（不受18:00与每日一次限制）")
+    parser = argparse.ArgumentParser(description="增量更新本地复权因子缓存（不受18:00与每日一次限制）")
     parser.add_argument("codes", nargs="*", help="股票代码，如 000001 或 600900.SH；默认刷新已有缓存")
     parser.add_argument("--all", action="store_true", help="预缓存通达信目录中的全部 A 股，并刷新已有交易日缓存")
     parser.add_argument("--days", nargs="+", type=parse_day, help="刷新指定交易日的全市场因子快照")
+    parser.add_argument("--force", action="store_true", help="重新下载所选范围，更新已有因子与快照")
     parser.add_argument("--cache-dir", type=Path, default=ROOT / ".cache" / "factors", help="因子缓存目录")
     parser.add_argument("--dry-run", action="store_true", help="仅列出刷新对象，不联网、不写入缓存")
     args = parser.parse_args(argv)
@@ -162,6 +164,28 @@ def main(argv=None):
                 days = set()
         elif args.days:
             stocks, days = set(), set()
+        extend_days = bool(days) and not args.force
+        home = None
+        if provider is not None:
+            home = provider.home
+        elif extend_days or (not args.dry_run and (stocks or days or args.days)):
+            from market_data import find_tdx_home
+            try:
+                home = find_tdx_home()
+            except DataError:
+                pass
+        calendar_failed = False
+        if extend_days and home is not None:
+            calendar_path = home / "vipdoc/sh/lday/sh000001.day"
+            if calendar_path.is_file():
+                from comparison_baseline_stats import calendar_dates
+                cutoff = clock.date() - dt.timedelta(days=clock.hour < 15)
+                first_day = min(days)
+                try:
+                    days.update(day for day in calendar_dates(calendar_path, cutoff) if day >= first_day)
+                except (OSError, DataError) as exc:
+                    print(redact(f"无法读取本地交易日历，继续处理已选缓存：{exc}"), flush=True)
+                    calendar_failed = True
         if args.days:
             days.update(args.days)
         print(f"缓存目录：{args.cache_dir.resolve()}\n刷新对象：{len(stocks)}份个股/年份缓存，{len(days)}份交易日快照。", flush=True)
@@ -173,18 +197,12 @@ def main(argv=None):
                 print(f"个股 {code}-{year}")
             for day in sorted(days):
                 print(f"交易日 {day}")
-            return 0
-        # Existing caches can be refreshed even when TDX is unavailable. The
-        # explicit stock selection above still requires a real local catalogue.
+            return int(calendar_failed)
         if provider is None:
-            from market_data import find_tdx_home
-            try:
-                home = find_tdx_home()
-            except DataError:
-                home = args.cache_dir
-            provider = MarketData(home=home, cache_dir=args.cache_dir)
-        counts = refresh_targets(provider, stocks, days, clock, emit=lambda value: print(value, flush=True))
-        return int(bool(counts["failed"] or counts["warnings"]))
+            provider = MarketData(home=home or args.cache_dir, cache_dir=args.cache_dir)
+        counts = refresh_targets(provider, stocks, days, clock, emit=lambda value: print(value, flush=True),
+                                 force=args.force)
+        return int(bool(calendar_failed or counts["failed"] or counts["warnings"]))
     except Exception as exc:
         print(redact(f"刷新失败：{exc}"), flush=True)
         return 1
