@@ -38,11 +38,9 @@ def cached_day_factors(day, directory, clock, fetcher, *, allow_early=False, for
         if not isinstance(cached, dict) or cached.get("source") != "Tushare" or cached.get("date") != day:
             cached = {}
         values = cached.get("factors")
-        valid = (isinstance(values, dict) and isinstance(cached.get("fetchedAt"), str)
+        valid = (isinstance(values, dict) and bool(values) and isinstance(cached.get("fetchedAt"), str)
                  and all(isinstance(code, str) and re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", code)
                          and type(v) in (int, float) and math.isfinite(v) and v > 0 for code, v in values.items()))
-        if missing_only and not values:
-            valid = False
         meta = {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
                 "signature": day_cache_signature(day, directory)}
         if cache_only and not force:
@@ -54,15 +52,18 @@ def cached_day_factors(day, directory, clock, fetcher, *, allow_early=False, for
         if not (force or missing_only or allow_early or updates_allowed(clock)):
             raise DataError(CACHE_ONLY_ERROR)
         if not (force or missing_only) and updated_today(cached.get("attemptedAt"), clock):
+            cached_error = redact(cached.get("error") or "")
             if valid:
-                return values, {**meta, "factorWarning": cached.get("error", "今日18:00后已尝试更新，使用有效因子缓存。")}
-            raise DataError(cached.get("error") or "今日18:00后已尝试更新复权因子，请使用有效本地缓存。")
+                return values, {**meta, "factorWarning": cached_error or "今日18:00后已尝试更新，使用有效因子缓存。"}
+            raise DataError(cached_error or "今日18:00后已尝试更新复权因子，请使用有效本地缓存。")
         stamp = clock.isoformat(timespec="seconds")
         payload = {**(cached if valid else {}), "source": "Tushare", "date": day, "attemptedAt": stamp}
         error = None
         try:
             result = fetcher(day)
-            if not isinstance(result, dict) or any(not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", code)
+            if not isinstance(result, dict) or not result:
+                raise DataError("Tushare 未返回该交易日的复权因子。")
+            if any(not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", code)
                     or type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for code, v in result.items()):
                 raise DataError("复权因子返回无效数值。")
             payload.update(fetchedAt=stamp, factors=result)
@@ -97,7 +98,8 @@ def fetch_day_factors(day, network_gate):
                 code, trade_date, value = row.get("ts_code"), str(row.get("trade_date")), row.get("adj_factor")
                 if (not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", code)
                         or trade_date != day.replace("-", "") or type(value) not in (int, float)
-                        or not math.isfinite(value) or value <= 0):
+                        or not math.isfinite(value) or value <= 0
+                        or (code in result and result[code] != float(value))):
                     raise DataError("Tushare 返回的复权因子格式无效。")
                 result[code] = float(value)
             if len(result) == before:
@@ -106,5 +108,7 @@ def fetch_day_factors(day, network_gate):
             if len(records) < 6000:
                 return result
         raise DataError("复权因子分页超出预期，请重试同步。")
+    except DataError:
+        raise
     except Exception as exc:
-        raise DataError("Tushare 复权同步失败：" + str(exc).replace(token, "[已隐藏]")[:180]) from None
+        raise DataError("Tushare 复权同步失败：" + redact(exc)[:180]) from None

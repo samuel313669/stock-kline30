@@ -83,6 +83,7 @@ class MarketStats(SnapshotReader):
         self.cache = OrderedDict()
         self.segment_cache = OrderedDict()
         self.rank_cache = OrderedDict()
+        self.matrix_index = OrderedDict()
         self.inflight = {}
 
     def _connect(self):
@@ -124,6 +125,7 @@ class MarketStats(SnapshotReader):
             self.cache.clear()
             self.segment_cache.clear()
             self.rank_cache.clear()
+            self.matrix_index.clear()
             self.job = {"id": uuid.uuid4().hex, "status": "running", "year": as_of.year,
                         "total": len(stocks), "processed": 0, "parsed": 0, "cached": 0,
                         "success": 0, "missing": 0, "empty": 0, "error": 0,
@@ -282,6 +284,35 @@ class MarketStats(SnapshotReader):
         return {**result, "ranking": result["ranking"][(page - 1) * size:page * size],
                 "page": page, "pageSize": size, "total": total}
 
+    def _slot_matrix(self, snapshot, start, end, scope, page_ranking):
+        if not page_ranking:
+            return []
+        rows = self._base(start, end, scope)
+        subset = tuple(sorted(scope)) if scope is not None and len(scope) <= 200 and len(scope) < len(snapshot["stocks"]) else None
+        index_key = (snapshot["version"], start, end, subset)
+        with self.lock:
+            cached = self.matrix_index.get(index_key)
+            if cached is not None and cached[0] is rows:
+                self.matrix_index.move_to_end(index_key)
+                by_key = cached[1]
+            else:
+                by_key = None
+        if by_key is None:
+            by_key = {}
+            for row in rows:
+                by_key.setdefault(row["key"], {})[row["slot"]] = finish(row)
+            with self.lock:
+                if self.snapshot_current(snapshot):
+                    self.matrix_index[index_key] = (rows, by_key)
+                    while len(self.matrix_index) > 4:
+                        self.matrix_index.popitem(last=False)
+        return [{
+            "key": row["key"],
+            "code": row["code"],
+            "name": row["name"],
+            "slots": {slot: by_key.get(row["key"], {}).get(slot) for slot in TIMES},
+        } for row in page_ranking]
+
     @staticmethod
     def _integer(payload, key, default, low, high):
         value = payload.get(key, default)
@@ -319,7 +350,10 @@ class MarketStats(SnapshotReader):
                     self.rank_cache.move_to_end(cache_key)
             if cached is not None:
                 logging.getLogger("kline30").info("ranking cache=hit version=%s", snapshot["version"])
-                return {**cached, "total": len(cached["ranking"])} if export else self._paginate(cached, page, page_size)
+                if export:
+                    return {**cached, "total": len(cached["ranking"])}
+                paged = self._paginate(cached, page, page_size)
+                return {**paged, "slotMatrix": self._slot_matrix(snapshot, start, end, scope, paged["ranking"])}
             summaries = {t: {"slot": t, "stocks": 0, "count": 0, "up": 0, "down": 0,
                              "returnSum": 0., "amplitudeSum": 0., "totalVolume": 0} for t in TIMES}
             ranking, participating = [], set()
@@ -370,7 +404,10 @@ class MarketStats(SnapshotReader):
                     self.rank_cache[cache_key] = result
                     while len(self.rank_cache) > 8:
                         self.rank_cache.popitem(last=False)
-            return {**result, "total": len(result["ranking"])} if export else self._paginate(result, page, page_size)
+            if export:
+                return {**result, "total": len(result["ranking"])}
+            paged = self._paginate(result, page, page_size)
+            return {**paged, "slotMatrix": self._slot_matrix(snapshot, start, end, scope, paged["ranking"])}
 
     def compare(self, payload):
         """Compare two inclusive ranges against one complete market snapshot.

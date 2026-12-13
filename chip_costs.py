@@ -81,7 +81,9 @@ class ChipCosts:
             dates = {row["date"] for row in rows}
             if adjustment == "qfq":
                 dates.add(anchor_date)
-            factors, factor_meta = self.provider.factors(stock["code"], year, dates, refresh)
+            factors, factor_meta = self.provider.factors(stock["code"], year, dates, refresh, as_of=as_of)
+            if any(day not in factors for day in dates):
+                raise DataError("本地复权因子缓存未覆盖筹码统计日期，请先更新复权因子或切换不复权。")
             anchor = factors[anchor_date] if adjustment == "qfq" else 1
             for row in rows:
                 for field in FIELDS:

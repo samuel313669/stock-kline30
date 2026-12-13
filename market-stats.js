@@ -1,6 +1,6 @@
 /* Market statistics are queried independently from the eight chart visibility switches. */
 "use strict";
-window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTML: esc, year, today }) => {
+window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBasket, isInBasket, escapeHTML: esc, year, today }) => {
   const times = ["10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"];
   const slotStarts = ["09:30", "10:00", "10:30", "11:00", "13:00", "13:30", "14:00", "14:30"];
   const state = { days: 0, start: null, end: null, scope: "all", slot: "10:00", sort: "upRate", order: "desc", search: "", minSamples: 0, page: 1 };
@@ -24,6 +24,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
   let segmentStorageAvailable = true;
   const periodView = window.periodStatsView;
   let rankingMode = "slot", periodRanking = null, periodSummaryGeneration = 0;
+  let displayMode = "matrix", matrixMetric = "avgReturn", selectedMatrixKey = null, selectedMatrixSlot = null;
   const periodSort = { sort: "periodReturn", order: "desc" };
   const overallFields = [["stocks", "参与股票（去重）"], ...fields.map(([key, label]) => [key, ["up", "down", "flat"].includes(key) ? label + "K线" : label])];
   const number = value => value.toLocaleString("zh-CN");
@@ -74,14 +75,40 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     <section id="stats-all-segments" aria-label="全部分段时段统计" hidden><div class="all-segments-heading"><h3 id="stats-all-segments-title"></h3><p class="section-note">各段按时间先后展示；点击时段或“查看本段排名”查看对应个股排名。[ / ] 切换上一段 / 下一段；1–8 切换排名时段。</p></div><div id="stats-all-segment-tables"></div></section>
     <div id="stats-results" hidden>
       <h3 id="stats-selected-range" class="selected-range-heading" hidden></h3>
+      <div id="stats-macro-kpis" class="stats-macro-kpis" aria-label="市场雷达核心指标"></div>
       <div id="stats-coverage" class="stats-coverage"></div>
       <section id="stats-summary-panel" class="panel"><div class="section-heading"><h3>8个时段 · 市场汇总</h3><p class="section-note">点击时段或按 1–8 查看对应排名</p></div>
         <div id="stats-rhythm" class="stats-rhythm" role="group" aria-label="八时段市场节奏"></div>
+        <details class="stats-summary-table-details"><summary>展开 8 时段明细汇总表</summary>
         <div class="table-scroll" tabindex="0" aria-label="时段汇总表，可横向滚动"><table class="market-table"><thead><tr><th scope="col">时段</th><th scope="col">参与股票</th>${fields.map(([, label]) => `<th scope="col">${label}</th>`).join("")}</tr></thead><tbody id="stats-summary"></tbody></table></div>
+        </details>
       </section>
       <section id="stats-ranking-panel" class="panel"><div class="section-heading"><div><h3 id="stats-ranking-title">10:00 · 个股排名</h3><p id="stats-ranking-note" class="section-note">点击股票打开图表；点击列名排序，同值按样本数、代码排序</p></div><span id="stats-ranking-count" class="badge"></span></div>
-        <div class="stats-rank-filters"><label>排名口径<select id="stats-ranking-mode"><option value="slot">30分钟时段</option><option value="period">整段表现</option></select></label><label>时段<select id="stats-slot">${times.map(t => `<option>${t}</option>`).join("")}</select></label><label class="stats-rank-search">排名内搜索<input id="stats-search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" autocomplete="off" aria-keyshortcuts="/"></label><label>最少样本数<input id="stats-minimum" type="number" value="0" min="0" max="100000" step="1"></label><span class="section-note">仅筛选排名，不改变上方汇总</span></div>
-        <div class="table-scroll" tabindex="0" aria-label="个股排名表，可横向滚动"><table class="market-table"><thead id="stats-ranking-head"></thead><tbody id="stats-ranking"></tbody></table></div>
+        <div class="stats-rank-filters"><div id="stats-display-toggle" class="stats-display-toggle" role="group" aria-label="排名展示方式"><button type="button" class="btn" data-stats-display="matrix" aria-pressed="true">热力矩阵</button><button type="button" class="btn" data-stats-display="table" aria-pressed="false">详细排名</button></div><label>排名口径<select id="stats-ranking-mode"><option value="slot">30分钟时段</option><option value="period">整段表现</option></select></label><label>时段<select id="stats-slot">${times.map(t => `<option>${t}</option>`).join("")}</select></label><label class="stats-rank-search">排名内搜索<input id="stats-search" type="search" placeholder="名称 / 代码 / 拼音 / 首字母" autocomplete="off" aria-keyshortcuts="/"></label><label>最少样本数<input id="stats-minimum" type="number" value="0" min="0" max="100000" step="1"></label><span class="section-note">仅筛选排名，不改变上方汇总</span></div>
+        <div id="stats-matrix-layout" class="stats-matrix-layout">
+          <section class="stats-matrix-card" aria-label="个股与时段表现矩阵">
+            <div class="stats-matrix-toolbar">
+              <div class="stats-matrix-metrics" role="group" aria-label="热力指标">
+                <button type="button" class="btn" data-matrix-metric="avgReturn" aria-pressed="true">平均涨跌</button>
+                <button type="button" class="btn" data-matrix-metric="upRate" aria-pressed="false">上涨占比</button>
+                <button type="button" class="btn" data-matrix-metric="avgAmplitude" aria-pressed="false">平均振幅</button>
+              </div>
+              <div class="stats-matrix-sort">
+                <label>排序<select id="stats-matrix-sort" aria-label="矩阵排序指标"><option value="upRate">上涨占比</option><option value="avgReturn">平均涨跌</option><option value="avgAmplitude">平均振幅</option><option value="count">样本数</option><option value="up">上涨</option><option value="down">下跌</option><option value="flat">平盘</option><option value="totalVolume">总成交量</option><option value="avgVolume">平均成交量</option><option value="key">股票代码</option><option value="name">名称</option></select></label>
+                <button id="stats-matrix-order" type="button" class="btn" aria-label="切换排序方向">降序 ↓</button>
+              </div>
+            </div>
+            <div class="table-scroll stats-matrix-scroll" tabindex="0" aria-label="个股×8时段表现矩阵，可横向滚动">
+              <table class="heat-matrix-table"><thead id="stats-matrix-head"></thead><tbody id="stats-matrix-body"></tbody></table>
+            </div>
+            <div class="stats-matrix-legend">
+              <span class="stats-legend-scale" id="stats-matrix-scale"></span>
+              <span class="section-note">点击单元格下钻明细 · 方向键导航 · Enter 打开个股K线</span>
+            </div>
+          </section>
+          <aside id="stats-matrix-detail" class="stats-matrix-detail" aria-label="时段下钻明细"></aside>
+        </div>
+        <div id="stats-ranking-table-wrap" class="table-scroll" tabindex="0" aria-label="个股排名表，可横向滚动" hidden><table class="market-table"><thead id="stats-ranking-head"></thead><tbody id="stats-ranking"></tbody></table></div>
         <div class="stats-pagination"><button id="stats-prev" type="button" class="btn">上一页</button><span id="stats-page"></span><button id="stats-next" type="button" class="btn">下一页</button></div>
       </section>
       <details id="stats-issues" class="panel stats-issues"><summary id="stats-issues-title">数据覆盖明细</summary><p id="stats-issues-note" class="section-note"></p><div class="table-scroll" tabindex="0" aria-label="数据覆盖明细，可横向滚动"><table><thead id="stats-issues-head"></thead><tbody id="stats-issues-rows"></tbody></table></div><div class="stats-pagination"><button id="stats-issues-prev" type="button" class="btn">上一页明细</button><span id="stats-issues-page"></span><button id="stats-issues-next" type="button" class="btn">下一页明细</button></div></details>
@@ -511,6 +538,17 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
       syncSummarySelection();
     }
     const c = result.coverage;
+    const validSlots = (result.summary || []).filter(row => Number.isFinite(row.avgReturn));
+    const bestSlot = validSlots.length ? validSlots.reduce((a, b) => b.avgReturn > a.avgReturn ? b : a) : null;
+    const worstSlot = validSlots.length ? validSlots.reduce((a, b) => b.avgReturn < a.avgReturn ? b : a) : null;
+    const totalVol = (result.summary || []).reduce((sum, row) => sum + (Number.isFinite(row.totalVolume) ? row.totalVolume : 0), 0);
+    const hasVol = (result.summary || []).some(row => Number.isFinite(row.totalVolume));
+    const phaseMap = { "10:00": "开盘", "10:30": "延续", "11:00": "上午", "11:30": "午前", "13:30": "午后", "14:00": "中段", "14:30": "尾段", "15:00": "收盘" };
+    el("macro-kpis").innerHTML = `
+      <div class="stats-kpi-card"><span>有效参与样本</span><strong class="mono">${number(c.participating)} <small>/ ${number(c.total)}</small></strong><small>缺文件 ${number(c.missing)} · 无有效样本 ${number(c.empty + c.noSamples)} · 错误 ${number(c.error)}</small></div>
+      <div class="stats-kpi-card"><span>全市场最强时段</span><strong class="mono ${bestSlot ? tone("avgReturn", bestSlot.avgReturn) : "flat"}">${bestSlot ? `${bestSlot.slot} ${phaseMap[bestSlot.slot] || ""} · ${format("avgReturn", bestSlot.avgReturn)}` : "—"}</strong><small>${bestSlot ? `上涨占比 ${format("upRate", bestSlot.upRate)} · 样本 ${number(bestSlot.count)} 根` : "暂无有效时段样本"}</small></div>
+      <div class="stats-kpi-card"><span>全市场最弱时段</span><strong class="mono ${worstSlot ? tone("avgReturn", worstSlot.avgReturn) : "flat"}">${worstSlot ? `${worstSlot.slot} ${phaseMap[worstSlot.slot] || ""} · ${format("avgReturn", worstSlot.avgReturn)}` : "—"}</strong><small>${worstSlot ? `上涨占比 ${format("upRate", worstSlot.upRate)} · 样本 ${number(worstSlot.count)} 根` : "暂无有效时段样本"}</small></div>
+      <div class="stats-kpi-card"><span>全天 8 时段总成交量</span><strong class="mono">${hasVol ? volume(totalVol) + "股" : "—"}</strong><small>${result.tradingDays} 个交易日 · 区间 ${esc(result.start)} — ${esc(result.end)}</small></div>`;
     el("coverage").innerHTML = `<div><span>本范围参与 / 总股票</span><strong>${number(c.participating)} <small>/ ${number(c.total)}</small></strong></div><div><span>成功 / 缺文件 / 无今年数据 / 错误</span><strong>${number(c.success)} / ${number(c.missing)} / ${number(c.empty)} / ${number(c.error)}</strong></div><div><span>所选日期无有效样本</span><strong>${number(c.noSamples)} <small>只</small></strong></div><div><span>各股行情截至日 · 最早 / 最晚</span><strong class="stats-asof">${c.earliestLastDate || "—"} / ${c.latestLastDate || "—"}</strong></div>`;
     const maxReturn = result.summary.reduce((max, row) => Math.max(max, Math.abs(row.avgReturn || 0)), 0);
     const rankingMaxReturn = result.ranking.reduce((max, row) => Math.max(max, Math.abs(row.avgReturn || 0)), 0);
@@ -532,7 +570,136 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     el("issues-title").textContent = `数据覆盖明细 · ${number(c.issues.length)} 只需要留意`;
     renderIssues();
     if (rankingMode === "period") renderPeriodRanking();
-    else el("ranking-note").textContent = "点击股票打开图表；点击列名排序，同值按样本数、代码排序";
+    else {
+      el("ranking-note").textContent = displayMode === "matrix"
+        ? `点击矩阵单元格查看右栏下钻明细；点击股票名称或按 Enter 打开个股图表；当前按 ${state.slot} 排名`
+        : "点击股票打开图表；点击列名排序，同值按样本数、代码排序";
+      syncRankingDisplay();
+    }
+  }
+  function matrixRows() {
+    if (Array.isArray(result?.slotMatrix)) return result.slotMatrix;
+    return (result?.ranking || []).map(row => ({
+      key: row.key, code: row.code, name: row.name,
+      slots: Object.fromEntries(times.map(t => [t, t === (result?.slot || state.slot) ? row : null]))
+    }));
+  }
+  function matrixHeatTone(cell, metric, scaleMax) {
+    const val = cell?.[metric];
+    if (val === null || !Number.isFinite(val)) return "heat-empty";
+    if (metric === "avgReturn") return heatTone(val, scaleMax);
+    if (metric === "upRate") return heatTone(val - 50, scaleMax);
+    const ratio = scaleMax > 0 ? val / scaleMax : 0;
+    return ratio >= 0.7 ? "heat-amp-3" : ratio >= 0.35 ? "heat-amp-2" : ratio > 0 ? "heat-amp-1" : "heat-flat";
+  }
+  function formatMatrixValue(cell, metric) {
+    const val = cell?.[metric];
+    if (val === null || !Number.isFinite(val)) return "—";
+    if (metric === "avgReturn") return (val > 0 ? "+" : "") + val.toFixed(2) + "%";
+    if (metric === "upRate") return val.toFixed(1) + "%";
+    return val.toFixed(2) + "%";
+  }
+  function syncRankingDisplay() {
+    const isPeriod = rankingMode === "period";
+    for (const button of el("display-toggle").querySelectorAll("[data-stats-display]")) {
+      button.disabled = isPeriod;
+      button.setAttribute("aria-pressed", String(!isPeriod && button.dataset.statsDisplay === displayMode));
+    }
+    el("matrix-layout").hidden = isPeriod || displayMode !== "matrix";
+    el("ranking-table-wrap").hidden = !isPeriod && displayMode === "matrix";
+    if (!isPeriod && displayMode === "matrix") renderMatrix();
+  }
+  function renderMatrix() {
+    const rows = matrixRows();
+    if (!rows.some(row => row.key === selectedMatrixKey)) selectedMatrixKey = rows[0]?.key || null;
+    if (!times.includes(selectedMatrixSlot)) selectedMatrixSlot = state.slot;
+    for (const button of el("matrix-layout").querySelectorAll("[data-matrix-metric]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.matrixMetric === matrixMetric));
+    }
+    el("matrix-sort").value = state.sort;
+    el("matrix-order").textContent = state.order === "asc" ? "升序 ↑" : "降序 ↓";
+    let scaleMax = 0;
+    for (const row of rows) for (const t of times) {
+      const val = row.slots?.[t]?.[matrixMetric];
+      if (val !== null && Number.isFinite(val)) {
+        scaleMax = Math.max(scaleMax, matrixMetric === "upRate" ? Math.abs(val - 50) : Math.abs(val));
+      }
+    }
+    el("matrix-scale").innerHTML = matrixMetric === "avgAmplitude"
+      ? `振幅较小 <span class="legend-ramp"><i class="heat-flat"></i><i class="heat-amp-1"></i><i class="heat-amp-2"></i><i class="heat-amp-3"></i></span> 振幅更大`
+      : `${matrixMetric === "upRate" ? "低于50%" : "跌幅更大"} <span class="legend-ramp"><i class="heat-down-3"></i><i class="heat-down-2"></i><i class="heat-down-1"></i></span> <span class="legend-ramp"><i class="heat-flat"></i></span> <span class="legend-ramp"><i class="heat-up-1"></i><i class="heat-up-2"></i><i class="heat-up-3"></i></span> ${matrixMetric === "upRate" ? "高于50%" : "涨幅更大"}`;
+    el("matrix-head").innerHTML = `<tr><th scope="col">股票</th>${times.map((t, idx) => `<th scope="col" class="${t === state.slot ? "is-active-col" : ""}"><button type="button" class="text-button" data-stats-slot="${t}" aria-pressed="${t === state.slot}" title="按 ${slotStarts[idx]}–${t} 时段排名"><strong>${t}</strong><small>${slotStarts[idx]}–${t}</small></button></th>`).join("")}</tr>`;
+    const offset = (result.page - 1) * result.pageSize;
+    el("matrix-body").innerHTML = rows.length ? rows.map((row, idx) => `<tr><th scope="row"><div class="matrix-stock-cell"><span class="matrix-rank">${offset + idx + 1}</span><button type="button" class="text-button matrix-stock-btn" data-stats-stock="${esc(row.key)}" aria-label="打开 ${esc(row.name)} 图表"><strong>${esc(row.name)}</strong><small>${esc(row.code)}</small></button></div></th>${times.map((t, slotIdx) => {
+      const cell = row.slots?.[t] || null;
+      const isSelected = row.key === selectedMatrixKey && t === selectedMatrixSlot;
+      const toneClass = matrixHeatTone(cell, matrixMetric, scaleMax);
+      const valText = formatMatrixValue(cell, matrixMetric);
+      const label = `${row.name} ${slotStarts[slotIdx]}–${t}，${cell ? `平均涨跌 ${format("avgReturn", cell.avgReturn)}，上涨占比 ${format("upRate", cell.upRate)}，平均振幅 ${format("avgAmplitude", cell.avgAmplitude)}，${cell.count} 根` : "无有效样本"}`;
+      return `<td class="${t === state.slot ? "is-active-col" : ""}"><button type="button" class="heat-cell ${toneClass}${isSelected ? " is-selected" : ""}" data-matrix-key="${esc(row.key)}" data-matrix-slot="${t}" aria-pressed="${isSelected}" aria-label="${esc(label)}">${valText}</button></td>`;
+    }).join("")}</tr>`).join("") : '<tr><td colspan="9" class="stats-empty">没有符合条件的有效样本，可调整日期、股票范围或最少样本数。</td></tr>';
+    renderMatrixDetail(rows);
+  }
+  function syncMatrixSelection() {
+    for (const btn of el("matrix-body").querySelectorAll("button[data-matrix-key][data-matrix-slot]")) {
+      const active = btn.dataset.matrixKey === selectedMatrixKey && btn.dataset.matrixSlot === selectedMatrixSlot;
+      btn.classList.toggle("is-selected", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    renderMatrixDetail();
+  }
+  function renderMatrixDetail(rows = matrixRows()) {
+    const detail = el("matrix-detail");
+    const row = rows.find(item => item.key === selectedMatrixKey) || rows[0] || null;
+    if (!row) {
+      detail.innerHTML = `<div class="matrix-detail-empty"><h3>时段下钻明细</h3><p class="section-note">当前筛选条件下暂无个股样本，可调整日期、股票范围或最少样本数。</p></div>`;
+      return;
+    }
+    const slot = times.includes(selectedMatrixSlot) ? selectedMatrixSlot : state.slot;
+    const slotIdx = times.indexOf(slot);
+    const cell = row.slots?.[slot] || null;
+    const marketSlot = result.summary?.find(s => s.slot === slot) || null;
+    const excess = cell?.avgReturn != null && marketSlot?.avgReturn != null ? cell.avgReturn - marketSlot.avgReturn : null;
+    const peers = rows
+      .map(item => ({ key: item.key, name: item.name, code: item.code, cell: item.slots?.[slot] || null }))
+      .filter(item => item.cell && item.cell.avgReturn !== null && Number.isFinite(item.cell.avgReturn))
+      .sort((a, b) => b.cell.avgReturn - a.cell.avgReturn || a.key.localeCompare(b.key))
+      .slice(0, 5);
+    const miniMax = times.reduce((max, t) => Math.max(max, Math.abs(row.slots?.[t]?.avgReturn || 0)), 0);
+    const inBasket = Boolean(isInBasket?.(row.key));
+    detail.innerHTML = `
+      <div class="matrix-detail-head">
+        <div>
+          <h3>${esc(row.name)}</h3>
+          <p class="matrix-detail-sub">${esc(row.code)} · ${slotStarts[slotIdx]}–${slot} · ${result.tradingDays} 个交易日</p>
+        </div>
+        <div class="matrix-detail-actions">
+          ${onAddBasket ? `<button type="button" class="btn matrix-basket-btn${inBasket ? " is-in-basket" : ""}" data-matrix-basket="${esc(row.key)}" aria-pressed="${inBasket}">${inBasket ? "✓ 在篮子" : "+ 篮子"}</button>` : ""}
+          <button type="button" class="btn primary" data-stats-stock="${esc(row.key)}">打开精研 ›</button>
+        </div>
+      </div>
+      <div class="matrix-detail-hero">
+        <span>时段平均涨跌</span>
+        <strong class="${cell ? tone("avgReturn", cell.avgReturn) : "flat"}">${cell ? format("avgReturn", cell.avgReturn) : "—"}</strong>
+        <small>${cell ? `等权 · ${number(cell.count)} 个有效样本 · 涨 ${number(cell.up)} / 跌 ${number(cell.down)} / 平 ${number(cell.flat)}` : "该时段暂无有效样本"}</small>
+      </div>
+      <div class="matrix-detail-stats">
+        <div><span>上涨占比</span><b class="${cell?.upRate != null ? (cell.upRate > 50 ? "up" : cell.upRate < 50 ? "down" : "") : "flat"}">${cell ? format("upRate", cell.upRate) : "—"}</b></div>
+        <div><span>平均振幅</span><b>${cell ? format("avgAmplitude", cell.avgAmplitude) : "—"}</b></div>
+        <div><span>总成交量</span><b>${cell ? format("totalVolume", cell.totalVolume) : "—"}</b></div>
+        <div><span>相对市场超额</span><b class="${excess === null ? "flat" : excess > 0 ? "up" : excess < 0 ? "down" : ""}">${excess === null ? "—" : (excess > 0 ? "+" : "") + excess.toFixed(2) + " 百分点"}</b></div>
+      </div>
+      <div class="matrix-detail-profile">
+        <div class="matrix-detail-section-title"><span>全天 8 时段表现</span><small>${esc(row.name)}</small></div>
+        <div class="matrix-mini-grid">${times.map((t, i) => {
+          const item = row.slots?.[t] || null;
+          return `<button type="button" class="matrix-mini-cell ${matrixHeatTone(item, "avgReturn", miniMax)}${t === slot ? " is-selected" : ""}" data-matrix-key="${esc(row.key)}" data-matrix-slot="${t}" aria-pressed="${t === slot}" title="${slotStarts[i]}–${t}"><span>${t}</span><b>${formatMatrixValue(item, "avgReturn")}</b></button>`;
+        }).join("")}</div>
+      </div>
+      <div class="matrix-detail-peers">
+        <div class="matrix-detail-section-title"><span>本页同时段前 5</span><small>${slot}</small></div>
+        ${peers.length ? `<div class="matrix-peer-list">${peers.map((peer, i) => `<button type="button" class="matrix-peer-row${peer.key === row.key ? " is-current" : ""}" data-matrix-key="${esc(peer.key)}" data-matrix-slot="${slot}"><i>${String(i + 1).padStart(2, "0")}</i><span>${esc(peer.name)}</span><b class="${tone("avgReturn", peer.cell.avgReturn)}">${format("avgReturn", peer.cell.avgReturn)}</b></button>`).join("")}</div>` : '<p class="section-note">本页该时段暂无有效样本。</p>'}
+      </div>`;
   }
   function renderPeriodRanking() {
     exportButton.disabled = !periodRanking;
@@ -548,6 +715,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     el("prev").disabled = !data || data.page === 1;
     el("next").disabled = !data || data.page >= pages;
     el("coverage").innerHTML = data ? periodView.cards(data.summary, periodView.summaryFields) : '<p class="section-note">整段覆盖情况正在准备…</p>';
+    syncRankingDisplay();
     renderIssues();
   }
   function renderIssues() {
@@ -627,7 +795,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
       await checkJob(job.id);
     } catch (error) { failBuild(error); }
   }
-  const chooseSlot = slot => { rankingMode = "slot"; state.slot = slot; state.page = 1; schedule(); };
+  const chooseSlot = slot => { rankingMode = "slot"; state.slot = slot; selectedMatrixSlot = slot; state.page = 1; schedule(); };
   root.addEventListener("click", event => {
     const segment = event.target.closest("[data-segment-id], [data-summary-segment]");
     if (segment && !segmentDirty && !building && !segmentLoading) {
@@ -640,7 +808,32 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
       schedule();
       return;
     }
-    if (root.classList.contains("stats-pending") && event.target.closest(".table-scroll")) return;
+    if (root.classList.contains("stats-pending") && event.target.closest(".table-scroll, #stats-matrix-layout")) return;
+    const displayBtn = event.target.closest("[data-stats-display]");
+    if (displayBtn && !displayBtn.disabled) {
+      displayMode = displayBtn.dataset.statsDisplay;
+      render();
+      return;
+    }
+    const metricBtn = event.target.closest("[data-matrix-metric]");
+    if (metricBtn) {
+      matrixMetric = metricBtn.dataset.matrixMetric;
+      renderMatrix();
+      return;
+    }
+    const matrixBasket = event.target.closest("[data-matrix-basket]");
+    if (matrixBasket) {
+      onAddBasket?.(matrixBasket.dataset.matrixBasket);
+      renderMatrixDetail();
+      return;
+    }
+    const matrixCell = event.target.closest("[data-matrix-key][data-matrix-slot]");
+    if (matrixCell) {
+      selectedMatrixKey = matrixCell.dataset.matrixKey;
+      selectedMatrixSlot = matrixCell.dataset.matrixSlot;
+      syncMatrixSelection();
+      return;
+    }
     const slot = event.target.closest("[data-stats-slot]");
     if (slot) chooseSlot(slot.dataset.statsSlot);
     const sort = event.target.closest("[data-stats-sort]");
@@ -707,6 +900,31 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
   }
   for (const key of ["start", "end"]) el(key).addEventListener("input", () => { if (segmented()) dirtySegments(); });
   el("generate").addEventListener("click", () => generateSegments());
+  el("matrix-body").addEventListener("keydown", event => {
+    const btn = event.target.closest("button[data-matrix-key][data-matrix-slot]");
+    if (!btn) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      openStock(btn.dataset.matrixKey);
+      return;
+    }
+    const deltas = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+    const delta = deltas[event.key];
+    if (!delta) return;
+    const rows = matrixRows();
+    const rowIdx = rows.findIndex(r => r.key === btn.dataset.matrixKey);
+    const colIdx = times.indexOf(btn.dataset.matrixSlot);
+    if (rowIdx < 0 || colIdx < 0) return;
+    const nextRow = Math.max(0, Math.min(rows.length - 1, rowIdx + delta[0]));
+    const nextCol = Math.max(0, Math.min(times.length - 1, colIdx + delta[1]));
+    event.preventDefault();
+    selectedMatrixKey = rows[nextRow].key;
+    selectedMatrixSlot = times[nextCol];
+    syncMatrixSelection();
+    [...el("matrix-body").querySelectorAll("button[data-matrix-key][data-matrix-slot]")].find(item => item.dataset.matrixKey === selectedMatrixKey && item.dataset.matrixSlot === selectedMatrixSlot)?.focus({ preventScroll: false });
+  });
+  el("matrix-sort").addEventListener("change", () => { state.sort = el("matrix-sort").value; state.page = 1; schedule(); });
+  el("matrix-order").addEventListener("click", () => { state.order = state.order === "desc" ? "asc" : "desc"; state.page = 1; schedule(); });
   el("slot").addEventListener("change", () => chooseSlot(el("slot").value));
   el("ranking-mode").addEventListener("change", () => { rankingMode = el("ranking-mode").value; state.page = 1; schedule(); });
   el("search").addEventListener("input", () => { state.search = el("search").value; state.page = 1; schedule(250); });
@@ -720,8 +938,8 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     state.page = 1;
     schedule(250);
   });
-  el("prev").addEventListener("click", () => { state.page--; schedule(); });
-  el("next").addEventListener("click", () => { state.page++; schedule(); });
+  el("prev").addEventListener("click", () => { if (state.page <= 1) return; state.page = Math.max(1, state.page - 1); el("prev").disabled = true; schedule(); });
+  el("next").addEventListener("click", () => { state.page++; el("next").disabled = true; schedule(); });
   el("issues-prev").addEventListener("click", () => { issuesPage--; renderIssues(); });
   el("issues-next").addEventListener("click", () => { issuesPage++; renderIssues(); });
   function captureState(requireApplied = false) {
@@ -733,11 +951,13 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     if (Object.values(thresholds).some(value => !Number.isFinite(value.value) || value.value < 0)) throw new Error("请填写有效分段阈值。");
     return { state: { ...state }, preset: el("days").value, boardId: selectedBoardId, segmentMode: segmented(), thresholds,
       selectedRange: selectedSegment ? { start: selectedSegment.start, end: selectedSegment.end } : null,
-      rankingMode, periodSort: { ...periodSort }, searchSettings: parameterSearch.getSettings(), comparison: comparison.captureState(requireApplied) };
+      rankingMode, displayMode, matrixMetric, periodSort: { ...periodSort }, searchSettings: parameterSearch.getSettings(), comparison: comparison.captureState(requireApplied) };
   }
   async function validateState(saved, { checkCatalog = true, requireEnabledConditions = true } = {}) {
     if (!saved || !saved.state || ![0,20,60,120].includes(saved.state.days) || !["all", "list"].includes(saved.state.scope)
       || !times.includes(saved.state.slot) || !["slot", "period"].includes(saved.rankingMode)
+      || (saved.displayMode !== undefined && !["matrix", "table"].includes(saved.displayMode))
+      || (saved.matrixMetric !== undefined && !["avgReturn", "upRate", "avgAmplitude"].includes(saved.matrixMetric))
       || !["asc", "desc"].includes(saved.state.order) || ![...fields.map(([key]) => key), "key", "name"].includes(saved.state.sort)
       || typeof saved.state.search !== "string" || saved.state.search.length > 200
       || !Number.isInteger(saved.state.minSamples) || saved.state.minSamples < 0 || saved.state.minSamples > 100000) throw new Error("方案统计设置无效。");
@@ -745,7 +965,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
     if (!['0','20','60','120','custom'].includes(saved.preset) || (saved.preset === "custom" && (!validDate(saved.state.start) || !validDate(saved.state.end) || saved.state.start > saved.state.end))) throw new Error("方案日期无效或不属于当前年份。");
     if (!saved.thresholds || Object.keys(thresholdDefaults).some(key => typeof saved.thresholds[key]?.value !== "number" || !Number.isFinite(saved.thresholds[key].value) || saved.thresholds[key].value < 0 || typeof saved.thresholds[key].enabled !== "boolean") || typeof saved.segmentMode !== "boolean") throw new Error("方案阈值设置无效。");
     if (requireEnabledConditions && saved.segmentMode && !Object.values(saved.thresholds).some(value => value.enabled)) throw new Error("方案至少需要启用一个分段条件。");
-    if (!saved.periodSort || !["asc", "desc"].includes(saved.periodSort.order) || !periodView.rankingFields.some(([key]) => key === saved.periodSort.sort)) throw new Error("方案整段排序无效。");
+    if (!saved.periodSort || !["asc", "desc"].includes(saved.periodSort.order) || ![...periodView.rankingFields.map(([key]) => key), "key", "name"].includes(saved.periodSort.sort)) throw new Error("方案整段排序无效。");
     const searchSettings = saved.searchSettings;
     if (!searchSettings || !["none", "holdout70"].includes(searchSettings.validation) || ![1,3,6,10].includes(searchSettings.horizon)
       || !Number.isInteger(searchSettings.minSamples) || searchSettings.minSamples < 1 || searchSettings.minSamples > 366) throw new Error("方案参数搜索设置无效。");
@@ -768,7 +988,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
   async function restoreState(saved, { activate = true } = {}) {
     invalidate(); dirtySegments(); comparison.setReady(false);
     Object.assign(state, saved.state, { page: 1 });
-    rankingMode = saved.rankingMode; Object.assign(periodSort, saved.periodSort);
+    rankingMode = saved.rankingMode; displayMode = saved.displayMode || "matrix"; matrixMetric = saved.matrixMetric || "avgReturn"; Object.assign(periodSort, saved.periodSort);
     el("days").value = saved.preset; el("scope").value = state.scope;
     el("start").value = state.start || year + "-01-01"; el("end").value = state.end || today;
     for (const name of ["start", "end", "apply"]) el(name).disabled = saved.preset !== "custom";
@@ -877,6 +1097,21 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, escapeHTM
         return true;
       }
       return false;
+    },
+    setRadarPane(pane = "matrix", { userAction = false } = {}) {
+      root.dataset.radarPane = pane;
+      if (!userAction) return;
+      if (pane === "segments") {
+        el("segment-mode").checked = true;
+        el("segment-controls").hidden = false;
+        if (!boardsLoaded) void loadBoards();
+      } else if (pane === "matrix" && (!segmentData || segmentDirty)) {
+        el("segment-mode").checked = false;
+        el("segment-controls").hidden = true;
+      }
+    },
+    syncBasket() {
+      if (result && displayMode === "matrix") renderMatrixDetail();
     },
     exitEditor: target => comparison.exitEditor(target)
   };

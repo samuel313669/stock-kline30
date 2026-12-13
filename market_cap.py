@@ -71,10 +71,13 @@ class MarketCaps:
 
     @staticmethod
     def _signature(path):
-        if not path.is_file():
+        try:
+            if not path.is_file():
+                return None
+            stat = path.stat()
+            return stat.st_mtime_ns, stat.st_size
+        except FileNotFoundError:
             return None
-        stat = path.stat()
-        return stat.st_mtime_ns, stat.st_size
 
     def _load_shares(self, refresh):
         path = self.home / "T0002/hq_cache/base.dbf"

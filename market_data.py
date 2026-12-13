@@ -178,7 +178,7 @@ class MarketData:
         self.chip_store = ChipCosts(self)
         self._catalog = None
         self._catalog_signature = None
-        self._catalog_lock = threading.Lock()
+        self._catalog_lock = threading.RLock()
         self._factor_lock = threading.Lock()
         self._factor_locks = {}
         self.network_gate = NetworkGate()
@@ -215,10 +215,19 @@ class MarketData:
 
     def groups(self):
         from stock_groups import group_paths, load_groups
-        catalog = self.catalog()
+        with self._catalog_lock:
+            catalog = self.catalog()
+            catalog_signature = self._catalog_signature
         with self._groups_lock:
             paths = group_paths(self.home)
-            signature = (self._catalog_signature, [(str(p), p.stat().st_mtime_ns, p.stat().st_size) if p.is_file() else (str(p), None, None) for p in paths])
+            path_signatures = []
+            for p in paths:
+                try:
+                    stat = p.stat() if p.is_file() else None
+                except FileNotFoundError:
+                    stat = None
+                path_signatures.append((str(p), stat.st_mtime_ns, stat.st_size) if stat else (str(p), None, None))
+            signature = (catalog_signature, path_signatures)
             if signature != self._groups_signature:
                 self._groups = load_groups(self.home, catalog["stocks"])
                 self._groups_signature = signature
@@ -235,8 +244,8 @@ class MarketData:
             lock.acquire()
         try:
             clock = local_time(as_of or now())
-            if not self.allow_factor_network:
-                cache_only = True
+            offline = not self.allow_factor_network
+            if offline:
                 force = False
             missing_only = missing_only and not force
             fill_missing = fill_missing or missing_only
@@ -266,6 +275,13 @@ class MarketData:
                 if missing_dates:
                     meta["factorMissing"] = sorted(missing_dates)
                 return factors, meta
+            if offline:
+                if valid:
+                    return factors, {"factorFetchedAt": cached.get("fetchedAt"), "factorCache": True,
+                                     "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
+                sample = "、".join(sorted(missing_dates)[:3])
+                detail = f"（{code} 缺少 {len(missing_dates)} 个交易日：{sample}{'等' if len(missing_dates) > 3 else ''}）" if missing_dates else ""
+                raise DataError(f"本地复权因子缓存未覆盖全部行情日期{detail}，请先运行 03-refresh-factors.bat 刷新或切换不复权查看。")
             # Old files used fetchedAt for the evening update. Backfills have
             # their own timestamps and must not consume that daily update.
             evening_stamp = cached.get("eveningFetchedAt", cached.get("fetchedAt"))
@@ -345,9 +361,21 @@ class MarketData:
                                         + ("等" if len(missing) > 3 else "") + "）；可切换不复权查看。")
                     # Filling gaps must not replace already valid cached values.
                     # Evening updates retain their existing replacement behavior.
-                    factors = {**factors, **{day: value for day, value in downloaded.items()
-                                            if not backfill or day in missing_dates}}
+                    added_days = {day: value for day, value in downloaded.items()
+                                  if not backfill or day in missing_dates}
+                    prior_factors = bool(factors)
+                    factors = {**factors, **added_days}
                     stamp = local_time(as_of or now()).isoformat(timespec="seconds")
+                    if backfill and prior_factors:
+                        if "baseFetchedAt" not in payload and isinstance(cached.get("fetchedAt"), str):
+                            payload["baseFetchedAt"] = cached.get("eveningFetchedAt") or cached["fetchedAt"]
+                        date_stamps = dict(payload.get("dateFetchedAt")) if isinstance(payload.get("dateFetchedAt"), dict) else {}
+                        for day in added_days:
+                            date_stamps[day] = stamp
+                        payload["dateFetchedAt"] = date_stamps
+                    else:
+                        payload.pop("baseFetchedAt", None)
+                        payload.pop("dateFetchedAt", None)
                     payload.update(fetchedAt=stamp, fetchedDate=stamp[:10], factors=factors)
                     payload.pop("backfillFailedAt", None)
                     payload.pop("backfillError", None)
@@ -383,12 +411,12 @@ class MarketData:
 
     def chip_costs(self, key, year=None, adjustment="qfq", refresh=False, anchor_date=None, source="local", lookback=120):
         as_of = now()
-        return self.chip_store.load(key, year or as_of.year, adjustment, anchor_date, refresh, as_of, source, lookback)
+        return self.chip_store.load(key, as_of.year if year is None else year, adjustment, anchor_date, refresh, as_of, source, lookback)
 
     def daily_returns(self, key, year=None, adjustment="qfq", refresh=False, history_days=None, *, all_history=False):
         from board_indices import parse_daily
         as_of = now()
-        year = year or as_of.year
+        year = as_of.year if year is None else year
         if year != as_of.year or adjustment not in ADJUSTMENTS:
             raise DataError("请选择今年的行情及有效复权方式。")
         if all_history and history_days is not None:
@@ -408,12 +436,17 @@ class MarketData:
             raise DataError("缺少通达信个股日线，请下载日线后重试。") from None
         except DataError as exc:
             raise DataError(str(exc).replace("指数日线", "个股日线").replace("该指数", "该股票")) from None
+        if not all_history and history_days is None and rows and rows[-1]["date"] < f"{year}-01-01":
+            rows = []
         meta = {"source": "通达信个股日线", "year": year, "adjustment": ADJUSTMENTS[adjustment],
                 "cutoff": cutoff.isoformat(), "dataEnd": rows[-1]["date"] if rows else None,
                 "localUpdatedAt": dt.datetime.fromtimestamp(stat.st_mtime, TZ).isoformat(timespec="seconds")}
         factors = {}
         if rows and adjustment != "none":
-            factors, details = self.factors(stock["code"], year, {r["date"] for r in rows}, refresh)
+            required = {r["date"] for r in rows}
+            factors, details = self.factors(stock["code"], year, required, refresh)
+            if any(day not in factors for day in required):
+                raise DataError("本地复权因子缓存未覆盖日线收益日期，请先更新复权因子或切换不复权。")
             meta.update(details)
         result = []
         for i, row in enumerate(rows):
@@ -673,7 +706,7 @@ class MarketData:
                 "signalContext": context, "meta": meta}
 
     def stock(self, key, year=None, adjustment="qfq", refresh=False, period="30", *, fill_missing=False, history_days=None):
-        year = year or now().year
+        year = now().year if year is None else year
         if year != now().year:
             raise DataError("当前仅提供今年的行情。")
         if adjustment not in ADJUSTMENTS:

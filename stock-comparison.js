@@ -165,7 +165,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   getChartWindow = () => null, onChartWindowChange, getMarkers = () => [], getMarkerShape, getFilterRange = () => null,
   getControls = () => ({}), onPeriodChange, onPresetChange, onRefreshReference, informationRoot, getStockInformation,
   onInformationChange, onEventMarker, baselineStatsStore,
-  onOpenMarkers, onOpenInformation, onOpenNavigation, onMarkerToggle, onRankingChange, sortRoot, initialKey = null,
+  onOpenMarkers, onOpenInformation, onOpenNavigation, onMarkerToggle, onRankingChange, onImportBasket, getBasketCount = () => 0, sortRoot, initialKey = null,
   initialBaselineDate = "", onBaselineChange, initialPlotHeight = null, onPlotHeightChange, initialSelectionCleared = false,
   initialComparisonStats, onComparisonStatsChange, initialComparisonCurve, onComparisonCurveChange }) => {
   const validCurve = value => value && ["cumulative", "rolling"].includes(value.mode)
@@ -195,7 +195,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     if (!/^\d{6}$/.test(key)) for (const char of String(key)) seed = (Math.imul(seed, 31) + char.charCodeAt(0)) >>> 0;
     return `hsl(${seed * 137.508 % 360} 65% 65%)`;
   };
-  const kind = stock => String(stock?.key).startsWith("index-") ? stock.category === "概念" ? "概念指数" : ["主要指数", "沪市指数", "深市指数", "北证指数"].includes(stock.category) ? "大盘指数" : "行业指数" : "股票";
+  const kind = stock => String(stock?.key).startsWith("index-") ? stock.category === "自定义" ? "自定义指数" : stock.category === "概念" ? "概念指数" : ["主要指数", "沪市指数", "深市指数", "北证指数"].includes(stock.category) ? "大盘指数" : "行业指数" : "股票";
   const returnRanges = { days6to10: "6—10日", days11to20: "11—20日", recent3: "最近3日", recent6: "最近6日", recent10: "最近10日", recent20: "最近20日" };
   const forwardRanges = { future1: "未来1日", future3: "未来3日", future5: "未来5日", future10: "未来10日", future20: "未来20日" };
   const dailyRanges = { ...returnRanges, ...forwardRanges };
@@ -205,6 +205,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     <div class="range-toolbar comparison-range-toolbar" role="group" aria-label="股票对比周期和时间范围"><div class="comparison-period-options" role="group" aria-label="股票对比周期" data-comparison-periods></div><div class="comparison-range-presets" role="group" aria-label="股票对比时间范围" data-comparison-presets></div><label class="comparison-baseline-control">0轴日期 <input type="date" data-comparison-baseline-date aria-label="0轴日期"></label><button type="button" class="btn" data-comparison-baseline-clear>跟随窗口起点</button><button type="button" class="btn" data-comparison-baseline-locate>定位0轴</button><strong class="window-range" data-comparison-dates></strong></div>
   <section class="panel comparison-panel">
     <div class="section-heading comparison-chart-heading"><h3>累计涨跌幅对比</h3><p class="section-note" data-comparison-status role="status" aria-live="polite"></p><div class="comparison-chart-actions"><button type="button" class="btn" data-comparison-list aria-controls="stock-navigation">股票列表</button><button type="button" class="btn" data-comparison-add aria-haspopup="dialog" aria-controls="comparison-add-dialog">添加对比</button><button type="button" class="btn" data-comparison-marker-toggle="indices" aria-pressed="false">指数竖线</button><button type="button" class="btn" data-comparison-marker-toggle="industries" aria-pressed="false">行业竖线</button><button type="button" class="btn" data-comparison-marker-toggle="statistics" aria-pressed="false">统计标记</button><button type="button" class="btn" data-comparison-legend-toggle aria-expanded="true">图例</button><button type="button" class="btn" data-comparison-coverage>覆盖明细</button><button type="button" class="btn" data-comparison-information>图表信息</button><button type="button" class="btn" data-comparison-clear-selection aria-label="取消当前选中股票或指数" disabled>取消选中</button></div></div>
+    <div class="comparison-v3-ribbon" data-comparison-v3-ribbon><div class="comparison-v3-ribbon-group"><span class="badge cyan">过滤与篮子联动</span><span class="section-note" data-comparison-v3-filter-summary>过滤条件：未启用</span></div><div class="comparison-v3-ribbon-actions"><button type="button" class="btn" data-comparison-open-filter>设置固定日期过滤</button><button type="button" class="btn" data-comparison-import-basket disabled>+ 导入标的篮子</button></div></div>
     <div class="comparison-color-controls" data-comparison-color-controls>
       <div class="comparison-color-options" role="group" aria-label="配色依据"><span>配色依据</span><button type="button" class="btn" data-comparison-color-basis="marketCap">总市值</button><button type="button" class="btn" data-comparison-color-basis="interval">0轴区间</button></div>
       <label title="按当前可见窗口的指标从小到大绘制，缺失指标先画，选中曲线置顶；不改变列表排名">绘制顺序 <select data-comparison-draw-order aria-label="绘制顺序">${Object.entries(drawMetricLabels).map(([key, label]) => `<option value="${key}">${label}</option>`).join("")}</select><span class="section-note">小 → 大</span></label>
@@ -285,7 +286,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
   let geometry = null, extent = [0, 0];
   let drag = null, timeAxisDrag = null, suppressClick = false, markers = [], markerFrame = null;
   let zoom = null, zoomTimer = null, touchBlocked = false;
-  let controlsKey = "", stale = false, cursorPinned = false, informationController = null, informationData = null, informationKey = null, informationPending = null, informationError = "", informationRefresh = false;
+  let controlsKey = "", stale = false, cursorPinned = false, informationController = null, informationData = null, informationKey = null, informationPending = null, informationError = "", informationRefresh = false, baselineRefresh = false;
+  const refreshedInfoKeys = new Set();
   let queuedSignature = null, refreshGeneration = 0;
   const markerDetails = new Map();
   const curves = new Map(), issues = new Map();
@@ -1009,10 +1011,12 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     const token = generation, captured = context;
     try {
       const cacheKey = JSON.stringify([key, captured.period, captured.adjust, captured.baselineDate, captured.cycleContext]);
-      const data = !informationRefresh && infoCache.has(cacheKey) ? infoCache.get(cacheKey) : await getStockInformation(key, captured, { signal: abort.signal, refresh: informationRefresh });
+      const shouldRefresh = informationRefresh && !refreshedInfoKeys.has(cacheKey);
+      const data = !shouldRefresh && infoCache.has(cacheKey) ? infoCache.get(cacheKey) : await getStockInformation(key, captured, { signal: abort.signal, refresh: shouldRefresh });
       if (!active || token !== generation || key !== highlighted || abort.signal.aborted) return;
       if (!data || data.key !== key || !Array.isArray(data.bars) || data.meta?.period && data.meta.period !== captured.period) throw new Error("所选股票行情信息不匹配。");
       informationData = { ...data, byAt: informationSnapshots(data, captured) }; informationKey = key;
+      if (shouldRefresh) refreshedInfoKeys.add(cacheKey);
       if (data.meta?.synthetic) memberCoverage.innerHTML = `<summary>行业指数覆盖详情 · ${data.meta.memberTotal}只</summary><p class="section-note">基准日期 ${esc(data.meta.baselineDate)} · ${esc(data.meta.industryLevel)} · ${esc(data.meta.notice)}</p><div class="table-scroll"><table class="market-table"><thead><tr><th>交易日</th><th>有效 / 缺失</th><th>缺失原因</th></tr></thead><tbody>${(data.coverage || []).map(day => `<tr><td>${esc(day.date)}</td><td>${day.eligible} / ${day.missing}</td><td>${esc(day.issues.map(issue => issue.name + "：" + issue.reason).join("；") || "完整")}</td></tr>`).join("")}</tbody></table></div>`;
       infoCache.set(cacheKey, data); if (infoCache.size > 8) infoCache.delete(infoCache.keys().next().value);
     } catch (error) {
@@ -1035,11 +1039,13 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     intervalColors.sync({ active, stale: stale || filtering, stocks: scope, reference: context?.stockKey,
       inputDate: baselineDate, anchorDate: (baselineDate ? resolvedBaseline.at : context?.timeline?.[0])?.slice(0, 10) || "",
       error: resolvedBaseline.error, adjust: context?.adjust || getControls().adjust, syntheticBaseline: context?.baselineDate });
+    const shouldRefreshBaseline = baselineRefresh && active && !stale && !filtering;
     baselineStatistics.sync({ active, stale: stale || filtering, baselineDate, anchorDate: resolvedBaseline.at?.slice(0, 10) || "",
       currentStock: (stale || filtering ? getScope().stocks : scope).find(stock => stock.key === highlighted),
       cursor: cursorIndex === null ? null : { at: context?.timeline?.[cursorIndex], pinned: cursorPinned },
       error: resolvedBaseline.error, stocks: stale || filtering ? getScope().stocks : scope, scopeLabel, reference: context?.stockKey,
-      adjust: context?.adjust || getControls().adjust, syntheticBaseline: context?.baselineDate, refresh: informationRefresh });
+      adjust: context?.adjust || getControls().adjust, syntheticBaseline: context?.baselineDate, refresh: shouldRefreshBaseline });
+    if (shouldRefreshBaseline) baselineRefresh = false;
     if (!active || !informationRoot) return;
     memberCoverage.hidden = stale || informationKey !== highlighted || !informationData?.meta?.synthetic;
     const fullscreenPanel = ownerDocument.fullscreenElement === root.querySelector(".comparison-panel") ? ownerDocument.fullscreenElement : null;
@@ -1070,7 +1076,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     info("status").textContent = stale ? "行情窗口正在更新，请等待新的股票信息。" : informationError ? "所选股票行情信息加载失败：" + informationError
       : !context?.timeline?.length ? "当前窗口没有可见的已收盘K线。" : stock ? (issues.get(highlighted) || (pending ? "正在加载对比数据…" : "所选" + kind(stock) + "行情")) : "点击左侧对象查看信息。";
     const at = stale ? null : cursorIndex === null ? rolling() ? context?.timeline?.at(-1) : curve?.lastAt || context?.timeline?.at(-1) : context?.timeline?.[cursorIndex];
-    const value = stale ? null : rolling() ? windowReturn(highlighted) : cursorIndex === null ? curve?.lastPct ?? null : exactKey === highlighted ? pointValue(exact, cursorIndex) : null;
+    const value = stale ? null : rolling() ? (curve?.sampled && cursorIndex !== null && exactKey === highlighted ? pointValue(exact, cursorIndex) : windowReturn(highlighted)) : cursorIndex === null ? curve?.lastPct ?? null : exactKey === highlighted ? pointValue(exact, cursorIndex) : null;
     info("at").textContent = at ? at + (cursorPinned ? " · 已固定" : "") : "—";
     info("value").textContent = stale ? "正在更新…" : value === null ? cursorIndex !== null && exactKey === highlighted ? "该时点无行情" : curve && cursorIndex !== null ? focusError || "精确数据加载中…" : "—" : signed(value);
     info("value").className = value > 0 ? "up" : value < 0 ? "down" : "flat";
@@ -1144,7 +1150,8 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     cancel(); signature = nextKey; context = next; roundingPoints = roundingTimeline(context); scope = [...nextScope.stocks]; scopeLabel = nextScope.label; syncScopeMetadata();
     root.dataset.empty = "false";
     if (refresh) infoCache.clear();
-    stale = false; informationRefresh = refresh;
+    refreshedInfoKeys.clear();
+    stale = false; informationRefresh = refresh; baselineRefresh = refresh;
     cursorIndex = null; cursorPinned = false;
     loadRecent(refresh);
     curves.clear(); issues.clear(); marketCaps.clear(); rebuildColors(); processed = 0; page = 0; extent = [0, 0]; geometry = null;
@@ -1449,8 +1456,23 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     while (low < high) { const middle = (low + high) >> 1; if ((context.cycles?.[dates[middle]]?.labelStart || context.periodStarts?.[dates[middle]] || dates[middle]).slice(0, 10) <= end) low = middle + 1; else high = middle; }
     return first < low ? { start: first, count: low - first } : null;
   }
+  function syncBasket() {
+    const btn = el("import-basket");
+    if (!btn) return;
+    const count = getBasketCount?.() || 0;
+    btn.disabled = count === 0;
+    btn.textContent = count > 0 ? `+ 导入标的篮子 (${count})` : "+ 导入标的篮子";
+  }
+  el("open-filter")?.addEventListener("click", () => root.querySelector("[data-comparison-filter]")?.click());
+  el("import-basket")?.addEventListener("click", () => { onImportBasket?.(); syncBasket(); });
+  syncBasket();
   function syncFilterLocation() {
     const range = getFilterRange(); el("filter-location").hidden = !range;
+    const summaryEl = el("v3-filter-summary");
+    if (summaryEl) {
+      summaryEl.textContent = !range ? "过滤条件：未启用（点击右侧按钮设置区间与幅度门槛）"
+        : `已应用固定过滤：${range.start || "—"} — ${range.end || "—"}${filtering ? " · 筛选中…" : ""}`;
+    }
     if (!range) return;
     const target = filterWindow(), updating = filtering || getControls().loading || stale || !geometry;
     const visible = [...filterSvg.querySelectorAll("[data-comparison-filter-boundary]")].map(line => line.dataset.comparisonFilterBoundary);
@@ -2072,7 +2094,7 @@ window.createStockComparison = ({ root, request, getScope, getContext, onHighlig
     focusTime(at) { const index = context?.timeline?.indexOf(at) ?? -1; if (index < 0) return false; cursorIndex = index; cursorPinned = true; paintFocus(); return true; },
     sortStocks, getRanking, getSortLabel,
     markersChanged() { if (!active || markerFrame !== null) return; markerFrame = requestAnimationFrame(() => { markerFrame = null; syncWindowControls(); paintMarkers(); paintFocus(); }); },
-    refresh, setFiltering,
+    refresh, setFiltering, syncBasket,
     getBaselineDate: () => baselineDate,
     getComparisonCurve: () => ({ ...comparisonCurve }),
     setComparisonCurve: value => applyComparisonCurve(value || { mode: "cumulative", lookback: 20 }, false),

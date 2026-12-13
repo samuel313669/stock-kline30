@@ -193,7 +193,7 @@
     dialog.innerHTML = `<div class="section-heading"><h2 id="favorite-manager-title">管理自选 · 9个组</h2><button type="button" class="btn" data-favorite-close>关闭</button></div>
       <div class="favorite-manager-group"><label>当前组<select data-favorite-manager-group aria-label="管理的自选组"></select></label><label>组名<input data-favorite-group-name maxlength="20" aria-label="自选组名称"></label><button type="button" class="btn" data-favorite-rename>保存组名</button></div>
       <p class="section-note" data-favorite-manager-status role="status" aria-live="polite"></p>
-      <section class="favorite-batch"><h3>添加股票 / 指数</h3><div class="favorite-add-controls"><label>浏览对象类型<select data-favorite-add-type><option value="stocks">股票</option><option value="marketIndices">大盘指数</option><option value="industryIndices">行业指数</option><option value="customIndices">自定义指数</option></select></label><label data-favorite-industry-type-label hidden>行业指数类型<select data-favorite-industry-type><option value="original">原始</option><option value="equal">行业等权</option><option value="median">行业中位数</option></select></label></div>
+      <section class="favorite-batch"><h3>添加股票 / 指数</h3><div class="favorite-add-controls"><label>浏览对象类型<select data-favorite-add-type><option value="stocks">股票</option><option value="marketIndices">大盘指数</option><option value="industryIndices">行业指数</option><option value="conceptIndices">概念指数</option><option value="customIndices">自定义指数</option></select></label><label data-favorite-industry-type-label hidden>行业指数类型<select data-favorite-industry-type><option value="original">原始</option><option value="equal">行业等权</option><option value="median">行业中位数</option></select></label></div>
       <div class="favorite-manager-actions"><p class="section-note" data-favorite-index-status role="status" aria-live="polite"></p><button type="button" class="text-button" data-favorite-index-refresh>刷新指数目录</button></div>
       <div data-favorite-index-picker hidden><input type="search" data-favorite-index-search aria-label="搜索可添加指数" placeholder="名称 / 代码 / 拼音 / 首字母" autocomplete="off"><div class="favorite-index-list" data-favorite-index-list></div></div>
       <label for="favorite-batch-input" data-favorite-batch-label>股票 / 指数代码、完整名称或别名（自动识别）</label><textarea id="favorite-batch-input" data-favorite-batch-input rows="3" placeholder="000001.SZ，600519.SH，平安银行，创业等权\n支持空格、逗号、分号或换行分隔；自动去重"></textarea><div class="favorite-manager-actions"><button type="button" class="btn" data-favorite-batch-preview>预览名单</button><button type="button" class="btn" data-favorite-batch-add>加入本组</button></div><div class="favorite-batch-result" data-favorite-batch-result role="status" aria-live="polite"></div></section>
@@ -203,13 +203,14 @@
     let visibleKeys = [], source = store.active, opener = null, batchVersion = 0, batchPending = false;
     const unitFor = keys => [...keys].some(key => !validStockKey(key)) ? "项" : "只";
     const catalog = () => [...getStocks(), ...getIndices()];
-    const typeLabel = stock => validStockKey(stock.key) ? "股票" : stock.category === "自定义" ? "自定义指数" : ["行业", "行业（旧版）"].includes(stock.category) ? "行业指数" : "大盘指数";
+    const typeLabel = stock => validStockKey(stock.key) ? "股票" : stock.category === "概念" ? "概念指数" : stock.category === "自定义" ? "自定义指数" : ["行业", "行业（旧版）"].includes(stock.category) ? "行业指数" : "大盘指数";
     function pickerCatalog() {
       const type = el("add-type").value;
       return type === "stocks" ? getStocks() : getIndices().filter(index => type === "industryIndices"
         ? ["行业", "行业（旧版）"].includes(index.category) && (el("industry-type").value === "original" ? !index.synthetic : index.calculationMethod === el("industry-type").value)
-        : type === "customIndices" ? index.category === "自定义"
-          : ["主要指数", "沪市指数", "深市指数", "北证指数"].includes(index.category));
+        : type === "conceptIndices" ? index.category === "概念"
+          : type === "customIndices" ? index.category === "自定义"
+            : ["主要指数", "沪市指数", "深市指数", "北证指数"].includes(index.category));
     }
     function renderIndexPicker() {
       const type = el("add-type").value, indexList = type !== "stocks", state = getIndexState();

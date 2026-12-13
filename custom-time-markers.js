@@ -30,7 +30,7 @@
     day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
     return day.toISOString().slice(0, 10);
   };
-  function project(markers, bars, { period = "30", periodStarts = {}, cycles = {} } = {}) {
+  function project(markers, bars, { period = "30", periodStarts = {}, cycles = {}, cycleContext = null } = {}) {
     const timeline = bars.flatMap((bar, index) => bar ? [{ bar, index, at: stamp(bar) }] : []);
     return markers.map(marker => {
       let left = 0, right = timeline.length;
@@ -49,7 +49,23 @@
           matches = start <= day && day <= bar.date;
         } else if (period === "cycle") {
           const interval = bar.cycle || cycles[point.at];
-          matches = Boolean(interval && (interval.labelStart || interval.start) <= marker.at && marker.at <= interval.end);
+          if (interval) {
+            const rawStart = interval.labelStart || interval.start;
+            let cycleStart = rawStart;
+            const base = cycleContext?.basePeriod;
+            if (["day", "week", "month"].includes(base) || (!base && rawStart.endsWith(" 15:00") && interval.end.endsWith(" 15:00") && timeline.every(p => p.bar.time.startsWith("15:00")))) {
+              cycleStart = rawStart.slice(0, 10) + " 00:00";
+            } else {
+              const minutes = Number(base);
+              if (Number.isFinite(minutes) && minutes > 0) {
+                const endMin = Number(rawStart.slice(11, 13)) * 60 + Number(rawStart.slice(14, 16));
+                const session = endMin <= 690 ? 570 : 780;
+                const startMin = Math.max(session, endMin - minutes);
+                cycleStart = `${rawStart.slice(0, 10)} ${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}`;
+              }
+            }
+            matches = cycleStart <= marker.at && marker.at <= interval.end;
+          }
         } else {
           const minutes = Number(period), end = Number(bar.time.slice(0, 2)) * 60 + Number(bar.time.slice(3, 5));
           const minute = Number(marker.at.slice(11, 13)) * 60 + Number(marker.at.slice(14, 16));
@@ -148,10 +164,12 @@
       restoreSettings(value) { settings = normalize(value); reset(); save("自定义时间标记已恢复。"); },
       getMarkers(key, bars, options = {}) {
         if (!settings.enabled) return [];
+        const cycleBase = options.cycleContext?.basePeriod || null;
         if (projectionCache?.markers === settings.markers && projectionCache.bars === bars && projectionCache.key === key
-          && projectionCache.period === options.period && projectionCache.starts === options.periodStarts && projectionCache.cycles === options.cycles) return projectionCache.result;
+          && projectionCache.period === options.period && projectionCache.starts === options.periodStarts
+          && projectionCache.cycles === options.cycles && projectionCache.cycleBase === cycleBase) return projectionCache.result;
         const result = project(settings.markers.filter(row => row.visible && (row.key === null || row.key === key)), bars, options).filter(row => row.index !== null);
-        projectionCache = { markers: settings.markers, bars, key, period: options.period, starts: options.periodStarts, cycles: options.cycles, result };
+        projectionCache = { markers: settings.markers, bars, key, period: options.period, starts: options.periodStarts, cycles: options.cycles, cycleBase, result };
         return result;
       } };
   }

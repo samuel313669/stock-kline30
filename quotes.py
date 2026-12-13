@@ -13,6 +13,8 @@ import threading
 import numpy as np
 
 from market_data import DataError, ROOT, TZ, now, valid_factor
+from rounding_bottom import classify_rounding_bottom
+from turning_patterns import classify_turning_pattern
 
 FIELDS = ("latest", "changePct", "bodyChangePct", "amplitude", "change", "previousClose", "open", "high", "low", "volume", "amount", "asOf")
 DAILY = np.dtype([("date", "<u4"), ("open", "<u4"), ("high", "<u4"), ("low", "<u4"),
@@ -233,16 +235,21 @@ class Quotes:
             with self._lock:
                 self._day_files = day_signature, available_days
         days = {}
+        current_year = str(self.clock().astimezone(TZ).year)
         for code, dates in needs.items():
             years = {}
             for day in dates:
                 years.setdefault(day[:4], []).append(day)
+            if current_year not in years or len(years) > 1:
+                years[current_year] = list(dates)
             for year, year_dates in years.items():
                 data = self._json(directory / f"{code}-{year}.json", cache_status=cache_status)
                 if data.get("source") == "Tushare" and data.get("code") == code and isinstance(data.get("factors"), dict):
-                    fetched = data.get("fetchedAt") or data.get("fetchedDate")
+                    fetched = data.get("baseFetchedAt") or data.get("fetchedAt") or data.get("fetchedDate")
+                    per_date = data.get("dateFetchedAt") if isinstance(data.get("dateFetchedAt"), dict) else {}
                     for day in year_dates:
-                        add(code, day, data["factors"].get(day), fetched, 0)
+                        day_fetched = per_date.get(day) if isinstance(per_date.get(day), str) else fetched
+                        add(code, day, data["factors"].get(day), day_fetched, 0)
             for day in dates:
                 if day in available_days:
                     days.setdefault(day, []).append(code)
@@ -363,7 +370,11 @@ class Quotes:
                     good = ((rows["low"] > 0) & (rows["low"] <= np.minimum(rows["open"], rows["close"]))
                             & (rows["high"] >= np.maximum(rows["open"], rows["close"])))
                     rows = rows[good]
-                    for packed_day, opening, high, low, close, amount, volume, _ in rows[np.argsort(rows["date"], kind="stable")][-3:].tolist():
+                    ordered_rows = rows[np.argsort(rows["date"], kind="stable")]
+                    if len(ordered_rows):
+                        last_for_day = np.concatenate([ordered_rows["date"][:-1] != ordered_rows["date"][1:], [True]])
+                        ordered_rows = ordered_rows[last_for_day][-3:]
+                    for packed_day, opening, high, low, close, amount, volume, _ in ordered_rows.tolist():
                         parsed = daily_date(packed_day)
                         if parsed is None:
                             continue
@@ -444,6 +455,9 @@ class Quotes:
         quote["previous"] = previous[-1] if previous else None
         if issues:
             quote["warnings"] = issues
+            expiry = clock
+        elif (fingerprint(daily_path), fingerprint(minute_path)) != signature:
+            expiry = clock
         with self._lock:
             self._raw_cache[identity] = signature, clock, expiry, quote
             self._raw_cache.move_to_end(identity)
@@ -528,3 +542,114 @@ class Quotes:
         return {"rows": rows, "queriedAt": clock.isoformat(timespec="seconds"), "date": target,
                 "units": {"price": "股票：元；原始指数：点", "volume": "股票：股；指数：通达信原始单位", "amount": "元", "changePct": "%", "bodyChangePct": "%", "amplitude": "%"},
                 "previousCloseBasis": "上一有效交易日原始收盘价 × 上日因子 ÷ 报价日因子；原始指数使用原始昨收。"}
+
+    def patterns(self, payload):
+        """Classify turning/rounding-bottom patterns from cache-only daily bars."""
+        codes = payload.get("codes")
+        if not isinstance(codes, list) or len(codes) > 200:
+            raise DataError("codes 必须是最多200个对象的数组。")
+        window = payload.get("window", 60)
+        if type(window) is not int or not 20 <= window <= 360:
+            raise DataError("window 必须是20至360之间的整数。")
+        adjust = payload.get("adjust", "qfq")
+        if adjust not in ("qfq", "hfq", "none"):
+            raise DataError("adjust 必须为 qfq、hfq 或 none。")
+        clock, target = self.context(payload)
+        limit = int((clock.date() - dt.timedelta(days=clock.hour < 15)).strftime("%Y%m%d"))
+        catalog = {s["key"]: s for s in self.provider.catalog()["stocks"]}
+        keys = [item.get("key") if isinstance(item, dict) else item for item in codes]
+        series_by_key, errors_by_key, needs = {}, {}, {}
+        for key in keys:
+            if not isinstance(key, str) or key not in catalog:
+                continue
+            if key in series_by_key or key in errors_by_key:
+                continue
+            stock = catalog[key]
+            daily_path = self.provider.home / "vipdoc" / stock["exchange"] / "lday" / f"{stock['exchange']}{key}.day"
+            try:
+                raw_rows = self._read(daily_path, DAILY)
+            except (OSError, DataError) as exc:
+                errors_by_key[key] = str(exc)
+                continue
+            if not len(raw_rows):
+                errors_by_key[key] = "本地缺少该股票日线文件。"
+                continue
+            up_to = raw_rows[raw_rows["date"] <= limit]
+            if not len(up_to):
+                errors_by_key[key] = "截至目标日暂无有效日线记录。"
+                continue
+            by_day = {}
+            for packed_day, opening, high, low, close, _, _, _ in up_to[np.argsort(up_to["date"], kind="stable")].tolist():
+                parsed = daily_date(int(packed_day))
+                if parsed is not None:
+                    valid_ohlc = low > 0 and low <= min(opening, close) and high >= max(opening, close)
+                    by_day[parsed.isoformat()] = (close / 100) if valid_ohlc else None
+            ordered = sorted(by_day.items())[-window:]
+            if len(ordered) < window:
+                errors_by_key[key] = f"需要最近{window}根日线，已加载仅{len(ordered)}根。"
+                continue
+            if any(price is None for _, price in ordered):
+                errors_by_key[key] = "区间日线存在异常价格记录，不能跨缺口判断形态。"
+                continue
+            if target is not None and ordered[-1][0] != target:
+                errors_by_key[key] = f"截至{target}当日无有效收盘记录，不能用更早日期替代。"
+                continue
+            series_by_key[key] = (stock["code"], ordered)
+            if adjust != "none":
+                needs.setdefault(stock["code"], set()).update(day for day, _ in ordered)
+        factors = self._factors(needs) if needs else {}
+        results = []
+        for key in keys:
+            entry = {"key": key, "status": "unavailable", "matched": False, "type": None, "label": "不可判断",
+                     "side": None, "fitPct": None, "depthPct": None, "recoveryPct": None, "bottomWidthPct": None,
+                     "reason": "", "roundingBottom": None}
+            if not isinstance(key, str) or key not in catalog:
+                entry["reason"] = "形态扫描仅支持本地目录中的个股。"
+                results.append(entry)
+                continue
+            if key in errors_by_key or key not in series_by_key:
+                entry["reason"] = errors_by_key.get(key, "缺少有效日线记录。")
+                results.append(entry)
+                continue
+            code, ordered = series_by_key[key]
+            timeline = [day for day, _ in ordered]
+            closes = {}
+            missing_factor = False
+            anchor_factor = factors.get((code, timeline[-1])) if adjust == "qfq" else 1.0
+            if adjust != "none" and not valid_factor(timeline[-1], anchor_factor):
+                missing_factor = True
+            else:
+                for day, price in ordered:
+                    factor = factors.get((code, day)) if adjust != "none" else 1.0
+                    if adjust != "none" and not valid_factor(day, factor):
+                        missing_factor = True
+                        break
+                    closes[day] = price * (factor / anchor_factor if adjust == "qfq" else factor)
+            if missing_factor:
+                entry["reason"] = "本地缓存缺少区间复权因子，不能跨缺口或混入原价判断形态。"
+                results.append(entry)
+                continue
+            bottom = classify_rounding_bottom(timeline, closes, window)
+            turning = classify_turning_pattern(timeline, closes, window, bottom)
+            primary = turning["patterns"][0] if turning.get("patterns") else None
+            entry.update({
+                "status": turning.get("status", "none"),
+                "matched": bool(turning.get("matched")),
+                "type": turning.get("type"),
+                "label": primary["label"] if primary else ("未命形态" if turning.get("status") == "none" else "不可判断"),
+                "side": turning.get("side"),
+                "fitPct": primary.get("fitPct") if primary else None,
+                "depthPct": primary.get("amplitudePct") if primary else None,
+                "recoveryPct": primary.get("recoveryPct") if primary else None,
+                "bottomWidthPct": bottom.get("bottomWidthPct"),
+                "reason": turning.get("reason", ""),
+                "roundingBottom": {
+                    "status": bottom.get("status"),
+                    "matched": bool(bottom.get("matched")),
+                    "fitPct": bottom.get("fitPct"),
+                    "reason": bottom.get("reason", ""),
+                },
+            })
+            results.append(entry)
+        return {"date": target, "asOf": clock.isoformat(timespec="seconds"),
+                "window": window, "adjust": adjust, "rows": results}

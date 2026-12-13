@@ -526,7 +526,7 @@ window.ComparisonStats = (() => {
       return periodChange(value(row), value(previousRow), previous?.at);
     }
     function countConflictAt(point) {
-      if (!point || isTransition() || config.comparisonMode === "fixed") return [];
+      if (!point || isTransition() || (!isRecords() && config.comparisonMode === "fixed")) return [];
       const previous = result?.previousByAt.get(point.at);
       const rows = point.windows.filter(row => typeof row.window === "number" && !windowHidden(windowKey(row)));
       if (!previous || rows.length < 2) return [];
@@ -1209,7 +1209,7 @@ window.ComparisonStats = (() => {
     canvas.addEventListener("keydown", event => { if (!source.stale) onKey?.(event); });
     canvas.addEventListener("wheel", event => { if (!source.stale) onWheel?.(event); }, { passive: false });
     canvas.addEventListener("pointerdown", event => { if (event.button !== 0 || source.stale) return; drag = { x: event.clientX, dx: 0, moved: false }; try { canvas.setPointerCapture?.(event.pointerId); } catch { } });
-    canvas.addEventListener("pointerup", () => { const previous = drag; drag = null; if (!source.stale && previous?.moved) { suppressClick = true; onPan?.(previous.dx / Math.max(1, geometry.right - geometry.left)); } });
+    canvas.addEventListener("pointerup", () => { const previous = drag; drag = null; if (!source.stale && previous?.moved && geometry) { suppressClick = true; onPan?.(previous.dx / Math.max(1, geometry.right - geometry.left)); } });
     canvas.addEventListener("pointercancel", () => { drag = null; });
     canvas.addEventListener("dblclick", event => { if (!source.stale) onPointer?.(event); });
     function syncStatsHeightHandle() {

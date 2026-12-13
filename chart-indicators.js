@@ -693,12 +693,17 @@
         return { values, groups };
       }
       const change = filter(sub.rawValues.change, sub.histogram, ranking.change, ranking.change.group === "separate");
-      if (ranking.change.enabled && ["up", "down"].includes(top.mode)) change.values = change.values.map(value => Number.isFinite(value) && (top.mode === "up" ? value > 0 : value < 0) ? value : null);
-      const amplitude = filter(sub.rawValues.amplitude, sub.lines[0].values, ranking.amplitude);
       const empty = { total: 0, cutoff: null, displayed: 0 };
+      if (ranking.change.enabled && ["up", "down"].includes(top.mode)) {
+        change.values = change.values.map(value => Number.isFinite(value) && (top.mode === "up" ? value > 0 : value < 0) ? value : null);
+        const hiddenDir = top.mode === "up" ? "down" : "up";
+        if (change.groups[hiddenDir]) change.groups[hiddenDir] = { ...change.groups[hiddenDir], displayed: 0 };
+        if (change.groups.combined) change.groups.combined = { ...change.groups.combined, displayed: change.values.filter(v => Number.isFinite(v)).length };
+      }
+      const amplitude = filter(sub.rawValues.amplitude, sub.lines[0].values, ranking.amplitude);
       return { ...sub, histogram: change.values, lines: [{ ...sub.lines[0], values: amplitude.values }], ranking,
         windowSummary: summarizeChangeAmplitude(sub.rawValues.change, indices),
-        topSummary: ranking.change.enabled ? { mode: "both", percent: ranking.change.percent, rank: ranking.change.rank, group: ranking.change.group,
+        topSummary: ranking.change.enabled ? { mode: ["up", "down"].includes(top.mode) ? top.mode : "both", percent: ranking.change.percent, rank: ranking.change.rank, group: ranking.change.group,
           up: change.groups.up || change.groups.combined || empty, down: change.groups.down || empty } : null,
         ...(ranking.change.enabled && change.groups.combined ? { combinedTop: change.groups.combined } : {}),
         amplitudeTopSummary: amplitude.groups, topStatistics: ranking.change.enabled ? summarizeChangeAmplitude(change.values, indices, true) : null };
@@ -715,11 +720,12 @@
     return { ...sub, dailyHistogram: sub.dailyHistogram ? filter(sub.dailyHistogram) : null, histograms: sub.histograms.map(filter) };
   }
   function annotateTopSignals(bars, rawSub, filteredSub, selectedTimes, context = {}) {
-    const series = rawSub.id === "changeAmplitude" ? [{ raw: rawSub.rawValues.change, drawn: rawSub.histogram,
-      visible: filteredSub.histogram, top: filteredSub.topSummary, combined: filteredSub.combinedTop },
-    ...(filteredSub.ranking?.amplitude.enabled ? [{ raw: rawSub.rawValues.amplitude, drawn: rawSub.lines[0].values,
-      visible: filteredSub.lines[0].values, combined: filteredSub.amplitudeTopSummary?.combined,
-      top: { mode: "both", rank: filteredSub.ranking.amplitude.rank, percent: filteredSub.ranking.amplitude.percent } }] : [])]
+    const series = rawSub.id === "changeAmplitude" ? [
+      ...(filteredSub.topSummary ? [{ raw: rawSub.rawValues.change, drawn: rawSub.histogram,
+        visible: filteredSub.histogram, top: filteredSub.topSummary, combined: filteredSub.combinedTop }] : []),
+      ...(filteredSub.ranking?.amplitude.enabled ? [{ raw: rawSub.rawValues.amplitude, drawn: rawSub.lines[0].values,
+        visible: filteredSub.lines[0].values, combined: filteredSub.amplitudeTopSummary?.combined,
+        top: { mode: "both", rank: filteredSub.ranking.amplitude.rank, percent: filteredSub.ranking.amplitude.percent } }] : [])]
       : rawSub.id === "rangeReturn" ? [rawSub.dailyHistogram, ...rawSub.histograms].filter(Boolean).map((item, index) => {
         const filtered = [filteredSub.dailyHistogram, ...filteredSub.histograms].filter(Boolean)[index];
         return { raw: item.rawValues || item.values, drawn: item.values, visible: filtered.values, top: filtered.topSummary };
@@ -994,20 +1000,23 @@
   }
   const recordUnit = period => ({ day: "日", week: "周", month: "月", cycle: "段" }[period] || "根");
   // Nearest equal-or-more-extreme predecessors bound the strict record length.
-  function priceRecords(bars, rawSettings = recordDefaults(), times = dayTimes, priceSettings = {}) {
+  function priceRecords(bars, rawSettings = recordDefaults(), times = dayTimes, priceSettings = {}, period = null) {
     const prices = { high: parameters.priceValues(bars, priceSettings, "recordHigh"), low: parameters.priceValues(bars, priceSettings, "recordLow") };
     const settings = normalizeRecords(rawSettings);
     const result = bars.map(() => ({ high: null, low: null, limited: { high: false, low: false } }));
     if (!settings.enabled) return result;
     const stacks = { high: [], low: [] };
     const start = { high: 0, low: 0 };
+    const isCycle = period === "cycle";
     for (let i = 0; i < bars.length; i++) {
       const bar = bars[i], previous = bars[i - 1];
-      const contiguous = !previous || (bar.adjacent !== undefined ? bar.adjacent : times.length === 1
-        ? previous.date < bar.date : (previous.date === bar.date ? times.indexOf(bar.time) === times.indexOf(previous.time) + 1
-          : previous.date < bar.date && previous.time === times.at(-1) && bar.time === times[0]));
+      const contiguous = !previous || (bar.adjacent !== undefined ? bar.adjacent : isCycle
+        ? (previous.date < bar.date || (previous.date === bar.date && previous.time < bar.time))
+        : times.length === 1 ? previous.date < bar.date
+          : (previous.date === bar.date ? times.indexOf(bar.time) === times.indexOf(previous.time) + 1
+            : previous.date < bar.date && previous.time === times.at(-1) && bar.time === times[0]));
       if (!contiguous) { stacks.high.length = stacks.low.length = 0; start.high = start.low = i; }
-      if (![bar.h, bar.l, bar.c, bar.v].every(finite) || bar.h < bar.l || bar.v < 0 || !times.includes(bar.time)) {
+      if (![bar.h, bar.l, bar.c, bar.v].every(finite) || bar.h < bar.l || bar.v < 0 || (!isCycle && !times.includes(bar.time))) {
         stacks.high.length = stacks.low.length = 0; start.high = start.low = i + 1; continue;
       }
       for (const [type, field] of [["high", "h"], ["low", "l"]]) {
@@ -1498,14 +1507,17 @@
       return total;
     });
   }
-  function subStates(sub, bars, times = dayTimes) {
+  function subStates(sub, bars, times = dayTimes, period = null) {
     const lines = sub.lines, first = lines[0];
+    const effectiveTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
     const adjacent = i => {
       if (!i) return false;
       const before = bars[i - 1], current = bars[i];
+      if (current.adjacent !== undefined) return current.adjacent;
+      if (period === "cycle" || ["day", "week", "month"].includes(period)) return true;
       if (!before.date || !current.date || !before.time || !current.time) return true;
-      return before.date === current.date ? times.indexOf(before.time) >= 0 && times.indexOf(current.time) === times.indexOf(before.time) + 1
-        : before.time === times.at(-1) && current.time === times[0];
+      return before.date === current.date ? effectiveTimes.indexOf(before.time) >= 0 && effectiveTimes.indexOf(current.time) === effectiveTimes.indexOf(before.time) + 1
+        : before.time === effectiveTimes.at(-1) && current.time === effectiveTimes[0];
     };
     return bars.map((bar, i) => {
       const labels = [], metrics = [], value = first?.values[i];
@@ -2221,7 +2233,7 @@
     const recordTimes = ["day", "week", "month"].includes(period) ? ["15:00"] : times;
     return { overlays, sub, parameters: p, chipDates: chips.map(row => row?.date || null), references: colorReferences(bars, settings.colorMode, times[0],
       period === "day" ? bars : null, period, settings.openingTrends, settings.records, times, settings.colorMaPeriod, settings.extremaColorComparison, settings.priceVolumeColorPrice, settings.colorRegressionPeriod, settings.colorRegressionBasis, settings, { calendar, priceLevelCalculator }),
-      priceRecords: priceRecords(bars, settings.records, recordTimes, settings),
+      priceRecords: priceRecords(bars, settings.records, recordTimes, settings, period),
       records: !recordBars && ["week", "month", "cycle"].includes(period) ? new Map()
         : dailyVolumeRecords(recordBars || bars, settings.records, recordBars ? ["15:00"] : recordTimes) };
   }
@@ -2373,7 +2385,7 @@
     if (parameters.priceRoles[sub.id]) sub.priceLabel = parameters.priceNames[parameters.resolvePriceSource(settings, sub.id)].replace(/价$/, "");
     sub.warnings = warnings;
     if (sub.priceSource) sub.name += " · " + sub.priceSource;
-    sub.states = subStates(sub, bars, times);
+    sub.states = subStates(sub, bars, times, period);
     return sub;
   }
   const api = { overlayNames, subNames, overlayDescriptions, subDescriptions, colorNames, colorModes, stageColorModes, extremaColorModes, extremaRecords, gapContextColors, normalizeGapColorSpan, findPriceGaps, gapContextReferences, candleStyleNames, candleStyleDescriptions, gapLimits, openingTrendNames, openingTrendModes, openingTrendOrder, classifyOpeningTrend, recordTypes, recordRangeMax, recordOpacities, recordOpacity, recordHeightRatio, recordUnit, priceRecords, chipLines, eventTypes, markerKinds, markerStyleNames, markerStyleOptions, markerStyleFor, sharedMarkerStyle, eventShape, signedMarkerSpan, referenceEventShape, defaults, normalizeSettings, dailyRecords, dailyVolumeRecords,

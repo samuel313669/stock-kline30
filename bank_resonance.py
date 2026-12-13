@@ -614,6 +614,26 @@ class BankResonance:
             raise StatsNotReady("银行共振快照不存在或已失效，请手动刷新。")
         return copy.deepcopy(snapshot)
 
+    def read(self, key, *, end=None):
+        if not is_custom_key(key):
+            raise DataError("自定义指数标识无效。")
+        snapshot = self.latest_snapshot()
+        if not snapshot:
+            raise DataError("尚未生成银行共振快照，请先手动刷新。")
+        index = snapshot["indices"].get(key)
+        if not index:
+            raise DataError("银行共振指数不存在。")
+        bars = index["bars"]
+        coverage = index["coverage"]
+        if end is not None:
+            bars = [row for row in bars if row[0] <= end]
+            coverage = [row for row in coverage if row["date"] <= end]
+        if not bars:
+            raise DataError("当前分组没有可绘制成分股。")
+        records = [{"date": row[0], "open": row[2], "high": row[3], "low": row[4],
+                    "close": row[5], "volume": row[6], "amount": row[7]} for row in bars]
+        return {"id": key, "baseline": index["baseline"], "version": snapshot["version"]}, records, coverage, snapshot
+
     def chart(self, key, baseline=None, *, period="day", history_days=None, refresh=False,
               daily=False, all_history=False, end=None):
         if not is_custom_key(key):
@@ -634,7 +654,8 @@ class BankResonance:
             raise DataError("当前分组没有可绘制成分股。")
         if history_days is not None and history_days < len(bars):
             bars = bars[-history_days:]
-            coverage = coverage[-history_days:]
+            first_day = bars[0][0]
+            coverage = [item for item in coverage if item["date"] >= first_day]
         group_id = KEY_TO_GROUP[key]
         group = snapshot["groups"][group_id]
         name = group["name"] + " · 等权"
@@ -645,6 +666,8 @@ class BankResonance:
             "volumeUnit": "股", "amountUnit": "元", "calculationMethod": "equal",
             "memberTotal": index["memberTotal"], "industryLevel": "自定义共振",
             "baselineDate": index["baseline"], "calendarSource": snapshot["diagnostics"].get("calendarSource"),
+            "dataEnd": index["bars"][-1][0] if index["bars"] else None,
+            "cutoff": str(snapshot.get("asOf") or "")[:10] or None,
             "notice": "历史使用本次银行共振快照成员；缺失行情或复权因子不补值。",
             "periodNotice": "历史使用本次银行共振快照成员；缺失行情或复权因子不补值。",
             "algorithmVersion": ALGORITHM_VERSION, "updatedAt": snapshot["computedAt"],
@@ -655,27 +678,35 @@ class BankResonance:
         }
         if daily:
             by_day = {row[0]: row for row in index["bars"]}
-            all_days = [row[0] for row in index["bars"]]
-            selected = all_days[-history_days:] if history_days else all_days
+            calendar = [item["date"] for item in index["coverage"]] or [row[0] for row in index["bars"]]
+            selected = calendar[-history_days:] if history_days else calendar
             returns = []
             for day in selected:
-                position = all_days.index(day)
-                previous_day = all_days[position - 1] if position else index["baseline"]
-                previous_close = by_day[all_days[position - 1]][5] if position else 1000
-                current_close = by_day[day][5]
-                ratio = Fraction(str(current_close)) / Fraction(str(previous_close)) - 1
+                position = calendar.index(day)
+                previous_day = calendar[position - 1] if position else index["baseline"]
+                previous_bar = by_day.get(previous_day) if position else None
+                previous_close = previous_bar[5] if position and previous_bar else (1000 if not position else None)
+                current_bar = by_day.get(day)
+                if not current_bar or previous_close is None or previous_close <= 0:
+                    returns.append({"date": day, "baselineDate": previous_day,
+                                    "returnPct": None, "returnRatio": None,
+                                    "reason": "当日或前一日零有效样本，缺少合成收盘价。"})
+                    continue
+                current_close = current_bar[5]
+                pct_ratio = (Fraction(str(current_close)) / Fraction(str(previous_close)) - 1) * 100
                 returns.append({"date": day, "baselineDate": previous_day,
-                                "returnPct": float(ratio * 100),
-                                "returnRatio": [str(ratio.numerator), str(ratio.denominator)],
+                                "returnPct": float(pct_ratio),
+                                "returnRatio": [str(pct_ratio.numerator), str(pct_ratio.denominator)],
                                 "reason": None})
             return {"id": key, "key": key, "name": name, "code": None,
                     "category": "自定义", "synthetic": True, "rows": returns, "coverage": coverage,
-                    "meta": {**meta, "validDays": len(returns)}}
+                    "meta": {**meta, "validDays": sum(row["returnPct"] is not None for row in returns)}}
         rows = [{"date": row[0], "open": row[2], "high": row[3], "low": row[4],
                  "close": row[5], "volume": row[6], "amount": row[7]} for row in bars]
         starts = {}
         if period in ("week", "month"):
-            rows, starts = aggregate_daily(rows, [row["date"] for row in rows], period)
+            calendar = [item["date"] for item in coverage] or [row["date"] for row in rows]
+            rows, starts = aggregate_daily(rows, calendar, period)
         return {"id": key, "key": key, "name": name, "code": None,
                 "category": "自定义", "synthetic": True,
                 "bars": [[row["date"], "15:00", row["open"], row["high"], row["low"],

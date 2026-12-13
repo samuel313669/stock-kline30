@@ -33,16 +33,20 @@ def load_strategy_context(provider, boards, key, year, adjustment, period, ancho
         daily, path = provider._daily_rows(stock, now(), history_days=960)
         stat = path.stat()
         rows = [row for row in daily if row["date"] <= anchor.isoformat()][-960:]
+        effective_anchor = anchor.isoformat() if anchor_date else (rows[-1]["date"] if rows else anchor.isoformat())
+        required = {row["date"] for row in rows} | ({effective_anchor} if adjustment == "qfq" else set())
         factors, details = ({}, {}) if adjustment == "none" or not rows else provider.factors(
-            stock["code"], year, {row["date"] for row in rows} | {anchor.isoformat()}, refresh)
-        factor_anchor = factors[anchor.isoformat()] if adjustment == "qfq" and rows else 1
+            stock["code"], year, required, refresh)
+        if adjustment != "none" and any(day not in factors for day in required):
+            raise DataError("本地复权因子缓存未覆盖策略参考日线，请先运行 03-refresh-factors.bat 刷新。")
+        factor_anchor = factors[effective_anchor] if adjustment == "qfq" and rows else 1
         bars = [[row["date"], "15:00", *[round(row[field] / 100 * (factors[row["date"]] / factor_anchor if adjustment != "none" else 1), 6)
                   for field in ("open", "high", "low", "close")], row["volume"]] for row in rows]
         after = path.stat()
         if (stat.st_size, stat.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise DataError("个股参考日线正在更新，请稍后重试。")
-        signature = [stat.st_size, stat.st_mtime_ns, adjustment, anchor.isoformat(), sorted(factors.items())]
-        result["stockDaily"] = {"bars": bars, "name": stock["name"], "factorAnchorDate": anchor.isoformat(),
+        signature = [stat.st_size, stat.st_mtime_ns, adjustment, effective_anchor, sorted(factors.items())]
+        result["stockDaily"] = {"bars": bars, "name": stock["name"], "factorAnchorDate": effective_anchor,
                                 "signature": hashlib.sha256(repr(signature).encode()).hexdigest(), **details}
         if not bars:
             raise DataError("缺少已完成的个股参考日线，请在通达信下载日线。")

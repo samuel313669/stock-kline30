@@ -148,7 +148,7 @@ class ListBreadth(IndustryBreadth):
         owner = self.owner
         if config["period"] == "cycle":
             from cycle_periods import resolve
-            resolve(owner.provider, config["cycleContext"], config["adjust"], clock=owner.clock())
+            resolve(owner.provider, config["cycleContext"], config["adjust"], boards=owner.boards_reader(), clock=owner.clock())
         from search_utils import without_search_pinyin
         catalog = {stock["key"]: without_search_pinyin(stock) for stock in owner.provider.catalog()["stocks"]}
         if any(key not in catalog for key in config["codes"]):
@@ -158,12 +158,13 @@ class ListBreadth(IndustryBreadth):
         paths = [owner._source_path(stock, frame) for stock in stocks.values()
                  for frame in ({period, "day"} if config["kind"] in {"baseline", *PRICE_KINDS} else {period})]
         if config["kind"] in PRICE_KINDS:
-            comparison = StockComparison(owner.provider, clock=owner.clock)
+            comparison = StockComparison(owner.provider, clock=owner.clock, boards=owner.boards_reader())
             reference = comparison._catalog([config["reference"]]).get(config["reference"])
             if not reference:
                 raise DataError("列表统计日历参考对象不存在。")
             reference = without_search_pinyin(reference)
-            paths.extend([owner.provider.home / "vipdoc/sh/lday/sh000001.day", comparison._path(reference)])
+            ref_path = comparison.boards.synthetic_reader().calendar()[2] if reference.get("synthetic") else comparison._path(reference)
+            paths.extend([owner.provider.home / "vipdoc/sh/lday/sh000001.day", ref_path])
         prices = file_fingerprints(str(path) for path in paths)
         factors = owner._factor_files(stocks, owner.clock().year, config["adjust"])
         directory = getattr(owner.provider, "cache_dir", None)
@@ -263,7 +264,7 @@ class ListBreadth(IndustryBreadth):
                 config["parameters"]["priceSources"] = description["priceSources"]
         if period == "cycle":
             from cycle_periods import resolve
-            _, ranges, context = resolve(owner.provider, payload.get("cycleContext"), adjustment, clock=clock)
+            _, ranges, context = resolve(owner.provider, payload.get("cycleContext"), adjustment, boards=owner.boards_reader(), clock=clock)
             config.update(cycleContext=context, cycleRanges=ranges, basePeriod=context["basePeriod"])
         scope, stocks, prices, factors = self._context(config)
         identity = digest([str(owner.provider.home.resolve()), config, scope, ALGORITHM_VERSION, owner.formula_version])
@@ -334,15 +335,17 @@ class ListBreadth(IndustryBreadth):
         path = self.owner._source_path(stock, period)
         fingerprint = file_fingerprints([str(path)])
         partial_daily = config["kind"] in PRICE_KINDS and not period.isdigit()
-        source_id = digest([str(path), fingerprint, period, start, end, since.isoformat(), SOURCE_VERSION + int(partial_daily)])
+        cutoff = min(clock, dt.datetime.fromisoformat(end).replace(tzinfo=clock.tzinfo))
+        closed_day = (clock.date() - dt.timedelta(days=clock.hour < 15)).isoformat()
+        source_id = digest([str(path), fingerprint, period, start, end, since.isoformat(),
+                            cutoff.isoformat(), closed_day, SOURCE_VERSION + int(partial_daily)])
         cached = None if refresh else db.execute("SELECT payload FROM list_breadth_sources WHERE id=?", (source_id,)).fetchone()
         if cached:
             return source_id, unpacked(cached[0])
-        cutoff = min(clock, dt.datetime.fromisoformat(end).replace(tzinfo=clock.tzinfo))
         try:
             reason = ""
             if period.isdigit():
-                rows, _ = read_minute_bars(path, clock.year, cutoff, minutes=int(period), start_date=since)
+                rows, _ = read_minute_bars(path, None, cutoff, minutes=int(period), start_date=since)
                 rows = [row for row in rows if row[0] + " " + row[1] <= end]
             else:
                 if partial_daily:
@@ -490,10 +493,11 @@ class ListBreadth(IndustryBreadth):
             with owner.build_lock, closing(owner._connect()) as db:
                 owner._check(job_id)
                 owner._progress(job_id, status="running", phase="读取交易日历与区间行情")
-                comparison = StockComparison(owner.provider, clock=owner.clock)
+                comparison = StockComparison(owner.provider, clock=owner.clock, boards=owner.boards_reader())
                 reference = comparison._catalog([config["reference"]])[config["reference"]]
                 index_path = owner.provider.home / "vipdoc/sh/lday/sh000001.day"
-                calendar_path = index_path if index_path.is_file() else comparison._path(reference)
+                ref_path = comparison.boards.synthetic_reader().calendar()[2] if reference.get("synthetic") else comparison._path(reference)
+                calendar_path = index_path if index_path.is_file() else ref_path
                 calendar = {"source": "上证指数" if calendar_path == index_path else reference["name"],
                             "reference": config["reference"], "fallback": calendar_path != index_path, "reason": ""}
                 try:
@@ -517,7 +521,7 @@ class ListBreadth(IndustryBreadth):
                     if n is None:
                         return config["baselineDate"]
                     i = bisect_left(days, at[:10])
-                    return days[i - n] if i < len(days) and days[i] == at[:10] and i >= n else None
+                    return days[i - n] if i < len(days) and i >= n else None
                 bases = [baseline(at, n) for at in (config["start"], *config["timeline"]) for n in windows]
                 since = min([config["start"][:10], *[date for date in bases if date]])
                 until = max(config["end"], config.get("baselineDate", "") + " 15:00")

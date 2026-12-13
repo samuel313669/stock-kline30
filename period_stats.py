@@ -227,7 +227,7 @@ class PeriodStats(SnapshotReader):
                         failed += 1
                         if len(warnings) < 3:
                             warnings.append(f"{day}：{exc}")
-                        if failed >= 3:
+                        if getattr(self.provider, "allow_factor_network", True) and updates_allowed(as_of) and failed >= 3:
                             warnings.append("连续同步失败，已停止网络请求；仅使用覆盖完整的缓存因子，下次18:00后更新。")
                             break
                 self._progress(job_id, processed=i + 1)

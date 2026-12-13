@@ -441,7 +441,7 @@ K线数组约定为：
 | MKT-007 | P1 | 点击时段查看排名，默认10:00上涨占比降序；同值按样本数降序、代码升序；搜索/样本下限只影响排名 |
 | MKT-008 | P1 | 缓存按文件变化增量重算，任务失败后保留单股完成缓存；覆盖卡片报告缺文件、无样本、错误及不完整根数 |
 
-8个结束时段为10:00、10:30、11:00、11:30、13:30、14:00、14:30、15:00，不受个股时段显隐控制。该统计的日内比率中同日因子约去，使用原始价格，不需要Tushare。
+8个结束时段为10:00、10:30、11:00、11:30、13:30、14:00、14:30、15:00，不受个股时段显隐控制。该统计的日内比率中同日因子约去，使用原始价格，不需要Tushare。全市场统计的30分钟时段模式提供“热力矩阵（个股 × 8时段）＋右侧下钻明细”与“详细排名”视图，缺失时段在矩阵中保持`null`/“—”，不补零；`displayMode`和`matrixMetric`为可选保存字段，兼容旧版偏好与研究方案。行情分析主图下方常驻的“交易节奏”卡片条同样支持点击联动图表时段显隐与定位最新K线，但不改变窗口统计与指标历史（符合 `CHART-006`）。
 
 ### 指标统计
 
@@ -745,7 +745,7 @@ CSV中的文字按数据处理，保留既有对以`=`、`+`、`-`、`@`起头�
 | --- | --- | --- |
 | `POST /api/market-stats/jobs` | `{}` | 创建/复用市场任务 |
 | `GET /api/market-stats/jobs/{id}` | 任务ID | 进度和覆盖 |
-| `POST /api/market-stats/query` | `version,days,start,end,codes,slot,sort,order,search,minSamples,page,pageSize` | 时段汇总、排名、覆盖；页大小默认60最大200 |
+| `POST /api/market-stats/query` | `version,days,start,end,codes,slot,sort,order,search,minSamples,page,pageSize` | 时段汇总、排名、当前页8时段`slotMatrix`（缺失为`null`，导出不含）和覆盖；页大小默认60最大200 |
 | `POST /api/market-stats/compare` | `a,b,codes,version,includePeriodStats,periodVersion,boardId,boardSignature` | A/B及B减A，可带整段/指数结果 |
 | `POST /api/market-stats/segments` | `boardId,days,start,end,thresholds,version,boardSignature,includeSummaries,codes` | 触发分段及覆盖，按需包含8时段摘要 |
 | `POST /api/period-stats/jobs` | `version,refresh` | 创建/复用区间准备任务 |
@@ -895,7 +895,7 @@ Python使用四空格、snake_case；JavaScript使用两空格、分号和camelC
 | AC-13 | Top有并列、阈值边界、不同方向 | 向上取整，原值并列保留，副图等阈值仍显示 | `change_amplitude.test.cjs`, `range_return_top.test.cjs`, `top_signal_annotations.test.cjs` |
 | AC-14 | 相同标题事件方向冲突、精确整点/盘后公告 | 未明确保持未识别，严格晚于发布时间映射 | `test_stock_events.py`, `stock_events.test.cjs` |
 | AC-15 | 人工纠正成功后旧轮询到达，再刷新 | 纠正不被覆盖，记录和覆盖保留 | `ui-stock-events.test.cjs` |
-| AC-16 | 全市场部分文件缺失，排名搜索和翻页 | 覆盖真实，搜索不改汇总，排名稳定且含全部分页范围 | `test_market_stats.py` |
+| AC-16 | 全市场部分文件缺失，排名搜索和翻页、V3 五段工作台与市场雷达3子视图、热力矩阵与下钻、常驻交易节奏联动、选股形态批量扫描与跨页篮子 | 覆盖真实，搜索不改汇总，缺行情/缺因子不退回原价且显示“—”；矩阵切换与3组右侧栏保持兼容，篮子/选股筛选送入对比与6项KPI正常呈现 | `test_market_stats.py`, `test_quotes_patterns.py`, `ui-upgrade.test.cjs`, `ui-v3-replan.test.cjs` |
 | AC-17 | 多空历史不足和缺因子、交叉缺前根 | 独立不可计算分母，不计空头、不跨缺口交叉 | `test_indicator_stats.py`, `indicator_stats.test.cjs` |
 | AC-18 | 行业收益有效但振幅缺少覆盖 | 两分母独立，无有效样本为null | `test_industry_breadth.py`, `industry-breadth.test.cjs` |
 | AC-19 | 统计缓存命中、改源文件/因子/成员、重启 | 命中复用；变化或到期拒绝旧版本并重算 | `test_indicator_stats.py`, `test_industry_breadth.py`, `ui-chart-statistics-markers.test.cjs` |

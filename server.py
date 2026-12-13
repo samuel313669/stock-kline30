@@ -55,6 +55,7 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/trading-system.js": ("trading-system.js", "text/javascript"),
           "/trading-worker.js": ("trading-worker.js", "text/javascript"),
           "/research-tools.js": ("research-tools.js", "text/javascript"),
+          "/research-basket.js": ("research-basket.js", "text/javascript"),
           "/request-client.js": ("request-client.js", "text/javascript"),
           "/search-utils.js": ("search-utils.js", "text/javascript"),
           "/global-stock-search.js": ("global-stock-search.js", "text/javascript"),
@@ -80,6 +81,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
     indicators = indicators or IndicatorStats(provider, clock=statistics.clock)
     boards = BoardIndices(provider.home, clock=statistics.clock, industry=getattr(indicators, "industry_indices", None),
                           provider=provider, bank_resonance=getattr(indicators, "bank_resonance", None))
+    if hasattr(indicators, "boards"):
+        indicators.boards = boards
     factor_path = getattr(indicators, "path", None)
     quotes = Quotes(provider, boards, factor_path=factor_path if isinstance(factor_path, (str, os.PathLike)) else None,
                     clock=statistics.clock)
@@ -133,8 +136,13 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
             try:
                 super().handle_one_request()
             finally:
+                raw_path = getattr(self, "path", "")
+                try:
+                    log_path = urlparse(raw_path).path
+                except ValueError:
+                    log_path = str(raw_path)
                 logger.info("request id=%s method=%s path=%s status=%s elapsed_ms=%.1f",
-                            self.request_id, getattr(self, "command", "?"), urlparse(getattr(self, "path", "")).path,
+                            self.request_id, getattr(self, "command", "?"), log_path,
                             self.response_status, (time.monotonic() - started) * 1000)
                 del request_context.request_id
 
@@ -189,6 +197,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                 if path == "/api/quotes/query":
                     with quote_analysis.foreground():
                         self.json(200, quotes.query(payload))
+                elif path == "/api/quotes/patterns":
+                    self.json(200, quotes.patterns(payload))
                 elif path == "/api/quotes/analysis/jobs":
                     self.json(202, quote_analysis.start(payload))
                 elif path.startswith("/api/quotes/analysis/jobs/") and path.endswith("/cancel"):
@@ -256,8 +266,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
             # Reject non-loopback hostnames; never expose arbitrary workspace files.
             if not self.local_request():
                 return
-            parsed = urlparse(self.path)
             try:
+                parsed = urlparse(self.path)
                 if parsed.path in STATIC:
                     filename, mime = STATIC[parsed.path]
                     self.send_body(200, (ROOT / filename).read_bytes(), mime)
@@ -361,6 +371,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     self.json(404, {"error": "页面不存在。"})
             except KeyError:
                 self.json(404, {"error": "股票或统计任务不存在。"})
+            except StatsNotReady as exc:
+                self.json(409, {"error": str(exc)})
             except (DataError, ValueError) as exc:
                 self.json(422, {"error": str(exc)})
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

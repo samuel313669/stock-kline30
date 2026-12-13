@@ -95,10 +95,12 @@ def import_factor_files(db, requests, *, replace_equal=False, check=None):
                 if (data.get("source") != "Tushare" or data.get("code") != code
                         or not isinstance(data.get("factors"), dict)):
                     continue
-                stamp = data.get("fetchedAt") or data.get("fetchedDate", "")
-                if not isinstance(stamp, str):
+                base_stamp = data.get("baseFetchedAt") or data.get("fetchedAt") or data.get("fetchedDate", "")
+                if not isinstance(base_stamp, str):
                     continue
-                rows = [(code, date, value, stamp) for date, value in data["factors"].items()
+                per_date = data.get("dateFetchedAt") if isinstance(data.get("dateFetchedAt"), dict) else {}
+                rows = [(code, date, value, per_date[date] if isinstance(per_date.get(date), str) else base_stamp)
+                        for date, value in data["factors"].items()
                         if (date in needed if needed is not None else _DATE.fullmatch(date))
                         and type(value) in (int, float) and math.isfinite(value) and value > 0]
                 stat = path.stat()

@@ -18,13 +18,13 @@ def read_block_dat(path, valid_codes):
     groups = []
     for index in range(count):
         offset = 386 + index * 2813
-        name = blob[offset:offset + 9].split(b"\0", 1)[0].decode("gbk").strip()
+        name = blob[offset:offset + 9].split(b"\0", 1)[0].decode("gbk", errors="replace").strip()
         size = struct.unpack_from("<H", blob, offset + 9)[0]
         if size > 400:
             raise ValueError(f"{path.name} 成份数量超出文件容量")
         codes = []
         for i in range(size):
-            code = blob[offset + 13 + i * 7:offset + 19 + i * 7].decode("ascii")
+            code = blob[offset + 13 + i * 7:offset + 19 + i * 7].decode("ascii", errors="ignore")
             if code in valid_codes and code not in codes:
                 codes.append(code)
         if name:
@@ -55,8 +55,8 @@ def read_blk(path, stocks):
 
 
 def read_industries(hy_path, names_path, stocks):
-    assignments = [line.strip().split("|") for line in hy_path.read_text(encoding="gbk").splitlines()]
-    definitions = [line.strip().split("|") for line in names_path.read_text(encoding="gbk").splitlines()]
+    assignments = [line.strip().split("|") for line in hy_path.read_text(encoding="gbk", errors="replace").splitlines()]
+    definitions = [line.strip().split("|") for line in names_path.read_text(encoding="gbk", errors="replace").splitlines()]
     modern = any(len(r) >= 6 and r[2] == "12" and r[5].startswith("X") for r in definitions)
     modern = modern and any(len(r) >= 6 and r[5].startswith("X") for r in assignments)
     kind, column, prefix = ("12", 5, "X") if modern else ("2", 2, "T")

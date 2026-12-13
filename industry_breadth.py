@@ -107,7 +107,7 @@ class IndustryBreadth:
         owner = self.owner
         if config["period"] == "cycle":
             from cycle_periods import resolve
-            resolve(owner.provider, config["cycleContext"], config["adjust"], clock=owner.clock())
+            resolve(owner.provider, config["cycleContext"], config["adjust"], boards=owner.boards_reader(), clock=owner.clock())
         catalog = {stock["key"]: stock for stock in owner.provider.catalog()["stocks"]}
         if config["stock"] not in catalog:
             raise DataError("行业统计股票不存在。")
@@ -177,7 +177,7 @@ class IndustryBreadth:
             raise DataError("行业统计须提供股票代码。")
         if period == "cycle":
             from cycle_periods import resolve
-            _, ranges, context = resolve(owner.provider, payload.get("cycleContext"), adjustment, clock=clock)
+            _, ranges, context = resolve(owner.provider, payload.get("cycleContext"), adjustment, boards=owner.boards_reader(), clock=clock)
             config.update(cycleContext=context, cycleRanges=ranges, basePeriod=context["basePeriod"])
         industry, stocks, prices, factors = self._context(config)
         identity = digest([str(owner.provider.home.resolve()), config, industry, ALGORITHM_VERSION])

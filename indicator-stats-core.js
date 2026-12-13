@@ -49,7 +49,7 @@
   function adjacent(bars, index, period) {
     if (!index) return false;
     if (bars[index].adjacent !== undefined) return bars[index].adjacent;
-    if (["day", "week", "month"].includes(period)) return true;
+    if (["day", "week", "month", "cycle"].includes(period)) return true;
     const times = [570, 780].flatMap(start => Array.from({ length: 120 / Number(period) }, (_, j) => start + (j + 1) * Number(period)));
     const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
     const previous = times.indexOf(minute(bars[index - 1].time)), current = times.indexOf(minute(bars[index].time));

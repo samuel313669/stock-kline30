@@ -150,6 +150,8 @@ class Instrument:
         if ranges is not None:
             for interval in ranges:
                 start = interval.get("labelStart", interval["start"])
+                if period.isdigit():
+                    start = (dt.datetime.fromisoformat(start) - dt.timedelta(minutes=int(period) - 5)).strftime("%Y-%m-%d %H:%M")
                 left = bisect_left(self.raw.times, start)
                 right = bisect_right(self.raw.times, interval["end"])
                 if left < right:
@@ -369,6 +371,10 @@ class ComparisonStats:
                     clock=(clock.date().isoformat(), clock.hour < 15, clock.hour >= 18))
 
     def synthetic_dependency(self, stock):
+        from bank_resonance import is_custom_key
+        if is_custom_key(stock["key"]):
+            snapshot = self.manager.boards.bank_resonance.latest_snapshot() if self.manager.boards.bank_resonance else None
+            return snapshot["version"] if snapshot else None
         reader = self.manager.boards.synthetic_reader()
         spec, groups = reader._config({"industryIds": ["industry:" + stock["key"].rsplit("-", 1)[1]],
                                        "baselineDate": stock.get("baselineDate")})
@@ -411,6 +417,8 @@ class ComparisonStats:
         if not path.is_file():
             reference = catalog[config["reference"]]
             path = self.manager.boards.synthetic_reader().calendar()[2] if reference.get("synthetic") else self.manager._path(reference)
+        if not path.is_file():
+            raise DataError("缺少交易日历日线文件，请在通达信下载日线后重试。")
         config["calendarPath"] = str(path)
         calendar = calendar_dates(path, clock.date())
         today = clock.date().isoformat()
@@ -533,7 +541,7 @@ class ComparisonStats:
         if stock.get("synthetic"):
             if base.isdigit():
                 raise DataError("合成指数不支持分钟统计。")
-            _, records, _, _ = self.manager.boards.synthetic_reader().read(stock["key"], stock.get("baselineDate"), refresh=refresh, end=end.isoformat())
+            _, records, _, _ = self.manager.boards.read_synthetic(stock["key"], stock.get("baselineDate"), refresh=refresh, end=end.isoformat())
             daily = [[row["date"], "15:00", *[row[field] for field in ("open", "high", "low", "close")], row.get("volume")] for row in records if since.isoformat() <= row["date"] <= end.isoformat()]
         else:
             try:
@@ -683,7 +691,7 @@ class ComparisonStats:
             history_calendar = sorted(set(calendar) | {row[0] for row in rows})
             spans = config["recordSpans"] if config["period"] == "cycle" or history_calendar == calendar else record_spans(config, history_calendar)
             return RecordInstrument(rows, factors, adjust, history_calendar, base.isdigit(), spans)
-        period = base if config["period"] != "cycle" else ("5" if base.isdigit() else "day")
+        period = base if config["period"] != "cycle" else (base if base.isdigit() else "day")
         instrument_calendar = prepared["inputCalendar"] if prepared is not None else calendar
         instrument = Instrument(rows, daily, factors, adjust, instrument_calendar, period, config.get("cycleRanges"),
                                 single=config["metric"] == "amplitude" and config["amplitudeAlgorithm"] != "span")
@@ -733,9 +741,9 @@ class ComparisonStats:
                         job_id, config, catalog, calendar, clock, refresh)
                     sources = self.dependency_state(config, catalog, clock)
                     if config["analysis"] == "transition":
-                        result = self.build_transition(job_id, config, catalog, calendar, clock, refresh, prepared_factors)
+                        result = self.build_transition(job_id, config, catalog, calendar, clock, refresh, prepared_factors, sources)
                     else:
-                        result = self.build_records(job_id, config, catalog, calendar, clock, refresh, prepared_factors)
+                        result = self.build_records(job_id, config, catalog, calendar, clock, refresh, prepared_factors, sources)
                 expected_factors = dict(sources["factors"])
                 directory = getattr(owner.provider, "cache_dir", owner.path.parent / "factors")
                 for code, fingerprint in prepared_factor_files.items():
@@ -894,7 +902,7 @@ class ComparisonStats:
         result.update(algorithmVersion=ALGORITHM_VERSION, scopeTotal=len(config["codes"]), series=series, calendar=str(config["calendarPath"]).replace("\\", "/").split("/")[-1])
         return result
 
-    def build_records(self, job_id, config, catalog, calendar, clock, refresh, prepared_factors=None):
+    def build_records(self, job_id, config, catalog, calendar, clock, refresh, prepared_factors=None, sources=None):
         series = [dict(at=at, windows=[dict(window=n, eligible=0, missing=0, counts=dict(high=0, low=0), reasons={})
                                       for n in config["windows"]]) for at in config["timeline"]]
         success = 0
@@ -903,6 +911,8 @@ class ComparisonStats:
             try:
                 instrument, error = self.load(catalog[key], config, calendar, clock, refresh,
                     prepared_factors=prepared_factors), ""
+                if sources is not None and catalog[key].get("synthetic"):
+                    sources["synthetic"][key] = self.synthetic_dependency(catalog[key])
             except (DataError, OSError) as exc:
                 instrument, error = None, redact(str(exc))
             participated = False
@@ -927,7 +937,7 @@ class ComparisonStats:
                     period=config["period"], adjust=config["adjust"], baselineDate=config["baselineDate"], cycleContext=config["cycleContext"],
                     windows=config["windows"], scopeTotal=len(config["codes"]), series=series)
 
-    def build_transition(self, job_id, config, catalog, calendar, clock, refresh, prepared_factors=None):
+    def build_transition(self, job_id, config, catalog, calendar, clock, refresh, prepared_factors=None, sources=None):
         def groups():
             return {side: dict(cohortTotal=0, eligible=0, missing=0, counts=dict(up=0, down=0, flat=0), reasons={})
                     for side in ("up", "down")}
@@ -947,6 +957,8 @@ class ComparisonStats:
             try:
                 instrument, error = self.load(catalog[key], config, calendar, clock, refresh,
                     prepared_factors=prepared_factors), ""
+                if sources is not None and catalog[key].get("synthetic"):
+                    sources["synthetic"][key] = self.synthetic_dependency(catalog[key])
             except (DataError, OSError) as exc:
                 instrument, error = None, redact(str(exc))
             base = instrument.transition_close(config["baselineAt"]) if instrument else None

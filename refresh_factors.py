@@ -76,7 +76,7 @@ def required_dates(provider, code, year, clock):
     stock = {"key": key, "code": code, "exchange": exchange.lower()}
     daily_path = provider.home / "vipdoc" / exchange.lower() / "lday" / f"{exchange.lower()}{key}.day"
     if daily_path.is_file():
-        daily, _ = provider._daily_rows(stock, clock, history_days=480)
+        daily, _ = provider._daily_rows(stock, clock, all_history=True)
         dates.update(row["date"] for row in daily)
     minute_path = provider.home / "vipdoc" / exchange.lower() / "fzline" / f"{exchange.lower()}{key}.lc5"
     if minute_path.is_file():

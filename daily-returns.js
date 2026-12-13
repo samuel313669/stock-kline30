@@ -80,7 +80,7 @@
     try { localStorage.setItem(storageKey, JSON.stringify(settings)); storageAvailable = true; } catch { storageAvailable = false; }
     for (const listener of listeners) listener();
   } };
-  window.createDailyReturns = ({ root, request, key, year, adjustment, endpoint = `/api/stocks/${encodeURIComponent(key)}/daily-returns`, historyDays = null, allHistory = false, refresh = false, esc }) => {
+  window.createDailyReturns = ({ root, request, key, year, adjustment, endpoint = `/api/stocks/${encodeURIComponent(key)}/daily-returns`, historyDays = null, allHistory = false, baselineDate = null, refresh = false, esc }) => {
     let data = null, dates = [], disposed = false, generation = 0, controller = null, paused = false;
     let segments = [], segmentSignature = "", comparisonA = "", comparisonB = "";
     const pct = v => v === null ? "—" : (v > 0 ? "+" : "") + v.toFixed(2) + "%";
@@ -198,7 +198,7 @@
       el("retry").disabled = true;
       el("status").textContent = key.startsWith("index-") ? "正在读取行业指数日线…" : "正在读取个股日线与复权因子…";
       try {
-        const result = await request(`${endpoint}?year=${year}&adjust=${adjustment}${allHistory ? "&allHistory=1" : historyDays ? "&historyDays=" + historyDays : ""}${force ? "&refresh=1" : ""}`, { signal });
+        const result = await request(`${endpoint}?year=${year}&adjust=${adjustment}${allHistory ? "&allHistory=1" : historyDays ? "&historyDays=" + historyDays : ""}${baselineDate ? "&baselineDate=" + encodeURIComponent(baselineDate) : ""}${force ? "&refresh=1" : ""}`, { signal });
         if (disposed || version !== generation) return;
         if (!Array.isArray(result.rows) || result.key !== key) throw new Error("每日行情格式无效，请重试。");
         data = result;

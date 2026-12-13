@@ -74,7 +74,8 @@ class RefreshFactorTests(unittest.TestCase):
         self.stock_cache()
         self.day_cache()
         before = {p: p.read_bytes() for p in self.directory.rglob('*') if p.is_file()}
-        with patch('refresh_factors.MarketData', side_effect=AssertionError('must stay read-only')):
+        with patch('refresh_factors.MarketData', side_effect=AssertionError('must stay read-only')), \
+                patch('market_data.find_tdx_home', side_effect=DataError('missing TDX')):
             status, output = self.run_cli(['--dry-run'])
         self.assertEqual(status, 0)
         self.assertIn(self.code, output)

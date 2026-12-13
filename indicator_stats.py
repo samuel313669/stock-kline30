@@ -90,8 +90,17 @@ class IndicatorStats:
         self.comparison_stats = ComparisonStats(self)
         from bank_resonance import BankResonance
         self.bank_resonance = BankResonance(self)
+        self.boards = None
         self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
                                       ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js", "cycle_periods.py")])
+
+    def boards_reader(self):
+        if self.boards is not None:
+            return self.boards
+        from board_indices import BoardIndices
+        self.boards = BoardIndices(self.provider.home, clock=self.clock, industry=self.industry_indices,
+                                   provider=self.provider, bank_resonance=self.bank_resonance)
+        return self.boards
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -359,7 +368,8 @@ class IndicatorStats:
                   "at": payload.get("at"), "codes": None if payload.get("codes") is None else scope}
         if period == "cycle":
             from cycle_periods import resolve
-            source, ranges, context = resolve(self.provider, payload.get("cycleContext"), adjustment, clock=clock)
+            source, ranges, context = resolve(self.provider, payload.get("cycleContext"), adjustment,
+                                              boards=self.boards_reader(), clock=clock)
             if payload.get("at"):
                 from cycle_periods import intervals
                 ranges = intervals([row for row in source["bars"] if row[0] + " " + row[1] <= payload["at"]],
@@ -371,6 +381,7 @@ class IndicatorStats:
         spec_parts = [description["parameters"], description["priceSources"], period, adjustment, description["lookbacks"], self.formula_version]
         if period == "cycle":
             spec_parts.append(config["cycleContext"])
+            spec_parts.append(config["cycleRanges"])
         if metric_ids is not None:
             spec_parts.append(metric_ids)
         spec = digest(spec_parts)
@@ -487,7 +498,10 @@ class IndicatorStats:
         meta = {"incompleteBars": 0, "recheckAt": None}
         next_record = None
         if period in ("day", "week", "month"):
-            daily, _ = self.provider._daily_rows(stock, clock, history_days=(3840 if config["period"] == "cycle" else 480) if period == "day" else None)
+            daily, _ = self.provider._daily_rows(
+                stock, clock,
+                history_days=(3840 if config["period"] == "cycle" else 480) if period == "day" else None,
+                all_history=(config["period"] == "cycle" and period in ("week", "month")))
             observed = daily[-(3840 if config["period"] == "cycle" else 480):] if period == "day" else daily if config["period"] == "cycle" else [row for row in daily if row["date"].startswith(str(clock.year) + "-")]
             bars = [[row["date"], "15:00", *[row[field] / 100 for field in ("open", "high", "low", "close")], row["volume"]]
                     for row in observed if row["date"] + " 15:00" <= cutoff]
@@ -521,13 +535,15 @@ class IndicatorStats:
                         json.dumps({"coverage": meta, "cutoff": effective_cutoff, "nextRecordAt": next_record})))
         return source_id, raw
 
-    def _import_factors(self, db, stocks, entries, job_id):
+    def _import_factors(self, db, stocks, entries, job_id, current_year=None):
         directory = getattr(self.provider, "cache_dir", None)
         if directory is None:
             return
         directory = Path(directory).absolute()
+        extra_years = {str(current_year)} if current_year is not None else set()
         requests = {directory / f"{stocks[key]['code']}-{year}.json": (stocks[key]['code'], entry['dates'])
-                    for key, entry in entries.items() if 'source' in entry for year in {day[:4] for day in entry['dates']}}
+                    for key, entry in entries.items() if 'source' in entry
+                    for year in ({day[:4] for day in entry['dates']} | extra_years)}
         import_factor_files(db, requests, replace_equal=True, check=lambda: self._check(job_id))
 
     @staticmethod
@@ -552,7 +568,7 @@ class IndicatorStats:
             return freshness[fetched]
 
         self._progress(job_id, phase="读取本地复权因子")
-        self._import_factors(db, stocks, entries, job_id)
+        self._import_factors(db, stocks, entries, job_id, clock.year)
         for key, entry in entries.items():
             self._check(job_id)
             if "source" not in entry:
@@ -569,6 +585,8 @@ class IndicatorStats:
                 try:
                     factors, meta = self.provider.factors(stocks[key]["code"], clock.year, dates, as_of=clock,
                                                           **({"refresh": True} if config.get("refresh") else {}))
+                    if any(date not in factors for date in dates):
+                        raise DataError("本地复权因子缓存未覆盖全部统计日期，请先运行 03-refresh-factors.bat 刷新。")
                     fetched = str(meta.get("factorFetchedAt") or "") if meta.get("factorWarning") else stamp
                     with db:
                         db.execute("DELETE FROM factor_imports")
@@ -714,6 +732,7 @@ class IndicatorStats:
                 full_parts = [description["parameters"], description["priceSources"], config["period"], config["adjust"], config["lookbacks"], self.formula_version]
                 if config["period"] == "cycle":
                     full_parts.append(config["cycleContext"])
+                    full_parts.append(config["cycleRanges"])
                 full_spec = digest(full_parts)
                 cached, success = 0, 0
                 for index, (key, stock) in enumerate(stocks.items()):
@@ -1152,7 +1171,10 @@ class IndicatorStats:
                     entry = snapshot["entries"][key]
                     if not entry.get("result"):
                         continue
-                    stored = unpacked(db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()[0])
+                    row = db.execute("SELECT payload FROM results WHERE id=?", (entry["result"],)).fetchone()
+                    if not row:
+                        raise StatsNotReady("多周期指标统计已更新，请重新查询。")
+                    stored = unpacked(row[0])
                     for row in stored.get("cyclePrices", []):
                         for kind in ("change", "amplitude"):
                             if row[kind] is not None:

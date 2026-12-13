@@ -127,13 +127,14 @@ def samples(rows, ranges):
 
 
 def load_base(provider, key, period, adjustment, *, boards=None, refresh=False, start=None, end=None, clock=None, baseline_date=None):
+    from bank_resonance import is_custom_key
     from board_indices import index_instrument_type
     from industry_indices import is_synthetic
-    if is_synthetic(key):
+    if is_synthetic(key) or is_custom_key(key):
         if boards is None:
             from board_indices import BoardIndices
             boards = BoardIndices(provider.home, clock=lambda: clock or now(), provider=provider)
-        result = boards.synthetic_reader().chart(key, baseline_date, period=period, refresh=refresh)
+        result = boards.chart_synthetic(key, baseline_date, period=period, refresh=refresh)
         if start is not None:
             result["bars"] = [row for row in result["bars"] if start <= at(row) <= end]
         return result
@@ -172,7 +173,7 @@ def load_base(provider, key, period, adjustment, *, boards=None, refresh=False, 
     if key.startswith("index-"):
         if boards is None:
             from board_indices import BoardIndices
-            boards = BoardIndices(provider.home)
+            boards = BoardIndices(provider.home, clock=lambda: clock or now(), provider=provider)
         return boards.index_chart(key, adjustment="none", period=period, refresh=refresh,
                                   history_days=MAX_DAILY_HISTORY if period == "day" else None)
     return provider.stock(key, adjustment=adjustment, period=period, refresh=refresh, fill_missing=True,
@@ -189,7 +190,7 @@ def resolve(provider, descriptor, adjustment, *, boards=None, clock=None, refres
     if reference_adjustment not in ("none", "qfq", "hfq"):
         raise DataError("涨跌段参考复权方式无效。")
     source = load_base(provider, descriptor["reference"], period, reference_adjustment, boards=boards, refresh=refresh,
-                       baseline_date=descriptor.get("baselineDate"))
+                       clock=clock, baseline_date=descriptor.get("baselineDate"))
     ranges = intervals(source["bars"], period, basis, clock, source.get("periodStarts"))
     signature = hashlib.sha256(json.dumps([ALGORITHM_VERSION, descriptor["reference"], period, basis,
                                            reference_adjustment, source["bars"], ranges], sort_keys=True).encode()).hexdigest()

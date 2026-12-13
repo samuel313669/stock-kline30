@@ -112,7 +112,8 @@
     const jumps = document.createElement("div"); jumps.className = "trading-result-links";
     jumps.innerHTML = '<button type="button" class="text-button" data-trading-jump="results">回测结果</button><button type="button" class="text-button" data-trading-jump="comparison">策略对比</button><button type="button" class="text-button" data-trading-jump="trades">交易记录</button>';
     editor.replaceChildren(choose, datesAndCapital, rules, risk, costs, parametersGroup, actions, searchControls, status, jumps);
-    resultsRoot.innerHTML = `<details class="panel trading-search-results" aria-label="策略比较结果" hidden><summary class="section-heading"><h3 class="trading-search-title">最优策略候选</h3><span class="badge trading-ranking-badge">按训练段排序</span></summary><div class="trading-result-body"><p class="trading-search-note section-note" role="status" aria-live="polite"></p><div class="trading-search-data"></div></div></details>
+    resultsRoot.innerHTML = `<div class="trading-lab-tabs" role="navigation" aria-label="策略实验结果导航"><button type="button" class="btn" data-trading-lab-jump="search">全策略排行</button><button type="button" class="btn" data-trading-lab-jump="comparison">多策略资金对比</button><button type="button" class="btn is-active" data-trading-lab-jump="results">当前策略与逐笔</button></div>
+      <details class="panel trading-search-results" aria-label="策略比较结果" hidden><summary class="section-heading"><h3 class="trading-search-title">最优策略候选</h3><span class="badge trading-ranking-badge">按训练段排序</span></summary><div class="trading-result-body"><p class="trading-search-note section-note" role="status" aria-live="polite"></p><div class="trading-search-data"></div></div></details>
       <section class="panel trading-comparison" aria-label="多策略回测对比" hidden><div class="section-heading"><h3>多策略对比</h3><div class="trading-result-actions"><button class="btn trading-comparison-export" type="button">导出对比</button><button class="text-button trading-comparison-clear" type="button">清空</button></div></div><div class="trading-result-body"><p class="trading-comparison-note section-note" role="status" aria-live="polite"></p><div class="trading-comparison-data"></div></div></section>
       <section class="panel trading-results" aria-label="交易回测结果"><div class="section-heading"><h3>回测结果</h3><div class="trading-result-actions"><button class="btn trading-add-comparison" type="button" disabled>加入对比</button><button class="btn trading-export" type="button" disabled>导出CSV</button></div></div><div class="trading-result-body"><p class="trading-result-note section-note" role="status">选择模板或已保存策略即自动回测，也可点击“运行回测”重算。</p><div class="trading-result-data" hidden></div></div></section>`;
     const dataRoot = resultsRoot.querySelector(".trading-result-data"), resultNote = resultsRoot.querySelector(".trading-result-note"), exportButton = resultsRoot.querySelector(".trading-export");
@@ -129,6 +130,15 @@
       onRun(strategy) { cancel(false); draft = clone(strategy); selectedId = ""; renderFields(); persist(); parameterEditor.render(); updateVolumeNote(); run(); },
       onDisplay: display => onResult(active ? result : null, display), onFocusChart: onReturnToChart });
     resultsRoot.querySelector(".trading-results h3").textContent = "策略明细";
+    resultsRoot.querySelector(".trading-lab-tabs")?.addEventListener("click", event => {
+      const btn = event.target.closest("[data-trading-lab-jump]");
+      if (!btn) return;
+      for (const tab of resultsRoot.querySelectorAll("[data-trading-lab-jump]")) tab.classList.toggle("is-active", tab === btn);
+      const kind = btn.dataset.tradingLabJump;
+      const target = kind === "search" ? searchPanel : kind === "comparison" ? comparisonPanel : dataRoot.closest(".trading-results");
+      if (kind === "search" && !searchPanel.hidden) searchPanel.open = true;
+      if (target && !target.hidden) target.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    });
     resultsRoot.append(searchPanel);
     function persist() {
       try {
@@ -656,7 +666,10 @@
     }
     function comparisonWindowBenchmark(viewport, value = comparisonRows[0].result) {
       const rows = viewport.rows;
-      return rows.length ? engine.windowBenchmark(value, context?.stock.bars || [], { start: rows[0].date, end: rows.at(-1).date,
+      const isCycle = (value?.period || context?.period) === "cycle";
+      return rows.length ? engine.windowBenchmark(value, context?.stock.bars || [], {
+        start: isCycle ? rows[0].date + " " + rows[0].time : rows[0].date,
+        end: isCycle ? rows.at(-1).date + " " + rows.at(-1).time : rows.at(-1).date,
         firstIndex: rows[0].index, lastIndex: rows.at(-1).index }) : null;
     }
     function comparisonWindowReturn(row, index, benchmark) {
@@ -855,7 +868,17 @@
       dataRoot.hidden = false; exportButton.disabled = false;
       const s = result.summary;
       const metrics = [["总收益", fmt(s.totalReturn, "%"), s.totalReturn], ["持有基准", fmt(s.benchmarkReturn, "%"), s.benchmarkReturn], ["超额收益", fmt(s.excessReturn, "百分点"), s.excessReturn], ["最大回撤", fmt(s.maxDrawdown, "%")], ["已平仓 / 胜率", s.closedTrades + "笔 / " + fmt(s.winRate, "%")], ["期末仓位", fmt(s.position, "%")], ["浮动盈亏", fmt(s.floatingProfit, "元"), s.floatingProfit]];
-      dataRoot.innerHTML = `${riskEffectDetails(result.riskEffect, result.strategy, true, true)}<div class="trading-detail-tabs" role="tablist" aria-label="策略结果详情"><button class="btn" role="tab" type="button" data-trading-detail="trades" aria-selected="true" tabindex="0">交易记录</button><button class="btn" role="tab" type="button" data-trading-detail="curve" aria-selected="false" tabindex="-1">收益曲线</button><button class="btn" role="tab" type="button" data-trading-detail="summary" aria-selected="false" tabindex="-1">完整统计</button><button class="text-button" type="button" data-trading-detail-comparison ${comparisonRows.length ? "" : "disabled"}>查看多策略对比</button></div>
+      const totalTradesCount = Array.isArray(result.trades) ? result.trades.length : s.closedTrades;
+      const kpiCards = [
+        ["策略总收益", fmt(s.totalReturn, "%"), direction(s.totalReturn), "含费率与滑点"],
+        ["相对持有超额", fmt(s.excessReturn, ""), direction(s.excessReturn), `百分点 · 基准 ${fmt(s.benchmarkReturn, "%")}`],
+        ["最大回撤", fmt(s.maxDrawdown, "%"), Number.isFinite(s.maxDrawdown) && s.maxDrawdown > 0 ? "down" : "flat", "策略闭环最大回撤"],
+        ["交易胜率", fmt(s.winRate, "%"), Number.isFinite(s.winRate) ? (s.winRate >= 50 ? "up" : "down") : "flat", `已平仓 ${s.closedTrades ?? "—"} 笔`],
+        ["平仓 / 总笔数", `${s.closedTrades ?? "—"} / ${totalTradesCount ?? "—"}`, "flat", "累计执行交易"],
+        ["期末仓位", fmt(s.position, "%"), "flat", `浮动盈亏 ${fmt(s.floatingProfit, "元")}`]
+      ];
+      dataRoot.innerHTML = `<div class="trading-kpi-grid" aria-label="策略核心绩效">${kpiCards.map(([title, val, cls, sub]) => `<div class="trading-kpi-card"><span>${title}</span><strong class="mono ${cls}">${val}</strong><small>${sub}</small></div>`).join("")}</div>
+        ${riskEffectDetails(result.riskEffect, result.strategy, true, true)}<div class="trading-detail-tabs" role="tablist" aria-label="策略结果详情"><button class="btn" role="tab" type="button" data-trading-detail="trades" aria-selected="true" tabindex="0">交易记录</button><button class="btn" role="tab" type="button" data-trading-detail="curve" aria-selected="false" tabindex="-1">收益曲线</button><button class="btn" role="tab" type="button" data-trading-detail="summary" aria-selected="false" tabindex="-1">完整统计</button><button class="text-button" type="button" data-trading-detail-comparison ${comparisonRows.length ? "" : "disabled"}>查看多策略对比</button></div>
         <section data-trading-detail-panel="summary" role="tabpanel" aria-label="完整统计" hidden><div class="trading-metrics">${metrics.map(([name, value, sign]) => `<div><span>${name}</span><strong class="${direction(sign)}">${value}</strong></div>`).join("")}</div><p class="section-note">持有基准在区间首根开盘满仓买入，计入本次费率和滑点，期末按收盘价计值；超额收益为策略收益减基准收益，单位为百分点。</p></section>
         <section data-trading-detail-panel="curve" role="tabpanel" aria-label="收益曲线" hidden><div class="trading-curve-heading"><h4>资金曲线</h4><span class="trading-curve-key">白：策略 · 黄：同期满仓持有</span></div><svg class="trading-equity" viewBox="0 0 900 200" role="img" aria-label="策略与同期持有资金曲线"></svg>
         <p class="section-note">期末权益 ${fmt(s.equity)}元；未平仓按末根收盘计价。收盘判断、次根开盘执行，不强制期末卖出；未平仓不计胜率。</p>
@@ -988,7 +1011,7 @@
         }
       },
       run, cancel, editRisk() { $("search-settings").open = true; const input = $("search-stopLoss-min").disabled ? $("search-stopLoss-enabled") : $("search-stopLoss-min"); input.scrollIntoView?.({ block: "nearest" }); input.focus({ preventScroll: true }); }, editParameters() { $("parameters").open = true; parameterEditor.editCurrent(); const input = $("parameter-editor").querySelector("input"); input?.scrollIntoView?.({ block: "nearest" }); input?.focus({ preventScroll: true }); },
-      capture() { readFields(); readSearchFields(); return { version: 1, draft: engine.normalizeStrategy(draft), range: contextKey ? clone(ranges[contextKey]) : null, search: engine.normalizeSearch(searchOptions) }; },
+      capture() { readFields(); readSearchFields(); return { version: 1, draft: engine.normalizeStrategy(draft), range: contextKey && ranges[contextKey] ? clone(ranges[contextKey]) : null, search: engine.normalizeSearch(searchOptions) }; },
       validate(value) { if (value?.version !== 1) throw new Error("交易方案版本无效。"); engine.normalizeStrategy(value.draft); if (value.search !== undefined) engine.normalizeSearch(value.search); if (value.range && (!/^\d{4}-\d{2}-\d{2}$/.test(value.range.start) || !/^\d{4}-\d{2}-\d{2}$/.test(value.range.end) || value.range.start > value.range.end)) throw new Error("交易方案日期无效。"); },
       restore(value) { this.validate(value); clearComparison(); draft = engine.normalizeStrategy(value.draft); selectedId = ""; if (value.search !== undefined) searchOptions = engine.normalizeSearch(value.search); if (value.range && contextKey) ranges[contextKey] = clone(value.range); renderFields(); renderSearchFields(); updateRange(); changed(); },
       getSnapshot: () => result,

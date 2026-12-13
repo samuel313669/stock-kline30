@@ -19,7 +19,7 @@ TDX_MARKET_INDICES = ("880008", "880009", "880018", "880019", "880038", "880039"
 INDEX_PATTERNS = {"sh": r"(?:000[0-9]{3}|" + "|".join(TDX_MARKET_INDICES) + ")", "sz": r"399[0-9]{3}", "bj": r"899[0-9]{3}"}
 INDEX_CATEGORIES = {"sh": "沪市指数", "sz": "深市指数", "bj": "北证指数"}
 MARKET_INDEX_CATEGORIES = ("主要指数", *INDEX_CATEGORIES.values())
-CHART_INDEX_CATEGORIES = ("行业", "行业（旧版）", "概念", *MARKET_INDEX_CATEGORIES)
+CHART_INDEX_CATEGORIES = ("行业", "行业（旧版）", "概念", "自定义", *MARKET_INDEX_CATEGORIES)
 # Ranking only: names and availability always come from the local TDX directory.
 MAIN_INDICES = ("sh:000001", "sz:399001", "sz:399006", "sh:000688", "sh:000680",
                 "sh:000698", "sh:000699", "sh:000300", "sh:000016", "sh:000010",
@@ -38,6 +38,8 @@ for _code, _scope in zip(TDX_MARKET_INDICES[::2], ("全A", "主板", "创业板"
 def index_instrument_type(category):
     if category == "概念":
         return "concept-index"
+    if category == "自定义":
+        return "custom-index"
     return "market-index" if category in MARKET_INDEX_CATEGORIES else "industry-index"
 
 
@@ -182,6 +184,24 @@ class BoardIndices:
             self.industry = IndicatorStats(self.provider or MarketData(home=self.home), clock=self.clock).industry_indices
         return self.industry
 
+    def read_synthetic(self, key, baseline=None, *, refresh=False, end=None):
+        from bank_resonance import is_custom_key
+        if is_custom_key(key):
+            if not self.bank_resonance:
+                raise DataError("银行共振自定义指数服务未初始化。")
+            return self.bank_resonance.read(key, end=end)
+        return self.synthetic_reader().read(key, baseline, refresh=refresh, end=end)
+
+    def chart_synthetic(self, key, baseline=None, *, period="day", history_days=None, refresh=False, daily=False, all_history=False):
+        from bank_resonance import is_custom_key
+        if is_custom_key(key):
+            if not self.bank_resonance:
+                raise DataError("银行共振自定义指数服务未初始化。")
+            return self.bank_resonance.chart(key, baseline, period=period, history_days=history_days,
+                                             refresh=refresh, daily=daily, all_history=all_history)
+        return self.synthetic_reader().chart(key, baseline, period=period, history_days=history_days,
+                                             refresh=refresh, daily=daily, all_history=all_history)
+
     def chart_catalog(self):
         original_error = None
         try:
@@ -189,10 +209,12 @@ class BoardIndices:
         except DataError as exc:
             original_error = exc
             result = {"indices": [], "meta": {"warnings": ["缺少通达信原始指数目录。"]}}
+        custom = self.bank_resonance.catalog() if self.bank_resonance else []
+        added_custom = False
         try:
             synthetic = self.synthetic_reader().catalog()
-            custom = self.bank_resonance.catalog() if self.bank_resonance else []
             result = {**result, "indices": [*result["indices"], *synthetic, *custom]}
+            added_custom = True
             if not result["indices"] and original_error:
                 raise original_error
             days, source, _ = self.industry.calendar()
@@ -201,6 +223,8 @@ class BoardIndices:
             return {**result,
                     "meta": {**result["meta"], "industryBaselineDate": baseline, "industryCalendar": days, "industryCalendarSource": source}}
         except DataError as exc:
+            if custom and not added_custom:
+                result = {**result, "indices": [*result["indices"], *custom]}
             if not result["indices"] and original_error:
                 raise original_error
             return {**result, "meta": {**result["meta"], "industryIndexError": str(exc)}}

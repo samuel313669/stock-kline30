@@ -67,12 +67,15 @@ function closeFixture(holder) {
 
 function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:399006', 'sh:000680'], thresholds: {
   up: { enabled: true, value: 5 }, down: { enabled: true, value: 5 }, amplitude: { enabled: false, value: 5 }
-} }, savedStorage = {}, { initialStrategyRun = false, freshChart = false } = {}) {
+} }, savedStorage = {}, { initialStrategyRun = false, freshChart = false, freshView = false } = {}) {
   const dom = new JSDOM(fs.readFileSync(path.join(project, 'index.html'), 'utf8'), {
     url: 'http://127.0.0.1:8765', runScripts: 'outside-only', pretendToBeVisual: true
   });
   t.after(closeFixture.bind(null, { window: dom.window }));
   const { window } = dom, requests = [], errors = [], downloads = [];
+  if (!freshView) {
+    window.__kline30DefaultView = 'chart';
+  }
   const quoteJobs = new Map();
   window.innerWidth = 1440;
   // Existing chart tests isolate their own feature; event tests explicitly enable announcements.
@@ -105,6 +108,14 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
     else if (route === '/api/board-indices') value = { indices, meta: {} };
     else if (route === '/api/bank-resonance') value = bankResonanceEmpty();
     else if (route === '/api/quotes/calendar') value = { dates, asOf: `${year}-10-17T16:00:00+08:00` };
+    else if (route === '/api/quotes/patterns') value = {
+      date: dates.at(-1), asOf: `${dates.at(-1)}T15:00:00+08:00`, window: body.window || 60, adjust: body.adjust || 'qfq',
+      rows: (body.codes || []).map(item => {
+        const key = typeof item === 'string' ? item : item?.key;
+        if (key === '000001') return { key, status: 'candidate', matched: true, type: 'rounding-bottom', label: '圆弧底', side: 'bottom', fitPct: 91.2, depthPct: 16.4, recoveryPct: 102.0, bottomWidthPct: 34.0, reason: '模拟圆弧底候选' };
+        return { key, status: 'none', matched: false, type: null, label: '未命形态', side: null, fitPct: null, depthPct: null, recoveryPct: null, bottomWidthPct: null, reason: '未达到形态拟合规则' };
+      })
+    };
     else if (route === '/api/quotes/analysis/jobs') {
       const id = 'quotes-' + quoteJobs.size;
       value = { id, status: 'complete', total: body.codes.length, completed: body.codes.length, date: body.date === 'latest' ? dates.at(-1) : body.date,
@@ -137,11 +148,23 @@ function setup(t, intercept, markerSettings = { enabled: true, boardIds: ['sz:39
       value.previousCloses = Object.fromEntries(dates.map((date, i) => [date, { date: dates[i - 1] || `${year}-01-02`, close: 10 + i * .3,
         high: 10.2 + i * .3, low: 9.8 + i * .3, open: 10.1 + i * .3 }]));
     } else if (route.startsWith('/api/market-stats/jobs')) value = { id: 'v1', status: 'complete', processed: 2, total: 2, success: 2, missing: 0, empty: 0, error: 0, cached: 2 };
-    else if (route === '/api/market-stats/query') value = {
-      version: 'v1', start: body.start || dates[0], end: body.end || dates.at(-1), calendarEnd: dates.at(-1),
-      tradingDays: 10, summary, coverage, page: 1, pageSize: 60, total: 2,
-      ranking: stocks.map(stock => ({ ...stock, ...summary[0] })), dataMeta: { updatedAt: dates.at(-1) }
-    };
+    else if (route === '/api/market-stats/query') {
+      const slotMatrix = stocks.map((stock, idx) => ({
+        key: stock.key, code: stock.code, name: stock.name,
+        slots: Object.fromEntries(times.map((slot, sIdx) => {
+          if (idx === 1 && slot === '15:00') return [slot, null];
+          const avgReturn = Number((((idx === 0 ? 0.65 : -0.35) + (sIdx % 3 - 1) * 0.25)).toFixed(2));
+          const upRate = avgReturn > 0 ? 65 : avgReturn < 0 ? 35 : 50;
+          return [slot, { slot, count: 20, up: Math.round(upRate / 5), down: 20 - Math.round(upRate / 5), flat: 0,
+            upRate, avgReturn, avgAmplitude: Number((1.1 + sIdx * 0.15).toFixed(2)), avgVolume: 100, totalVolume: 2000 }];
+        }))
+      }));
+      value = {
+        version: 'v1', start: body.start || dates[0], end: body.end || dates.at(-1), calendarEnd: dates.at(-1),
+        tradingDays: 10, summary, coverage, page: 1, pageSize: 60, total: 2,
+        ranking: stocks.map(stock => ({ ...stock, ...summary[0] })), slotMatrix, dataMeta: { updatedAt: dates.at(-1) }
+      };
+    }
     else if (route.startsWith('/api/period-stats/jobs')) value = { id: 'p1', status: 'complete', warnings: [] };
     else if (route === '/api/period-stats/query') value = {
       version: 'v1', periodVersion: 'p1', start: body.start, end: body.end, tradingDays: 10,

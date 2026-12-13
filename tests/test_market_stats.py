@@ -399,6 +399,43 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 403)
         error.exception.close()
 
+    def test_slot_matrix_pagination_missing_slots_cache_and_export(self):
+        # Give stock 1 both 10:00 and 10:30 bars on 2026-01-07 while stock 2 only has 10:00.
+        day = dt.date(2026, 1, 7)
+        slot1 = b"".join(minute(day, m, (10, 12, 9, 11)) for m in range(575, 601, 5))
+        slot2 = b"".join(minute(day, m, (10, 12, 9, 9)) for m in range(605, 631, 5))
+        self.file(1).write_bytes(slot1 + slot2)
+        self.build()
+
+        page1 = self.manager.query({"page": 1, "pageSize": 1})
+        self.assertEqual([r["key"] for r in page1["slotMatrix"]], ["000001"])
+        s1_slots = page1["slotMatrix"][0]["slots"]
+        self.assertEqual(set(s1_slots), {"10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"})
+        self.assertEqual(s1_slots["10:00"]["avgReturn"], 10.0)
+        self.assertEqual(s1_slots["10:30"]["avgReturn"], -10.0)
+        for empty_slot in ("11:00", "11:30", "13:30", "14:00", "14:30", "15:00"):
+            self.assertIsNone(s1_slots[empty_slot])
+
+        page2 = self.manager.query({"page": 2, "pageSize": 1})
+        self.assertEqual([r["key"] for r in page2["slotMatrix"]], ["000002"])
+        s2_slots = page2["slotMatrix"][0]["slots"]
+        self.assertEqual(s2_slots["10:00"]["avgReturn"], 10.0)
+        self.assertIsNone(s2_slots["10:30"])
+
+        # Cache hit preserves identical slotMatrix, while export omits it.
+        cached_page2 = self.manager.query({"page": 2, "pageSize": 1})
+        self.assertEqual(cached_page2["slotMatrix"], page2["slotMatrix"])
+        exported = self.manager.query({}, export=True)
+        self.assertNotIn("slotMatrix", exported)
+
+        # Scope / search filtering and snapshot rebuild update slotMatrix cleanly.
+        filtered = self.manager.query({"codes": ["000001"], "search": "000001"})
+        self.assertEqual([r["key"] for r in filtered["slotMatrix"]], ["000001"])
+        self.file(2).write_bytes(slot1 + slot2)
+        self.build()
+        rebuilt = self.manager.query({"codes": ["000002"]})
+        self.assertEqual(rebuilt["slotMatrix"][0]["slots"]["10:30"]["avgReturn"], -10.0)
+
 
 if __name__ == "__main__":
     unittest.main()

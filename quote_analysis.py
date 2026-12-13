@@ -18,7 +18,7 @@ import uuid
 
 import numpy as np
 
-from market_data import DataError, ROOT, TZ
+from market_data import DataError, ROOT, TZ, valid_factor
 from quotes import DAILY, fingerprint
 from quote_memory import QuoteMemory
 from runtime_support import file_fingerprints
@@ -239,32 +239,44 @@ class QuoteAnalysis:
         return raw, actual_time, provisional, (before, fingerprint(minute_path))
 
     def _chips(self, stock, target, adjustment, parameters, factors, signature, raw):
+        years = list(dict.fromkeys([str(self.quotes.clock().astimezone(TZ).year), target[:4]]))
         if parameters.get("chipSource", "local") == "tushare":
             from chip_costs import FIELDS, validate_rows
-            path = self.quotes.provider.cache_dir / "chip-costs" / f"{stock['code']}-{target[:4]}.json"
-            data = self.quotes._json(path)
-            if data.get("version") != 1 or data.get("code") != stock["code"] or data.get("source") != "Tushare cyq_perf":
-                return []
-            try:
-                rows = [row for row in validate_rows(data.get("rows")) if row["date"] == target]
-            except DataError:
-                return []
-            factor = factors.get(target) if adjustment != "none" else 1
-            if not factor:
-                return []
-            scale = factor if adjustment == "hfq" else 1
-            return [{**row, **{field: row[field] * scale if row[field] is not None and math.isfinite(row[field] * scale) else None for field in FIELDS}} for row in rows]
-        path = self.quotes.provider.cache_dir / "chip-costs/local" / f"{stock['code']}-{target[:4]}-{adjustment}-{parameters.get('chipLookback', 120)}.json"
-        data = self.quotes._json(path)
-        saved = data.get("signature", [])
-        # The saved model includes its anchor, end date, raw signature and factor digest.
+            for year in years:
+                path = self.quotes.provider.cache_dir / "chip-costs" / f"{stock['code']}-{year}.json"
+                data = self.quotes._json(path)
+                if data.get("version") != 1 or data.get("code") != stock["code"] or data.get("source") != "Tushare cyq_perf":
+                    continue
+                try:
+                    rows = [row for row in validate_rows(data.get("rows")) if row["date"] == target]
+                except DataError:
+                    continue
+                if not rows:
+                    continue
+                factor = factors.get(target) if adjustment != "none" else 1
+                if not factor:
+                    return []
+                scale = factor if adjustment == "hfq" else 1
+                return [{**row, **{field: row[field] * scale if row[field] is not None and math.isfinite(row[field] * scale) else None for field in FIELDS}} for row in rows]
+            return []
         days = sorted(raw)[-(481 + parameters.get("chipLookback", 120)):]
         values = {day: factors[day] for day in days if day in factors} if adjustment != "none" else {}
-        digests = {hashlib.sha256(json.dumps(candidate, sort_keys=True).encode()).hexdigest() for candidate in
-                   (values, {day: float(value) for day, value in values.items()})}
-        if data.get("version") != 1 or len(saved) != 5 or saved[:2] != list(signature[0] or ()) or saved[2] != target or saved[3] != target or saved[4] not in digests:
-            return []
-        return [row for row in data.get("rows", []) if row.get("date", "") <= target]
+        candidates = [values, {day: float(value) for day, value in values.items()}]
+        for year in years:
+            if adjustment != "none":
+                factor_file = self.quotes._json(self.quotes.provider.cache_dir / f"{stock['code']}-{year}.json")
+                if factor_file.get("source") == "Tushare" and factor_file.get("code") == stock["code"] and isinstance(factor_file.get("factors"), dict):
+                    valid_map = {day: val for day, val in factor_file["factors"].items() if valid_factor(day, val)}
+                    candidates.append(valid_map)
+                    candidates.append({day: float(val) for day, val in valid_map.items()})
+        digests = {hashlib.sha256(json.dumps(candidate, sort_keys=True).encode()).hexdigest() for candidate in candidates}
+        for year in years:
+            path = self.quotes.provider.cache_dir / "chip-costs/local" / f"{stock['code']}-{year}-{adjustment}-{parameters.get('chipLookback', 120)}.json"
+            data = self.quotes._json(path)
+            saved = data.get("signature", [])
+            if data.get("version") == 1 and len(saved) == 5 and saved[:2] == list(signature[0] or ()) and saved[2] == target and saved[3] == target and saved[4] in digests:
+                return [row for row in data.get("rows", []) if row.get("date", "") <= target]
+        return []
 
     def _factor_version(self):
         directory = self.quotes.provider.cache_dir
@@ -371,7 +383,9 @@ class QuoteAnalysis:
             raise DataError("后台预热需要明确的已收盘交易日和分析字段。")
         clock, target = self.quotes.context(payload)
         calendar = self.quotes.calendar(clock)["dates"]
-        target = target or (calendar[-1] if calendar else clock.date().isoformat())
+        if target is None:
+            closed = [day for day in calendar if day < clock.date().isoformat()] if clock.hour < 15 else calendar
+            target = closed[-1] if closed else (calendar[-1] if calendar else clock.date().isoformat())
         config = {"parameters": parameters, "metricIds": metric_ids, "fields": fields, "adjust": adjustment,
                   "latest": payload.get("date") in (None, "", "latest")}
         identity = uuid.uuid4().hex
@@ -413,7 +427,8 @@ class QuoteAnalysis:
             catalog = {s["key"]: s for s in self.quotes.provider.catalog()["stocks"]}
             if self.quotes.boards and any(c["key"].startswith("index-") for c in codes):
                 try:
-                    catalog.update({"index-" + s["id"].replace(":", "-"): s for s in self.quotes.boards.catalog()["indices"]})
+                    catalog.update({"index-" + s["id"].replace(":", "-"): {**s, "key": "index-" + s["id"].replace(":", "-")}
+                                    for s in self.quotes.boards.catalog()["indices"]})
                 except DataError:
                     pass
             if config["latest"] and target != clock.date().isoformat():
@@ -573,7 +588,7 @@ class QuoteAnalysis:
         with self.lock:
             fast = self.fast_cache.get(fast_key)
         warmed = self.memory.get(("prewarm-fast", fast_key)) if not fast or fast[:2] != (factor_version, price_version) else None
-        fast = fast or warmed
+        fast = warmed or fast
         if fast and fast[:2] == (factor_version, price_version) and "chipCost" not in config["metricIds"]:
             return {"row": {**fast[2], "cutoff": clock.isoformat(timespec="seconds")}, "cached": True,
                     **({"fast": (fast_key, *fast[:2])} if warmed else {})}

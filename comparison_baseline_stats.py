@@ -123,7 +123,7 @@ def calculate(manager, stock, row, spans, segment_ranges, required_dates, mode, 
     if not required_dates:
         return
     if stock.get("synthetic"):
-        _, records, coverage, _ = manager.boards.synthetic_reader().read(stock["key"], stock.get("baselineDate"), refresh=refresh)
+        _, records, coverage, _ = manager.boards.read_synthetic(stock["key"], stock.get("baselineDate"), refresh=refresh)
         daily = {value["date"]: value for value in records if value["date"] <= cutoff.isoformat()}
         errors = {value["date"]: "零有效样本，缺少合成日线。" for value in coverage if not value["eligible"]}
     else:
@@ -164,8 +164,10 @@ def calculate(manager, stock, row, spans, segment_ranges, required_dates, mode, 
             if not daily.get(day):
                 raise DataError(errors.get(day) or f"缺少共同交易日{day}的日线行情。")
 
+    scale = 1 if stock.get("synthetic") else 100
+
     def price(day, field, values):
-        return daily[day][field] / 100 * values[day]
+        return daily[day][field] / scale * values[day]
 
     for horizon, sides in spans.items():
         for side, days in sides.items():

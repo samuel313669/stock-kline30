@@ -18,7 +18,7 @@ RETURN_RANGES = {"recent3": (3, 0), "recent6": (6, 0), "recent10": (10, 0), "rec
 FORWARD_RANGES = {"future1": 1, "future3": 3, "future5": 5, "future10": 10, "future20": 20}
 
 
-def sample_segments(segments, target):
+def sample_segments(segments, target, anchor_index=None):
     """Keep first/last and chronological min/max per bucket, preserving gaps.
 
     The target is approximate: each disconnected segment retains its endpoints.
@@ -39,6 +39,11 @@ def sample_segments(segments, target):
             rows = segment[len(segment) * bucket // buckets:len(segment) * (bucket + 1) // buckets]
             for row in (rows[0], min(rows, key=lambda p: p[1]), max(rows, key=lambda p: p[1]), rows[-1]):
                 kept[row[0]] = row
+        if anchor_index is not None and anchor_index not in kept:
+            for row in segment:
+                if row[0] == anchor_index:
+                    kept[row[0]] = row
+                    break
         result.append([kept[index] for index in sorted(kept)])
     return result
 
@@ -85,7 +90,8 @@ def build_curve(timeline, closes, baseline_at, target, missing_label, *, roundin
     maximum = max(point[1] for segment in segments for point in segment)
     draw_metrics = {"maxAbsPct": max(abs(minimum), abs(maximum)), "rangePct": maximum - minimum,
                     "returnStdPct": statistics.pstdev(returns) if len(returns) >= 2 else None}
-    sampled = sample_segments(segments, target)
+    anchor_index = timeline.index(baseline_at) if baseline_at in timeline else None
+    sampled = sample_segments(segments, target, anchor_index=anchor_index)
     observed = sum(map(len, segments))
     return {"segments": sampled, "count": observed, "missing": len(timeline) - observed,
             "lastAt": timeline[last], "lastPct": segments[-1][-1][1],
@@ -173,14 +179,16 @@ class StockComparison:
 
     @staticmethod
     def _valid_key(key):
+        from bank_resonance import is_custom_key
         from industry_indices import is_synthetic
-        return is_synthetic(key) or isinstance(key, str) and re.fullmatch(r"(?:[0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6})", key) is not None
+        return is_synthetic(key) or is_custom_key(key) or isinstance(key, str) and re.fullmatch(r"(?:[0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6})", key) is not None
 
     def _catalog(self, keys, baseline_date=None):
         catalog = {row["key"]: row for row in self.provider.catalog()["stocks"]}
         if any(isinstance(key, str) and key.startswith("index-") for key in keys):
+            from bank_resonance import is_custom_key
             from industry_indices import is_synthetic
-            rows = self.boards.chart_catalog()["indices"] if any(is_synthetic(key) for key in keys) else self.boards.catalog()["indices"]
+            rows = self.boards.chart_catalog()["indices"] if any(is_synthetic(key) or is_custom_key(key) for key in keys) else self.boards.catalog()["indices"]
             for row in rows:
                 if row["category"] in CHART_INDEX_CATEGORIES:
                     key = row["id"] if row.get("synthetic") else "index-" + row["id"].replace(":", "-")
@@ -296,7 +304,7 @@ class StockComparison:
                 stock = catalog[code]
                 stock_mode = "none" if stock.get("instrumentType") else mode
                 if stock.get("synthetic"):
-                    _, rows, _, _ = self.boards.synthetic_reader().read(code, payload.get("baselineDate"), refresh=refresh)
+                    _, rows, _, _ = self.boards.read_synthetic(code, payload.get("baselineDate"), refresh=refresh)
                 else:
                     rows = self._recent_days(self._path(stock), clock, max_days, since, end_date=until) if since else []
                 prices = {row["date"]: row["close"] for row in rows}
@@ -561,7 +569,7 @@ class StockComparison:
             return (build_rolling_curve(timeline, calculation, closes, lookback, target, **options) if curve_mode == "rolling"
                     else build_curve(timeline, closes, baseline_at, target, "收盘行情", **options))
         if stock.get("synthetic"):
-            source = self.boards.synthetic_reader().chart(stock["key"], stock.get("baselineDate"), period=period, refresh=refresh)
+            source = self.boards.chart_synthetic(stock["key"], stock.get("baselineDate"), period=period, refresh=refresh)
             closes = {row[0] + " " + row[1]: row[5] for row in source["bars"]}
             return {"key": stock["key"], **curve(closes), "meta": source["meta"]}
         if stock.get("instrumentType"):

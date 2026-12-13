@@ -2,12 +2,12 @@
   "use strict";
 
   window.createGlobalStockSearch = ({ root, getInstruments, getFavorites, toggleFavorite, getSummary,
-    typeLabel, catalogStatus, ensureCatalog, retryCatalog, onConfirm, onVisibilityChange, restoreFocus, keysEnabled }) => {
+    typeLabel, catalogStatus, ensureCatalog, retryCatalog, onConfirm, onCommand, commands = [], onVisibilityChange, restoreFocus, keysEnabled }) => {
     const input = root.querySelector("#global-stock-search-input"), list = root.querySelector("#global-stock-results");
     const status = root.querySelector("#global-stock-status"), retry = root.querySelector("#global-search-retry");
     const previous = root.querySelector("#global-search-prev"), next = root.querySelector("#global-search-next");
     const home = document.createComment("global-stock-search-home"); root.before(home);
-    let matches = [], selected = -1, page = 0, origin = null, composing = false;
+    let matches = [], commandMatches = [], selected = -1, page = 0, origin = null, composing = false;
     const pageSize = 60;
     const panel = window.createStockSearchWindow({ root, prefix: "global-search-window", name: "键盘精灵",
       storageKey: "kline30.global-search-window.v1", floatingOnly: true, initialAnchor: "center",
@@ -24,6 +24,39 @@
     }
     function render(reset = false) {
       if (root.hidden) return;
+      const trimmed = input.value.trim();
+      const commandMode = trimmed.startsWith(".");
+      if (commandMode) {
+        const needle = trimmed.slice(1).trim();
+        commandMatches = commands.filter(cmd => !needle || cmd.number.startsWith(needle) || cmd.label.includes(needle));
+        matches = [];
+        selected = reset ? (commandMatches.length ? 0 : -1) : Math.max(0, Math.min(commandMatches.length - 1, selected));
+        if (!commandMatches.length) selected = -1;
+        list.replaceChildren();
+        commandMatches.forEach((cmd, index) => {
+          const row = document.createElement("div"); row.className = "global-search-row";
+          const button = document.createElement("button"); button.type = "button"; button.className = "global-stock-result global-command-result";
+          button.id = "global-stock-option-" + index; button.dataset.command = cmd.number;
+          button.setAttribute("role", "option"); button.setAttribute("aria-selected", String(index === selected));
+          const name = document.createElement("strong"); name.textContent = `.${cmd.number} · ${cmd.label}`;
+          const code = document.createElement("span"); code.className = "global-search-identity";
+          code.textContent = "工作台快捷跳转";
+          const value = document.createElement("span"); value.className = "global-search-value"; value.textContent = "Enter";
+          button.append(name, code, value);
+          button.addEventListener("click", () => confirm(index));
+          row.append(button); list.append(row);
+        });
+        status.textContent = commandMatches.length ? "快捷命令：↑↓选择，Enter 直接切换工作台或列表分类。" : "未找到匹配的工作台命令（支持 .1 ~ .9）。";
+        retry.hidden = true;
+        root.querySelector("#global-stock-count").textContent = String(commandMatches.length);
+        root.querySelector("#global-search-page").textContent = "1 / 1";
+        previous.disabled = true; next.disabled = true;
+        if (selected >= 0) input.setAttribute("aria-activedescendant", "global-stock-option-" + selected);
+        else input.removeAttribute("aria-activedescendant");
+        panel.sync();
+        return;
+      }
+      commandMatches = [];
       const query = SearchUtils.normalizeSearch(input.value), highlighted = reset ? null : matches[selected]?.key;
       const favorites = getFavorites();
       matches = query ? getInstruments().filter(stock => SearchUtils.matchesSearch(stock, query))
@@ -97,6 +130,12 @@
       if (focus) restoreFocus(target);
     }
     function confirm(index = selected) {
+      if (commandMatches.length) {
+        const command = commandMatches[index >= 0 ? index : 0];
+        if (!command) return;
+        close({ focus: false }); onCommand?.(command);
+        return;
+      }
       const stock = matches[index];
       if (!stock) return;
       close({ focus: false }); onConfirm(stock.key);
@@ -124,9 +163,11 @@
       if (event.key === "Escape") { event.preventDefault(); close(); }
       else if (event.target === input && ["ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault();
-        if (!matches.length) return;
-        selected = Math.max(0, Math.min(matches.length - 1, selected + (event.key === "ArrowUp" ? -1 : 1)));
-        page = Math.floor(selected / pageSize); render();
+        const total = commandMatches.length || matches.length;
+        if (!total) return;
+        selected = Math.max(0, Math.min(total - 1, selected + (event.key === "ArrowUp" ? -1 : 1)));
+        if (!commandMatches.length) page = Math.floor(selected / pageSize);
+        render();
         list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
       } else if (event.target === input && event.key === "Enter") {
         event.preventDefault(); if (!event.repeat) confirm();

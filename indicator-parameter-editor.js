@@ -102,7 +102,7 @@
         const values = Object.fromEntries(selected.map(group => {
           const raw = readDraft(group);
           return [group, Object.fromEntries(Object.entries(p.definitions[group].fields).map(([key, info]) => [key,
-            Array.isArray(info.value) ? raw[key].trim().split(/[,，、/\s]+/).filter(Boolean).map(Number) : Number(raw[key])]))];
+            Array.isArray(info.value) ? raw[key].trim().split(/[,，、/\s]+/).filter(Boolean).map(Number) : (raw[key].trim() === "" ? NaN : Number(raw[key]))]))];
         }));
         let next;
         if (!getGroupPeriod || target === "daily") next = p.applyParameters(getSettings(), editing, values);

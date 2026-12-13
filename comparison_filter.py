@@ -105,7 +105,7 @@ def calculate(manager, stock, row, days, calendar, period, mode, refresh, includ
     mode = "none" if stock.get("instrumentType") else mode
     start, end = dt.date.fromisoformat(days[0]), dt.date.fromisoformat(days[-1])
     if stock.get("synthetic"):
-        _, rows, coverage, _ = manager.boards.synthetic_reader().read(stock["key"], stock.get("baselineDate"), refresh=refresh)
+        _, rows, coverage, _ = manager.boards.read_synthetic(stock["key"], stock.get("baselineDate"), refresh=refresh)
         daily, errors = {value["date"]: value for value in rows}, {value["date"]: "零有效样本，缺少合成日线。" for value in coverage if not value["eligible"]}
         if period.isdigit():
             raise DataError("行业合成指数不支持分钟周期。")
@@ -250,6 +250,8 @@ def calculate(manager, stock, row, days, calendar, period, mode, refresh, includ
                         raise DataError("缺少首根分钟K线的前收盘基准。")
                     bars.append((bar[3] - bar[4]) * values[day] / previous * 100)
                     previous = bar[5] * values[day]
+        if not bars:
+            raise DataError("固定日期范围内没有重叠的有效K线，无法计算单根振幅。")
         row["coverage"].update(validBars=len(bars), validAmplitudes=len(bars))
         return [max(bars), sum(bars) / len(bars)]
     assign(("maxAmplitude", "avgAmplitude"), bar_amplitudes)

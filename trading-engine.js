@@ -175,7 +175,7 @@
       for (const output of ["fast", "slow"]) add(source + ":" + output, label + " · " + (parameters.periodNames[groupPeriod(group, period, basePeriod)] || "不支持") + " EMA" + p[group][output], source, output, p[group][output], group);
     }
     for (const row of result) {
-      row.period = groupPeriod(row.group, period);
+      row.period = groupPeriod(row.group, period, basePeriod);
       const priceKind = row.kind === "price" ? row.output === "selected" ? "selectedPrice" : null : row.kind === "highest" ? "recordHigh" : row.kind === "lowest" ? "recordLow" : row.group === "gmma" ? "gmma" : ["market", "industry", "higher"].includes(row.kind) ? row.group : row.kind === "dailyReturn" ? "rangeReturn" : row.kind;
       row.priceKind = priceKind;
       row.priceSource = row.kind === "regression" ? parameters.priceNames[parameters.resolvePriceSource(settings, "regression", row.priceRole)] : parameters.priceSummary(settings, priceKind);
@@ -270,17 +270,18 @@
     return value;
   }
   function stallHistory(bars, config) {
-    const result = { buy: [], sell: [], reboundReady: [], lowIndex: [], highIndex: [] };
-    const highs = [], lows = []; let highHead = 0, lowHead = 0, lowIndex = -1, highIndex = -1, peakIndex = -1, valid = 0;
+    const result = { buy: [], sell: [], reboundReady: [], lowIndex: [], highIndex: [], readyStart: [] };
+    const highs = [], lows = []; let highHead = 0, lowHead = 0, lowIndex = -1, highIndex = -1, peakIndex = -1, valid = 0, readyStart = -1;
     for (const [i, bar] of bars.entries()) {
       while (highHead < highs.length && highs[highHead] < i - config.lookback) highHead++;
       while (lowHead < lows.length && lows[lowHead] < i - config.lookback) lowHead++;
       if (![bar.h, bar.l, bar.c].every(Number.isFinite)) {
-        highs.length = lows.length = 0; highHead = lowHead = valid = 0; lowIndex = highIndex = peakIndex = -1;
-        for (const key of Object.keys(result)) result[key].push(key.endsWith("Index") ? -1 : null);
+        highs.length = lows.length = 0; highHead = lowHead = valid = 0; lowIndex = highIndex = peakIndex = readyStart = -1;
+        for (const key of Object.keys(result)) result[key].push(key.endsWith("Index") || key === "readyStart" ? -1 : null);
         continue;
       }
       const ready = valid++ >= config.lookback;
+      if (ready && readyStart < 0) readyStart = i;
       if (ready && bar.h > bars[highs[highHead]].h) highIndex = i;
       if (ready && bar.l < bars[lows[lowHead]].l) {
         lowIndex = i;
@@ -293,8 +294,8 @@
         && (bar.c / bars[lowIndex].l - 1) * 100 + 1e-10 >= config.minRebound;
       result.reboundReady.push(ready ? Number(reboundReady) : null);
       result.buy.push(ready ? Number(reboundReady && i - lowIndex >= config.buyWait) : null);
-      result.sell.push(ready ? Number(i - Math.max(config.lookback, highIndex) >= config.sellWait) : null);
-      result.lowIndex.push(lowIndex); result.highIndex.push(highIndex);
+      result.sell.push(ready ? Number(i - Math.max(readyStart, highIndex) >= config.sellWait) : null);
+      result.lowIndex.push(lowIndex); result.highIndex.push(highIndex); result.readyStart.push(readyStart);
       // Equal extremes retain the latest price anchor, but never reset a timer.
       while (highs.length > highHead && bars[highs.at(-1)].h <= bar.h) highs.pop();
       while (lows.length > lowHead && bars[lows.at(-1)].l >= bar.l) lows.pop();
@@ -327,7 +328,7 @@
       else if (["sma", "ema", "wma", "hma", "dema", "tema", "regression"].includes(kind)) result[key] = memo(kind + n, () => indicators[kind](closes, n));
       else if (kind === "volume") result[key] = output === "value" ? volumes : memo("volume" + n, () => indicators.sma(volumes, n));
       else if (kind === "vwma") result[key] = memo(kind + n, () => indicators.vwma(input, n));
-      else if (["highest", "lowest"].includes(kind)) result[key] = memo("record" + n, () => { const extremes = indicators.rollingExtreme(closes, n, kind === "highest"); return closes.map((value, i) => Number.isFinite(value) && i ? extremes[i - 1] : null); });
+      else if (["highest", "lowest"].includes(kind)) result[key] = memo(kind + n, () => { const extremes = indicators.rollingExtreme(closes, n, kind === "highest"); return closes.map((value, i) => Number.isFinite(value) && i ? extremes[i - 1] : null); });
       else if (kind === "bbi") result[key] = memo(kind + JSON.stringify(p.bbi), () => indicators.bbi(closes, p.bbi.periods));
       else if (kind === "boll") result[key] = memo(kind + p.boll.period, () => indicators.boll(closes, p.boll.period))[output];
       else if (kind === "donchian") result[key] = memo("channel" + p.donchian.period, () => indicators.donchian(input, p.donchian.period))[output];
@@ -547,7 +548,7 @@
       const signalIndex = period === "cycle" ? (confirmation && confirmation.at <= end + " 23:59" ? confirmation.index : undefined) : i;
       const openingEquity = cash + (holding ? holding.units * bar.o : 0);
       const openingAt = period === "cycle" ? baseOpeningAt(bar, prepared.cycleContext.basePeriod) : bar.date + " " + bar.time;
-      if (pending && (period !== "cycle" || openingAt > pending.date + " " + pending.time)) {
+      if (pending && (period !== "cycle" || openingAt >= pending.date + " " + pending.time)) {
         const signal = pending;
         signal.status = "executed"; signal.executionIndex = i;
         const openingDate = openingAt.slice(0, 10), openingTime = openingAt.slice(11);
@@ -579,7 +580,7 @@
         const ready = Number.isFinite(stall.buy[signalIndex]);
         const entryValues = {
           "stall:buy": ready ? Number(Boolean(stall.buy[signalIndex]) && stall.lowIndex[signalIndex] > usedLow && stall.lowIndex[signalIndex] >= rearmStart) : null,
-          "stall:sell": ready ? Number(signalIndex - Math.max(stallConfig.lookback, stall.highIndex[signalIndex], rearmStart) >= stallConfig.sellWait) : null
+          "stall:sell": ready ? Number(signalIndex - Math.max(stall.readyStart[signalIndex], stall.highIndex[signalIndex], rearmStart) >= stallConfig.sellWait) : null
         };
         const exitValues = {
           "stall:buy": holding && ready ? Number(Boolean(stall.reboundReady[signalIndex]) && signalIndex - Math.max((holding.buyCycleIndex ?? holding.buyIndex), stall.lowIndex[signalIndex]) >= stallConfig.buyWait) : null,
@@ -841,17 +842,29 @@
     // Validate the complete input before splitting; training computations never see the validation suffix.
     const market = validateMarket({ bars, period, start, end, baseBars, cycleContext });
     ({ start, end } = market);
-    const dates = [...new Set(market.indices.map(i => bars[i].date))];
+    const dateBars = period === "cycle" && Array.isArray(baseBars) ? baseBars : bars;
+    const dates = [...new Set(market.indices.map(i => dateBars[i].date))];
     if (dates.length < 10) throw new Error("寻找最优策略至少需要10个已观察交易日期，请扩大回测范围。");
     const split = Math.floor(dates.length * (100 - options.validationPercent) / 100);
     const training = { start: dates[0], end: dates[split - 1] }, validation = { start: dates[split], end: dates.at(-1) };
-    const trainingBars = bars.filter(bar => bar.date <= training.end), validationBars = bars.filter(bar => bar.date <= validation.end);
-    training.bars = trainingBars.filter(bar => bar.date >= training.start).length;
-    validation.bars = validationBars.filter(bar => bar.date >= validation.start).length;
+    const sliceCycle = limitEnd => {
+      const slicedBase = baseBars.filter(bar => bar.date <= limitEnd);
+      const maxAt = slicedBase.length ? slicedBase.at(-1).date + " " + slicedBase.at(-1).time : limitEnd + " 23:59";
+      const slicedBars = bars.filter(bar => bar.cycle.end <= maxAt).map(bar => bar.cycle.confirmedAt && bar.cycle.confirmedAt > maxAt
+        ? { ...bar, cycle: { ...bar.cycle, confirmedAt: null, confirmationIndex: null } } : bar);
+      return { slicedBars, slicedBase };
+    };
+    const trainSlice = period === "cycle" ? sliceCycle(training.end) : { slicedBars: bars.filter(bar => bar.date <= training.end), slicedBase: baseBars };
+    const valSlice = period === "cycle" ? sliceCycle(validation.end) : { slicedBars: bars.filter(bar => bar.date <= validation.end), slicedBase: baseBars };
+    const trainingBars = trainSlice.slicedBars, validationBars = valSlice.slicedBars;
+    const trainingDateBars = period === "cycle" ? trainSlice.slicedBase : trainingBars;
+    const validationDateBars = period === "cycle" ? valSlice.slicedBase : validationBars;
+    training.bars = trainingDateBars.filter(bar => bar.date >= training.start).length;
+    validation.bars = validationDateBars.filter(bar => bar.date >= validation.start).length;
     const preparedTraining = prepareSimulation({ bars: trainingBars, period, start: training.start, end: training.end,
-      baseBars, cycleContext, indices: trainingBars.map((bar, i) => bar.date >= training.start ? i : -1).filter(i => i >= 0) }, referenceData);
+      baseBars: trainSlice.slicedBase, cycleContext, indices: trainingDateBars.map((bar, i) => bar.date >= training.start ? i : -1).filter(i => i >= 0) }, referenceData);
     const preparedValidation = prepareSimulation({ bars: validationBars, period, start: validation.start, end: validation.end,
-      baseBars, cycleContext, indices: validationBars.map((bar, i) => bar.date >= validation.start ? i : -1).filter(i => i >= 0) }, referenceData);
+      baseBars: valSlice.slicedBase, cycleContext, indices: validationDateBars.map((bar, i) => bar.date >= validation.start ? i : -1).filter(i => i >= 0) }, referenceData);
     const ranked = [], rejected = [], excluded = { trades: 0, drawdown: 0 }, controlCaches = new Map([[preparedTraining, new Map()], [preparedValidation, new Map()]]);
     const groups = options.riskMode === "range" ? [{ key: "without", name: "不带止盈止损" }, { key: "range", name: "止盈止损范围" }].map(group => ({ ...group, tested: 0, eligible: 0, bestId: null })) : [];
     let baseline = null;

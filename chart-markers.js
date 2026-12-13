@@ -264,7 +264,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     renderChoices();
   }
   function setDateRange(range) {
-    const next = range?.start && range?.end ? { start: range.labelStart || range.start, end: range.end } : null;
+    const next = range?.start && range?.end ? { start: String(range.labelStart || range.start).slice(0, 10), end: String(range.end).slice(0, 10) } : null;
     if (next?.start === dateRange?.start && next?.end === dateRange?.end) return;
     candidateCache.clear();
     dateRange = next;
@@ -305,6 +305,7 @@ window.createChartMarkers = ({ root, request, year, esc, onChange, getMarkerStyl
     invalidTop = !Number.isFinite(value) || value <= 0 || value > 100;
     if (!invalidTop) { settings.top.percent = value; save(); }
     publish(markerResult?.markers || []); renderMarkerStatus();
+    if (!invalidTop && settings.top.enabled && !markerResult && !loadingMarkers) load();
   });
   function updateUniformCondition(key, field, value) {
     for (const conditions of [settings.thresholds, ...Object.values(settings.boardThresholds), ...Object.values(settings.categoryThresholds)]) conditions[key][field] = value;

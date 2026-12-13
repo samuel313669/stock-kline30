@@ -24,7 +24,8 @@ def csv_bytes(rows):
     writer = csv.writer(output)
     for row in rows:
         # Labels are data rather than spreadsheet formulas.
-        writer.writerow(["'" + value if isinstance(value, str) and value.startswith(("=", "+", "-", "@"))
+        writer.writerow(["'" + value if isinstance(value, str) and (
+            value.startswith(("\t", "\r", "\n")) or value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")))
                          else "" if value is None else value for value in row])
     return ("\ufeff" + output.getvalue()).encode("utf-8")
 
