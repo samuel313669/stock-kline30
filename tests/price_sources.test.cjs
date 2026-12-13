@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const p = require('../indicator-parameters.js');
-const chart = require('../chart-indicators.js');
-const stats = require('../indicator-stats-core.js');
-const engine = require('../trading-engine.js');
+const p = require('../frontend/indicator-parameters.js');
+const chart = require('../frontend/chart-indicators.js');
+const stats = require('../frontend/indicator-stats-core.js');
+const engine = require('../frontend/trading-engine.js');
 
 const bars = Array.from({ length: 180 }, (_, i) => {
   const c = 40 + Math.sin(i / 3) * 5 + i / 10;

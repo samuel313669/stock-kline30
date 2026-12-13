@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 
 const bar = (c, i, o = c - 1) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}`, time: '15:00',
   o, c, h: Math.max(c, o) + 1, l: Math.min(c, o) - 1, v: 100 });

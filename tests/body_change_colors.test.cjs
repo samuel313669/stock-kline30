@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const chart = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const chart = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const near = (a, b) => assert.ok(Number.isFinite(a) && Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 const barFor = (body, change) => ({ date: '2026-01-05', time: '15:00', o: 100 / (1 + body / 100), c: 100,
   h: 120, l: 80, previousClose: 100 / (1 + change / 100), previousPeriodClose: 100 / (1 + change / 100) });

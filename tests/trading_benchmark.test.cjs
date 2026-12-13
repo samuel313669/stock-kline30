@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const engine = require('../trading-engine.js');
+const engine = require('../frontend/trading-engine.js');
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} != ${expected}`);
 const barsFor = prices => prices.map((value, i) => {
   const [o, c] = Array.isArray(value) ? value : [value, value];

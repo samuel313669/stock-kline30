@@ -122,7 +122,8 @@ class QuoteAnalysis:
         executable = shutil.which("node")
         if not executable:
             raise DataError("报价指标分析需要Node.js，请安装后重启服务。")
-        return subprocess.Popen([executable, str(ROOT / "quote-analysis-worker.cjs")], stdin=subprocess.PIPE,
+        from paths import WORKERS_DIR
+        return subprocess.Popen([executable, str(WORKERS_DIR / "quote-analysis-worker.cjs")], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
                                 env={key: value for key, value in os.environ.items() if key.upper() not in ("TUSHARE_TOKEN", "TS_TOKEN")},
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

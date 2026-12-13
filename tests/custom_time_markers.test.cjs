@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const custom = require('../custom-time-markers.js');
+const custom = require('../frontend/custom-time-markers.js');
 const marker = (at, extra = {}) => ({ id: 'test-1', at, label: '观察', color: '#bb9af7', key: null, visible: true, ...extra });
 const bars = ['10:00', '10:30', '11:00', '11:30', '13:30', '14:00', '14:30', '15:00'].map(time => ({ date: '2026-01-05', time }));
 const project = (at, data = bars, options) => custom.project([marker(at)], data, options)[0];

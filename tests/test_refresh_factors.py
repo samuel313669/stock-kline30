@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import datetime as dt

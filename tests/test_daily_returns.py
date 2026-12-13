@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 import datetime as dt
 from fractions import Fraction
 from http.server import ThreadingHTTPServer

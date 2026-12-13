@@ -7,7 +7,7 @@ try {
 $cachePath = Join-Path $PSScriptRoot '.cache'
 New-Item -ItemType Directory -Path $cachePath -Force | Out-Null
 $pythonPath = (Get-Command python -ErrorAction Stop).Source
-$serverPath = Join-Path $PSScriptRoot 'server.py'
+$serverPath = Join-Path $PSScriptRoot 'backend\server.py'
 $serverProcess = Start-Process -FilePath $pythonPath -ArgumentList @('-u', ('"' + $serverPath + '"'), '--port', '18788') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $cachePath 'server.log') -RedirectStandardError (Join-Path $cachePath 'server-error.log') -PassThru
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
     Start-Sleep -Milliseconds 250

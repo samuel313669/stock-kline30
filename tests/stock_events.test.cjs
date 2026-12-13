@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { project, groups, validate } = require('../stock-event-markers.js');
-const indicators = require('../chart-indicators.js');
+const { project, groups, validate } = require('../frontend/stock-event-markers.js');
+const indicators = require('../frontend/chart-indicators.js');
 const settings = { enabled: true, up: true, down: true };
 const event = (publishedAt, changes = {}) => ({ id: publishedAt, key: '000001', publishedAt, direction: 'bullish', title: '签订重大合同', reason: '重大合同', precision: 'time', ...changes });
 const bar = (date, time = '15:00') => ({ date, time });

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { dailyBars, seriesBars } = require('../quote-analysis-worker.cjs');
+const { dailyBars, seriesBars } = require('../workers/quote-analysis-worker.cjs');
 
 function record({ open = 1000, high = 1200, low = 900, close = 1100, volume = 100, amount = 123.456 } = {}) {
   const bytes = Buffer.alloc(32);

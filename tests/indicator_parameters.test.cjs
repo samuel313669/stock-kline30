@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const p = require('../indicator-parameters.js');
-const indicators = require('../chart-indicators.js');
+const p = require('../frontend/indicator-parameters.js');
+const indicators = require('../frontend/chart-indicators.js');
 const near = (a, b, tolerance = 1e-8) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
 
 test('range returns migrate old settings, scale daily windows and preserve isolated overrides', () => {

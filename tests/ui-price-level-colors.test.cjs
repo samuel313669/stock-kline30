@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const { setup, waitFor, savedPreferences, tradingStorage } = require('./ui-fixture.cjs');
 const { fixture } = require('./price-level-color-fixture.cjs');
 const modes = Object.keys(indicators.priceLevelColorModes);

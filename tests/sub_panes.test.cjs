@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const indicators = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 
 test('industry price statistics restore at every pane number without changing configuration version or old defaults', () => {
   const defaults = indicators.defaults();

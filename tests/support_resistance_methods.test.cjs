@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const settings = (method, extra = {}) => ({ ...indicators.priceLevelDefaults(), lookback: 7, confirmation: 1, method, ...extra });
 const candles = prices => prices.map((c, i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}`, time: '15:00', o: c, h: c + 1, l: c - 1, c, v: 100 }));
 const history = () => candles([10, 9, 7, 9, 11, 10, 9, 10, 13, 11, 10, 11, 12, 11, 10]);

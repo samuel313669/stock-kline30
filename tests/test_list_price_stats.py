@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 import datetime as dt
 import unittest
 from unittest.mock import patch

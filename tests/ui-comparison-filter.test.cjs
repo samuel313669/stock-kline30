@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const filter = require('../comparison-filter.js');
+const filter = require('../frontend/comparison-filter.js');
 const { setup, waitFor, dates, year, savedPreferences, jsonResponse, allTimeframesFixture } = require('./ui-fixture.cjs');
 
 function settings(change = {}, amplitude = {}) {

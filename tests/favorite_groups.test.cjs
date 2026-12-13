@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { FavoriteGroupStore, resolveFavoriteInput } = require('../research-tools.js');
+const { FavoriteGroupStore, resolveFavoriteInput } = require('../frontend/research-tools.js');
 
 const groupedKey = 'kline30.favorite-groups.v2', legacyKey = 'kline30.favorites.v1';
 const catalog = [

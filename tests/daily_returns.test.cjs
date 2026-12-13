@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const context = { window: {}, localStorage: { getItem: () => null } };
-vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../daily-returns.js'), 'utf8'), context);
+vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../frontend/daily-returns.js'), 'utf8'), context);
 const summarize = context.window.dailyReturnStats.summarize;
 const rows = [-5, -3, -1, -.5, 0, .5, 1, 3, 5].map((v, i) => ({ date: String(i), returnPct: v }));
 const stats = summarize([...rows, { returnPct: null }], { up: 3, down: 3 });

@@ -846,8 +846,8 @@ test('comparison extended history presets preserve requested size, clamp data an
         meta: { period, historyDays: 3840 } });
     }
     return comparisonFixture(req);
-  }, null, { 'kline30.chart-indicators.v3': JSON.stringify({ ...require('../chart-indicators.js').defaults(),
-    records: { ...require('../chart-indicators.js').defaults().records, enabled: false } }) });
+  }, null, { 'kline30.chart-indicators.v3': JSON.stringify({ ...require('../frontend/chart-indicators.js').defaults(),
+    records: { ...require('../frontend/chart-indicators.js').defaults().records, enabled: false } }) });
   canvasStub(ui.window); const $ = ui.$;
   await waitFor(() => $('.chart-svg')); $('[data-view="comparison"]').click();
   for (const [period, unit] of [['day', '天'], ['week', '周'], ['month', '月']]) {

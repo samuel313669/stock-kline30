@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const modes = ['stageHighNewLow', 'stageLowNewHigh', 'priceVolumeLow', 'priceVolumeHigh'];
 const bar = (i, low = false) => {
   const p = low ? 10000 - i * 3 : 100 + i * 3;

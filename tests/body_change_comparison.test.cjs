@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const chart = require('../chart-indicators.js');
-const analysis = require('../quote-analysis-core.js');
-const params = require('../indicator-parameters.js');
+const chart = require('../frontend/chart-indicators.js');
+const analysis = require('../frontend/quote-analysis-core.js');
+const params = require('../frontend/indicator-parameters.js');
 const near = (a, b) => assert.ok(Number.isFinite(a) && Math.abs(a - b) < 1e-10, `${a} != ${b}`);
 const firstTime = period => ({ 5: '09:35', 15: '09:45', 30: '10:00', 60: '10:30', 120: '11:30' }[period] || '15:00');
 const calculate = (bars, n = 1, period = 'day', extra = {}) => chart.calculateSub(bars, {

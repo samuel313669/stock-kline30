@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createClient } = require('../request-client.js');
-const { SchemeStore } = require('../research-tools.js');
+const { createClient } = require('../frontend/request-client.js');
+const { SchemeStore } = require('../frontend/research-tools.js');
 
 test('task cancellation can keep its small POST alive while leaving the page', async () => {
   const calls = [];

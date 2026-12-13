@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 from contextlib import closing
 import datetime as dt
 import unittest

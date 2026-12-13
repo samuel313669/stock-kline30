@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const engine = require('../trading-engine.js');
+const engine = require('../frontend/trading-engine.js');
 
 function fixture() {
   const baseBars = [100, 102, 104, 103, 101, 105, 106].map((c, i) => ({ date: `2026-01-${String(5 + i).padStart(2, '0')}`, time: '15:00', o: c - .5, h: c + 1, l: c - 1, c, v: 100 }));

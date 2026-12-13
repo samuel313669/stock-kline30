@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const engine = require('../trading-engine.js');
+const engine = require('../frontend/trading-engine.js');
 
 const curve = [
   ['2026-01-05', '10:00'], ['2026-01-05', '10:30'], ['2026-01-05', '11:00'],

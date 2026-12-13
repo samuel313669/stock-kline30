@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const core = require('../indicator-stats-core.js');
+const core = require('../frontend/indicator-stats-core.js');
 const { setup, waitFor, jsonResponse, dates, year, stocks, allTimeframesFixture, referenceFixture, tradingFixture, tradingStorage, tradingEngine, savedPreferences } = require('./ui-fixture.cjs');
 
 function statisticsFixture() {

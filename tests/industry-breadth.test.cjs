@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(require.resolve('../industry-breadth.js'), 'utf8');
+const source = fs.readFileSync(require.resolve('../frontend/industry-breadth.js'), 'utf8');
 const context = { stock: '000001', period: 'day', adjust: 'none', start: '2026-01-05 15:00', end: '2026-01-06 15:00' };
 const complete = id => ({ id, version: id, status: 'complete' });
 const result = name => ({ industry: { name }, memberTotal: 1, series: [] });

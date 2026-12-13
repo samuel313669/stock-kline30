@@ -1,4 +1,5 @@
 """Record statistics use prior chart candles, complete coverage and strict extrema."""
+import _bootstrap  # noqa: F401
 import datetime as dt
 import unittest
 from unittest.mock import patch

@@ -91,8 +91,13 @@ class IndicatorStats:
         from bank_resonance import BankResonance
         self.bank_resonance = BankResonance(self)
         self.boards = None
-        self.formula_version = digest([(name, (ROOT / name).read_text(encoding="utf-8")) for name in
-                                      ("indicator-stats-core.js", "chart-indicators.js", "indicator-parameters.js", "cycle_periods.py")])
+        from paths import BACKEND_DIR, FRONTEND_DIR
+        self.formula_version = digest([
+            ("indicator-stats-core.js", (FRONTEND_DIR / "indicator-stats-core.js").read_text(encoding="utf-8")),
+            ("chart-indicators.js", (FRONTEND_DIR / "chart-indicators.js").read_text(encoding="utf-8")),
+            ("indicator-parameters.js", (FRONTEND_DIR / "indicator-parameters.js").read_text(encoding="utf-8")),
+            ("cycle_periods.py", (BACKEND_DIR / "cycle_periods.py").read_text(encoding="utf-8")),
+        ])
 
     def boards_reader(self):
         if self.boards is not None:
@@ -221,7 +226,8 @@ class IndicatorStats:
             raise DataError("指标统计需要Node.js，请安装Node.js并重新启动行情服务。")
         environment = {key: value for key, value in os.environ.items() if key.upper() not in ("TUSHARE_TOKEN", "TS_TOKEN")}
         try:
-            return subprocess.Popen([executable, str(ROOT / "indicator-stats-worker.cjs")], stdin=subprocess.PIPE,
+            from paths import WORKERS_DIR
+            return subprocess.Popen([executable, str(WORKERS_DIR / "indicator-stats-worker.cjs")], stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", text=True,
                                     env=environment, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError:

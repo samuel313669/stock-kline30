@@ -1,5 +1,5 @@
 "use strict";
-const core = require("./quote-analysis-core.js");
+const core = require("../frontend/quote-analysis-core.js");
 
 function dailyBars(daily) {
   const records = Buffer.from(daily.records, "base64"), raw = new Map();

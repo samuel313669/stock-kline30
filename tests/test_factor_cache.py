@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 import json
 from pathlib import Path
 import sqlite3

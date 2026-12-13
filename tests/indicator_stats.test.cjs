@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const core = require('../indicator-stats-core.js');
-const chart = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const core = require('../frontend/indicator-stats-core.js');
+const chart = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const barsFor = values => values.map((c, i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}`, time: '15:00', o: c, h: c + .2, l: c - .2, c, v: 100 + i }));
 const small = { dailyParameters: { ...parameters.defaults(), ma: { periods: [2, 3] }, macd: { fast: 2, slow: 3, signal: 2 } }, periodOverrides: {} };
 const has = (result, metric, index, state) => Boolean(result.states[metric][index] & core.bits[state]);

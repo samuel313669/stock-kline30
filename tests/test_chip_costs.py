@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 from http.server import ThreadingHTTPServer

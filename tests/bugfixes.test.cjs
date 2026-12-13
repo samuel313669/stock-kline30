@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const engine = require('../trading-engine.js');
-const statsCore = require('../indicator-stats-core.js');
-const indicators = require('../chart-indicators.js');
+const engine = require('../frontend/trading-engine.js');
+const statsCore = require('../frontend/indicator-stats-core.js');
+const indicators = require('../frontend/chart-indicators.js');
 const { setup, waitFor, allTimeframesFixture, tradingFixture } = require('./ui-fixture.cjs');
 const { referenceDataFor } = require('./trading-fixture.cjs');
 

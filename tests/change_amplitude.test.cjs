@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 
 const settings = filter => ({ ...indicators.defaults(), subIndicator: 'changeAmplitude',
   changeAmplitudeFilter: filter || { change: 0, amplitude: 0 } });

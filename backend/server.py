@@ -12,6 +12,7 @@ from csv_exports import export_csv
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from paths import FRONTEND_DIR
 from market_data import DataError, MarketData, ROOT, now
 from market_stats import MarketStats, StatsNotReady
 from board_indices import BoardIndices
@@ -270,7 +271,7 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                 parsed = urlparse(self.path)
                 if parsed.path in STATIC:
                     filename, mime = STATIC[parsed.path]
-                    self.send_body(200, (ROOT / filename).read_bytes(), mime)
+                    self.send_body(200, (FRONTEND_DIR / filename).read_bytes(), mime)
                 elif parsed.path == "/api/health":
                     self.json(200, {"ok": True, "app": "kline30", "year": now().year,
                                     "quoteAnalysisWorkers": quote_analysis.max_workers,

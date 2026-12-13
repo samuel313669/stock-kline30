@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
-const engine = require('../trading-engine.js');
-const parameters = require('../indicator-parameters.js');
+const engine = require('../frontend/trading-engine.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const bars = Array.from({ length: 80 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10), time: '15:00',
   o: 20 + Math.sin(i / 4), c: 20 + Math.sin(i / 4 + .5), h: 22, l: 18, v: 1000 + i }));
 const result = strategy => engine.runBacktest({ bars, referenceData: require('./trading-fixture.cjs').referenceDataFor(bars), strategy, period: 'day' });
@@ -14,12 +14,12 @@ function setup(t, preferences, choices = [], viewport = {}) {
   const { window } = dom, selected = [], ran = [], scrolled = [], errors = [];
   window.addEventListener('error', event => errors.push(event.error));
   window.KlineTradingEngine = engine; window.KlineIndicatorParameters = parameters;
-  window.KlineIndicators = require('../chart-indicators.js');
+  window.KlineIndicators = require('../frontend/chart-indicators.js');
   window.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this); };
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { if (this.open) { this.open = false; this.dispatchEvent(new window.Event('close')); } };
   if (preferences) window.localStorage.setItem('kline30.trading-chart.v1', JSON.stringify(preferences));
-  window.eval(fs.readFileSync(path.join(__dirname, '../trading-chart-review.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname, '../frontend/trading-chart-review.js'), 'utf8'));
   const $ = selector => window.document.querySelector(selector), all = selector => [...window.document.querySelectorAll(selector)];
   const review = window.createTradingChartReview({ getChartPanel: () => $('#chart'), settingsRoot: $('#settings'), getChoices: () => choices,
     getWindow: () => null, getBars: () => bars, ...viewport, onSelect: value => selected.push(value), onRun: value => ran.push(value), onDisplay() {}, onFocusChart() {} });

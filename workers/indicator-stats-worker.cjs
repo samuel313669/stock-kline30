@@ -1,6 +1,6 @@
 /* One JSON line in, one JSON line out. Never load browser code or credentials. */
 "use strict";
-const core = require("./indicator-stats-core.js");
+const core = require("../frontend/indicator-stats-core.js");
 const readline = require("node:readline");
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on("line", line => {

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 
 test('old preferences add independent threshold defaults without enabling panes', () => {
   const legacy = indicators.defaults();

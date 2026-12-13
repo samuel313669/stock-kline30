@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const indicators = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 
 const candle = (c, h, l, previousClose = 100) => ({ c, h, l, previousClose, v: 100 });
 const calculate = (bars, n, period = 'day', extra = {}) => indicators.calculateSub(bars, {

@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const engine = require('../trading-engine.js');
-const parameters = require('../indicator-parameters.js');
+const engine = require('../frontend/trading-engine.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const { referenceDataFor } = require('./trading-fixture.cjs');
 const candle = (h, l, c) => ({ o: c, h, l, c, v: 100 });
 const barsFor = (length = 28) => Array.from({ length }, (_, i) => ({
@@ -249,8 +249,8 @@ test('search summaries match full train and validation replays, including risk r
 
 test('Worker stall backtest and search use the same shared state machine as synchronous execution', () => {
   const messages = [], context = vm.createContext({ postMessage: value => messages.push(value) }); context.self = context;
-  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'), context));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-worker.js'), 'utf8'), context);
   const input = { bars: barsFor(40), strategy: strategyFor(), options: { depth: 'quick', minimumTrades: 1, riskMode: 'current' } };
   context.onmessage({ data: { id: 1, input } });
   assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).result)), engine.runBacktest(input));

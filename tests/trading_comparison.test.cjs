@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const engine = require('../trading-engine.js');
+const engine = require('../frontend/trading-engine.js');
 const bars = Array.from({ length: 120 }, (_, i) => {
   const c = 20 + Math.sin(i / 5) * 3, o = i ? 20 + Math.sin((i - 1) / 5) * 3 : 20;
   return { date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10), time: '15:00', o, h: Math.max(o, c) + .2, l: Math.min(o, c) - .2, c, v: 1000 };
@@ -51,8 +51,8 @@ test('comparison accepts forty strategies and retains every full-range result wi
 
 test('comparison Worker reports progress and returns exactly the shared engine result with both curves and trade details', () => {
   const messages = [], context = vm.createContext({ postMessage: message => messages.push(message) }); context.self = context;
-  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'), context));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-worker.js'), 'utf8'), context);
   const input = { bars, referenceData: require('./trading-fixture.cjs').referenceDataFor(bars), candidates: Object.keys(engine.templateNames).map(id => ({ id, label: engine.templateNames[id], strategy: engine.template(id) })) };
   context.onmessage({ data: { id: 18, mode: 'compare', input } });
   assert.ok(messages.some(row => row.progress?.stage === '对比回测'));

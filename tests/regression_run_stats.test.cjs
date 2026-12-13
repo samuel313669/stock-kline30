@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const chart = require('../chart-indicators.js');
+const chart = require('../frontend/chart-indicators.js');
 
 const candle = (c, o = c, date = '2026-01-05') => ({ date, time: '15:00', o, c, h: Math.max(c, o) + 1, l: Math.min(c, o) - 1 });
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);

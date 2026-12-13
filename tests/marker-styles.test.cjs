@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const styles = ['triangle', 'line', 'circle', 'diamond', 'square', 'arrow', 'bar'];
 const options = { x: 30, y: 60, top: 20, bottom: 120, size: 4, color: '#123456' };
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);

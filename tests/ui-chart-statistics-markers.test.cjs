@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const core = require('../indicator-stats-core.js');
+const core = require('../frontend/indicator-stats-core.js');
 const { setup, waitFor, jsonResponse, dates, year, stocks, markerBoards, allTimeframesFixture, tradingFixture, tradingStorage, referenceFixture, savedPreferences } = require('./ui-fixture.cjs');
 
 const change = (ui, selector, value) => { ui.$(selector).value = value; ui.$(selector).dispatchEvent(new ui.window.Event('change', { bubbles: true })); };
@@ -74,7 +74,7 @@ test('chart statistics are lazy, align counts to candle dates and follow bulk ma
 
 test('statistics groups migrate shared styles and retain independent visibility and styles across panels, reload and schemes', async t => {
   const ui = setup(t, statisticsFixture(), null, { ...chartStorage(),
-    'kline30.chart-indicators.v3': JSON.stringify({ ...require('../chart-indicators.js').defaults(), markerStyles: { statistics: 'triangle' } }) });
+    'kline30.chart-indicators.v3': JSON.stringify({ ...require('../frontend/chart-indicators.js').defaults(), markerStyles: { statistics: 'triangle' } }) });
   const { $, window } = ui;
   const node = group => $(`[data-statistics-marker-at="${dates[3]} 15:00"][data-statistics-group="${group}"]`);
   const toggle = (group, checked) => {
@@ -949,7 +949,7 @@ function overlapFixture(req) {
 }
 
 test('seven marker classes change independently across panels, comparison, saved preferences and schemes without calculation', async t => {
-  const engine = require('../trading-engine.js'), strategy = engine.template();
+  const engine = require('../frontend/trading-engine.js'), strategy = engine.template();
   strategy.entry = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 0 } }] };
   strategy.exit = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 1000 } }] }; strategy.risk.maxBars = 1;
   const stats = statisticsFixture(), fixture = req => req.route.startsWith('/api/indicator-stats') ? stats(req) : overlapFixture(req);
@@ -1027,7 +1027,7 @@ test('seven marker classes change independently across panels, comparison, saved
 });
 
 test('added styles render all seven classes and comparison charts without requests or calculation and survive schemes and reload', async t => {
-  const engine = require('../trading-engine.js'), strategy = engine.template();
+  const engine = require('../frontend/trading-engine.js'), strategy = engine.template();
   strategy.entry = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 0 } }] };
   strategy.exit = { mode: 'all', conditions: [{ left: 'price:c', operator: 'gt', right: { value: 1000 } }] }; strategy.risk.maxBars = 1;
   const stats = statisticsFixture(), fixture = req => req.route.startsWith('/api/indicator-stats') ? stats(req) : overlapFixture(req);

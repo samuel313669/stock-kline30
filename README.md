@@ -168,15 +168,24 @@ K线副图可选择“实体涨幅”，正值红柱、负值绿柱，并显示�
 
 Python 3.10+；指标统计另外需要系统PATH中可执行的Node.js（建议18+）。没有前端构建步骤，也不需要为了运行统计安装npm测试依赖。
 
+## 目录结构（单仓库分层）
+
+- `backend/`：Python 服务端与行情、复权因子、统计、形态、对比及事件模块（入口 `backend/server.py`，统一路径定义 `backend/paths.py`）。
+- `frontend/`：无打包器前端静态资源（`index.html`、`styles.css`、`app.js` 及各功能模块与 Web Worker）。
+- `workers/`：后端调用的 Node.js 计算进程（`indicator-stats-worker.cjs`、`quote-analysis-worker.cjs`）。
+- `scripts/`：离线维护脚本（`refresh_factors.py`、`refresh_data.py`）。
+- `design/`、`docs/`、`tests/`：界面设计参考、需求与交接文档、全量前后端回归测试及基准脚本。
+- `.cache/` 与 `.data/`：分别存放可重建统计/因子缓存与独立持久化数据（`.data/stock-events.sqlite3`）。
+
 ```powershell
 python -m pip install -r requirements.txt
 # 已配置环境变量时不需要再次设置：
 $env:TDX_HOME = 'D:\new_tdx'
 $env:TUSHARE_TOKEN = '你的 Tushare Token'
-python server.py
+python backend/server.py
 ```
 
-访问 <http://127.0.0.1:18788>。也可运行 `powershell -ExecutionPolicy Bypass -File .\start.ps1` 在后台启动，日志位于 `.cache`。服务运行后可直接打开 `index.html`；直接打开时连接本机 18788 端口。自定义端口使用 `python server.py --port 8766`，再通过对应 HTTP 地址访问。
+访问 <http://127.0.0.1:18788>。也可运行 `powershell -ExecutionPolicy Bypass -File .\start.ps1` 或双击 `02-run.bat` 启动，日志位于 `.cache`。服务运行后可直接打开 `frontend/index.html`；直接打开时连接本机 18788 端口。自定义端口使用 `python backend/server.py --port 8766`，再通过对应 HTTP 地址访问。
 
 自动寻找 `D:\new_tdx`、`C:\new_tdx`；`TDX_HOME` 可覆盖。Token 读取 `TUSHARE_TOKEN`，兼容 `TS_TOKEN`，只留在后端环境，不写入前端或缓存。仅查看不复权行情不需要 Token。
 
@@ -188,38 +197,38 @@ python server.py
 - 本次接入时通达信目录为 5,574 只（沪 2,320 / 深 2,905 / 北 349），其中8只尚无本地5分钟文件；抽查行情截至 2026-09-18，目录日期为 2026-09-22。数量和日期会随本地数据变化。
 - 请先在通达信的盘后数据下载中补充沪深北 A 股今年的**5分钟数据**，然后点击“刷新行情”。更新股票目录后重新加载页面。网页不会操作通达信客户端自动下载。
 - 默认前复权：每根 OHLC × 当日 Tushare `adj_factor` / 最新行情日因子；后复权：OHLC × 当日因子；不复权使用通达信原价。成交量不复权。因子按日期精确匹配。个股 K 线缺少复权因子时，页面改为不复权并提示“已按不复权显示”，不把原价标成前复权或后复权。
-- **网页服务只读本地复权因子缓存**：`python server.py` / `start.ps1` 启动后不再联网请求或补齐复权因子，行情、统计、对比等一律读取 `.cache/factors`。个股 K 线缓存缺失或不完整时仍显示不复权行情；统计和对比把该样本标为不可计算，不混入原价。需要更新因子时运行 `03-refresh-factors.bat` / `refresh_factors.py`。
+- **网页服务只读本地复权因子缓存**：`python backend/server.py` / `start.ps1` 启动后不再联网请求或补齐复权因子，行情、统计、对比等一律读取 `.cache/factors`。个股 K 线缓存缺失或不完整时仍显示不复权行情；统计和对比把该样本标为不可计算，不混入原价。需要更新因子时运行 `03-refresh-factors.bat` / `scripts/refresh_factors.py`。
 - **长历史因子分页**：个股因子接口单次返回达到6000条时，以本页最早日期的前一天为下一页截止日期继续获取，覆盖周/月线所需的全部本地历史。所有页面通过数值及日期覆盖校验后才更新缓存；分页失败不保存半份新因子，保留原有缓存。实际缺失时，错误显示股票代码、缺失交易日数量及前几个日期，便于核查。
 - 个股因子按股票/年份缓存在 `.cache/factors`；指标统计与区间统计按交易日共用 `.cache/factors/days` 的全市场快照。网页服务只读这些本地文件，不在运行中例行更新或补齐。
-- 网页服务禁用复权因子联网；`refresh=1` 仅刷新本地行情读取，不会触发 Tushare 因子请求。筹码等其他可选 Tushare 接口不受此开关影响。因子更新统一通过 `03-refresh-factors.bat` / `refresh_factors.py`。
-- `python refresh_data.py` 预加载默认两只股票；可传多个代码，例如 `python refresh_data.py 002407 600900 920000`。`--all` 逐只预加载所有股票，耗时较长；日常使用无需运行。网页服务场景下因子请改用 `refresh_factors.py` 更新。
+- 网页服务禁用复权因子联网；`refresh=1` 仅刷新本地行情读取，不会触发 Tushare 因子请求。筹码等其他可选 Tushare 接口不受此开关影响。因子更新统一通过 `03-refresh-factors.bat` / `scripts/refresh_factors.py`。
+- `python scripts/refresh_data.py` 预加载默认两只股票；可传多个代码，例如 `python scripts/refresh_data.py 002407 600900 920000`。`--all` 逐只预加载所有股票，耗时较长；日常使用无需运行。网页服务场景下因子请改用 `scripts/refresh_factors.py` 更新。
 
 [Tushare 复权因子接口文档](https://tushare.pro/document/2?doc_id=28)。原新浪静态快照已停用，不再混用其他行情来源。
 
 ## 本地复权因子缓存刷新
 
-Windows 可双击 `03-refresh-factors.bat` 增量更新因子，也可在命令行调用 `refresh_factors.py`，两者接受相同参数。脚本默认处理 `.cache/factors` 中已有的个股/年份缓存，并为已缓存的股票准备今年缓存。有全市场快照时，脚本从最早的快照日期起，按本机通达信上证指数日历补齐截至最近已收盘交易日的缺失快照。指定 `--days` 可补齐任意所选交易日，包括首次创建快照。
+Windows 可双击 `03-refresh-factors.bat` 增量更新因子，也可在命令行调用 `scripts/refresh_factors.py`，两者接受相同参数。脚本默认处理 `.cache/factors` 中已有的个股/年份缓存，并为已缓存的股票准备今年缓存。有全市场快照时，脚本从最早的快照日期起，按本机通达信上证指数日历补齐截至最近已收盘交易日的缺失快照。指定 `--days` 可补齐任意所选交易日，包括首次创建快照。
 
 ```powershell
 # 先查看刷新范围，不联网、不改缓存
-python refresh_factors.py --dry-run
+python scripts/refresh_factors.py --dry-run
 # 增量补齐缓存（不受18:00与每日一次限制）
-python refresh_factors.py
+python scripts/refresh_factors.py
 # 首次预缓存或更新指定股票（六位代码或带市场后缀均可）
-python refresh_factors.py 002407 600900.SH 920000.BJ
+python scripts/refresh_factors.py 002407 600900.SH 920000.BJ
 # 预缓存全部本地 A 股，并补齐已有范围的全市场快照
-python refresh_factors.py --all
+python scripts/refresh_factors.py --all
 # 单独补齐统计使用的全市场交易日快照
-python refresh_factors.py --days 2026-09-17 2026-09-18
+python scripts/refresh_factors.py --days 2026-09-17 2026-09-18
 # 重新下载指定交易日的快照，例如上游修订了历史因子
-python refresh_factors.py --days 2026-09-18 --force
+python scripts/refresh_factors.py --days 2026-09-18 --force
 ```
 
 Token 沿用后端环境变量 `TUSHARE_TOKEN` / `TS_TOKEN`，本地股票目录沿用 `TDX_HOME`；可用 `--cache-dir` 指定缓存目录，网页默认读取 `.cache/factors`。指定股票或 `--all` 需要通达信股票目录；默认刷新已有缓存、指定交易日和默认范围的 `--dry-run` 不要求通达信目录可用。
 
 默认保留有效缓存。个股按缺失日期的起止范围请求，仅补入缺失日期的因子。个股所需日期覆盖最近480条日线及前收盘基准、今年所有已完成的5分钟行情和原缓存的历史日期。仅有日线也可更新，缺少有效日期的股票明确跳过。已有有效的交易日全市场快照直接复用。使用 `--force` 可重新下载所选个股范围和交易日快照，更新已有值。两种模式都能在北京时间18:00前执行。接口失败时保留有效因子并报告错误。脚本逐项输出进度与更新、复用、警告、失败、跳过数量，某一项失败后继续处理其余项。有失败或更新警告时退出码为1。
 
-可将 `python refresh_factors.py` 配置为 Windows 任务计划程序的每日任务，并设置已有 Token 环境变量。脚本只刷新因子文件，网页中的统计结果通过对应“刷新”重新计算。
+可将 `python scripts/refresh_factors.py` 配置为 Windows 任务计划程序的每日任务，并设置已有 Token 环境变量。脚本只刷新因子文件，网页中的统计结果通过对应“刷新”重新计算。
 
 ## 多周期指标统计
 

@@ -16,8 +16,8 @@ import numpy as np
 from runtime_support import NetworkGate, redact, write_json_cache
 from search_utils import pinyin_search_keys, pinyin_search_sources
 from factor_policy import CACHE_ONLY_ERROR, local_time, updated_today, updates_allowed
+from paths import ROOT
 
-ROOT = Path(__file__).resolve().parent
 TZ = dt.timezone(dt.timedelta(hours=8))
 EXCHANGES = {"sh": "上海", "sz": "深圳", "bj": "北京"}
 PATTERNS = {"sh": r"6[08]\d{4}", "sz": r"(?:00[0-3]|30[01])\d{3}", "bj": r"(?:92|83|87|88|43)\d{4}"}

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const filter = require('../comparison-filter.js');
+const filter = require('../frontend/comparison-filter.js');
 
 function settings(metric, operator, threshold, mode = 'amplitude') {
   const config = filter.defaults();

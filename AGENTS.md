@@ -2,21 +2,24 @@
 
 ## Project Structure & Module Organization
 
-This A-share app combines Tongdaxin prices with Tushare adjustment factors. Sources live at the root:
+This A-share app combines Tongdaxin prices with Tushare adjustment factors in a single-repo (monorepo) layout:
 
-- `server.py` serves static files and JSON APIs; `market_data.py` reads prices and factors.
-- `market_stats.py`, `period_stats.py`, `board_indices.py`, and `segment_search.py` implement statistics and index analysis.
-- `index.html`, `styles.css`, `app.js`, and feature scripts such as `market-stats.js` implement the browser UI without a bundler.
-- `tests/` holds Python and JavaScript tests plus `benchmark_market.py`; `layout-preview.html` and `layout-preview.png` provide layout references.
-- `.cache/` contains generated SQLite databases, factor caches, and logs; it is ignored by Git.
+- `backend/` contains the Python backend: `server.py` serves static files and JSON APIs, `paths.py` defines canonical repo paths (`ROOT`, `FRONTEND_DIR`, `WORKERS_DIR`, `CACHE_DIR`, `DATA_DIR`), `market_data.py` reads prices and factors, and modules such as `market_stats.py`, `period_stats.py`, `board_indices.py`, and `segment_search.py` implement statistics and index analysis.
+- `frontend/` contains `index.html`, `styles.css`, `app.js`, and feature scripts such as `market-stats.js` implementing the browser UI without a bundler.
+- `workers/` contains Node.js calculation workers (`indicator-stats-worker.cjs`, `quote-analysis-worker.cjs`) spawned by the Python backend.
+- `scripts/` contains standalone CLI utilities (`refresh_factors.py`, `refresh_data.py`).
+- `design/` holds UI design specs and layout references (`layout-preview.html`, `layout-preview.png`, `replan-v2/`, `ui-upgrade-v1/`).
+- `tests/` holds Python and JavaScript tests plus `benchmark_*.py`; `tests/_bootstrap.py` registers `backend/` and `scripts/` on `sys.path`.
+- `.cache/` contains generated SQLite caches, factor caches, and logs (ignored by Git); `.data/` stores persistent user data such as `stock-events.sqlite3` independently.
 
 ## Build, Test, and Development Commands
 
 Run commands from the repository root with Python 3.10+ and Node.js:
 
 - `python -m pip install -r requirements.txt`: install backend dependencies.
-- `python server.py`: serve the app at `http://127.0.0.1:18788`; use `--port 8766` to override.
-- `powershell -ExecutionPolicy Bypass -File .\start.ps1`: start the service in the background with logs under `.cache/`.
+- `python backend/server.py`: serve the app at `http://127.0.0.1:18788`; use `--port 8766` to override.
+- `powershell -ExecutionPolicy Bypass -File .\start.ps1` (or `02-run.bat`): start the service with logs under `.cache/`.
+- `python scripts/refresh_factors.py` (or `03-refresh-factors.bat`): refresh local Tushare factor caches.
 - `npm ci --ignore-scripts --no-audit --no-fund`: install locked test dependencies.
 - `python -m unittest discover -s tests -v`: run Python regressions.
 - `npm test`: run Node tests, including jsdom UI checks.

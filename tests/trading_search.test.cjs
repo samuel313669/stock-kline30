@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const engine = require('../trading-engine.js');
-const parameters = require('../indicator-parameters.js');
+const engine = require('../frontend/trading-engine.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const { referenceDataFor } = require('./trading-fixture.cjs');
 const bars = Array.from({ length: 180 }, (_, i) => {
   const c = 20 + Math.sin(i / 4) * 3 + i * .01, o = i ? 20 + Math.sin((i - 1) / 4) * 3 + (i - 1) * .01 : 20;
@@ -83,10 +83,10 @@ test('individual tuning skips unused smoothing fields and unused regression or a
 });
 
 test('search reuses identical training indicators and keeps the validation cache and later runs separate', () => {
-  const calls = [], original = require('../chart-indicators.js');
+  const calls = [], original = require('../frontend/chart-indicators.js');
   const wrapped = { ...original, sma(values, n) { calls.push({ length: values.length, n, first: values[0] }); return original.sma(values, n); } };
   const context = vm.createContext({ module: { exports: {} }, require: name => name === './chart-indicators.js' ? wrapped : parameters });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-engine.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-engine.js'), 'utf8'), context);
   const settings = { ...input({ minimumTrades: 1000 }), strategy: engine.template('ma') };
   const result = context.module.exports.runSearch(settings);
   const occurrences = length => calls.filter(row => row.length === length && row.n === 20 && row.first === bars[0].c).length;
@@ -316,8 +316,8 @@ test('intraday training and validation split between observed dates and retain o
 test('worker search reports progress and returns the same ranking as the shared synchronous engine', () => {
   const messages = [], context = vm.createContext({ postMessage: message => messages.push(message) });
   context.self = context;
-  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'), context));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-worker.js'), 'utf8'), context);
   context.onmessage({ data: { id: 12, mode: 'search', input: input() } });
   assert.equal(messages.at(-1).id, 12); assert.ok(messages.some(row => row.progress?.stage === '训练'));
   assert.ok(messages.some(row => row.progress?.stage === '验证'));
@@ -340,8 +340,8 @@ test('batch execution evaluates every original strategy over the full selected r
   const flat = engine.runBatch({ ...settings, bars: noMovement });
   assert.equal(flat.rows.length, Object.keys(engine.templateNames).length + 1); assert.ok(flat.rows.some(row => row.full.closedTrades === 0 && row.full.winRate === null));
   const messages = [], context = vm.createContext({ postMessage: message => messages.push(message) }); context.self = context;
-  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'), context));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-worker.js'), 'utf8'), context);
   context.onmessage({ data: { id: 14, mode: 'batch', input: settings } });
   assert.ok(messages.some(row => row.progress?.stage === '批量回测'));
   assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).optimization)), result);
@@ -361,8 +361,8 @@ test('direction batch pairs every original with swapped rules using the same ran
   }
   assert.equal(JSON.stringify(settings), snapshot);
   const messages = [], context = vm.createContext({ postMessage: message => messages.push(message) }); context.self = context;
-  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'), context));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-worker.js'), 'utf8'), context);
   context.onmessage({ data: { id: 15, mode: 'batch', input: settings } });
   assert.ok(messages.some(row => row.progress?.stage === '正反向测试'));
   assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).optimization)), result);

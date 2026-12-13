@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const indicators = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const kinds = ['fearGreedAtr', 'fearGreedBoll', 'fearGreedPercent'];
 const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-9, `${value} != ${expected}`);
 const barsFor = prices => prices.map((c, i) => ({ date: new Date(Date.UTC(2026, 0, 5 + i)).toISOString().slice(0, 10),

@@ -4,6 +4,11 @@ import datetime as dt
 import json
 from pathlib import Path
 import re
+import sys
+
+_BACKEND_DIR = str(Path(__file__).resolve().parents[1] / "backend")
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
 
 from factor_policy import local_time
 from factor_sync import cached_day_factors, fetch_day_factors

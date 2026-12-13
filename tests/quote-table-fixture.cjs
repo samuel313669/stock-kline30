@@ -12,12 +12,12 @@ function setup(t, { count = 7, saved, intercept = () => undefined, quoteValues =
   const dom = new JSDOM('<section id="quotes"></section>', { url: 'http://localhost', runScripts: 'outside-only' });
   t.after(() => { table.activate(false); dom.window.close(); });
   const { window } = dom, root = window.document.querySelector('#quotes'), requests = [];
-  window.KlineQuoteAnalysis = require('../quote-analysis-core.js');
-  window.KlineIndicatorStats = require('../indicator-stats-core.js');
+  window.KlineQuoteAnalysis = require('../frontend/quote-analysis-core.js');
+  window.KlineIndicatorStats = require('../frontend/indicator-stats-core.js');
   window.HTMLElement.prototype.scrollIntoView = () => {};
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-  window.eval(fs.readFileSync(path.join(__dirname, '../quotes.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname, '../frontend/quotes.js'), 'utf8'));
   let scope = { stocks: stockList(count), label: '当前筛选名单' }, adjustment = 'qfq', job = 0;
   const jobs = new Map();
   const table = window.createQuoteTable({ root, saved, escapeHTML: value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]),

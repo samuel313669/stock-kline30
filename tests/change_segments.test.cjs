@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 
 test('segments partition signed raw boundaries without rounding and use all valid samples as denominator', () => {
   const values = Object.freeze([0, -0, 2.999999, 3, 5, 7, 10, 11, -2.999999, -3, -5, -7, -10, -12, null, NaN]);

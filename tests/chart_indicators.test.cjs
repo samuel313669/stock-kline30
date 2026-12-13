@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 
 test('amount averages use raw turnover, restart after missing amounts and retain independent parameters', () => {
   const old = indicators.defaults();
@@ -23,7 +23,7 @@ test('amount averages use raw turnover, restart after missing amounts and retain
   assert.deepEqual(indicators.calculate(bars.map(({ amount, ...bar }) => bar), settings, { period: 'day' }).sub.lines[0].values, Array(10).fill(null));
   assert.deepEqual(settings.dailyParameters.volume.periods, [5, 10, 20]);
 });
-const parameters = require('../indicator-parameters.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const legacySettings = () => ({ overlays: [], periods: [5, 10, 20, 60], regressionPeriod: 20, subIndicator: 'volume', colorMode: 'previousClose' });
 
 test('candle styles default and migrate to solid, preserve all choices and reject explicit invalid values', () => {

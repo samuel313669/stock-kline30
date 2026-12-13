@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const modes = Object.keys(indicators.priceLevelColorModes);
 const date = i => new Date(Date.UTC(2026, 0, 5 + i)).toISOString().slice(0, 10);
 const bar = (c, i, extra = {}) => ({ date: date(i), time: '15:00', o: c, h: c + 1, l: c - 1, c, v: 100, ...extra });

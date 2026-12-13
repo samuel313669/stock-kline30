@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createChartCosts, bucket, normalizePayload } = require('../chart-costs.js');
+const { createChartCosts, bucket, normalizePayload } = require('../frontend/chart-costs.js');
 
 const context = { key: '600900', year: '2026', mode: 'qfq', anchorDate: '2026-01-06', source: 'tushare', lookback: 120 };
 const row = { date: '2026-01-05', cost5: 8, cost50: 10, cost95: 12, average: 11 };

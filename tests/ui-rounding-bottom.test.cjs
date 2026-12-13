@@ -48,7 +48,7 @@ function setup(t, { intercept, saved, count = 1 } = {}) {
   window.HTMLCanvasElement.prototype.getContext = () => drawing;
   window.ResizeObserver = class { observe() {} disconnect() {} };
   window.Element.prototype.getBoundingClientRect = () => ({ width: 1100, height: 420, left: 0, top: 0 });
-  for (const file of ['comparison-baseline-stats.js', 'stock-comparison.js', 'comparison-stats.js']) window.eval(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+  for (const file of ['comparison-baseline-stats.js', 'stock-comparison.js', 'comparison-stats.js']) window.eval(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'));
   const rows = Array.from({ length: count }, (_, i) => ({ key: String(i).padStart(6, '0'), code: String(i).padStart(6, '0') + '.SH', name: '对象' + i }));
   const context = { stockKey: rows[0].key, stockName: '参考股票', period: 'day', periodLabel: '日线', adjust: 'none',
     timeline: dates.slice(50, 60), fullTimeline: dates.filter((_, i) => i % 2), calculationTimeline: dates };

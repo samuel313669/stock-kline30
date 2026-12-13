@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const engine = require('../trading-engine.js');
-const indicators = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const engine = require('../frontend/trading-engine.js');
+const indicators = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const { referenceDataFor } = require('./trading-fixture.cjs');
 const barsFor = prices => prices.map((c, i) => ({ date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10), time: '15:00', o: c, h: c + .5, l: c - .5, c, v: 100 }));
 const signalIndices = result => result.signals.map(row => [row.type, row.index, row.executionIndex]);

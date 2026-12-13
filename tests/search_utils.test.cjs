@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeSearch, matchesPinyin, matchesSearch } = require('../search-utils.js');
+const { normalizeSearch, matchesPinyin, matchesSearch } = require('../frontend/search-utils.js');
 const fixtures = require('./search-pinyin-fixtures.json');
 
 function expanded(sources) {

@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 from decimal import Decimal
 import threading
 import unittest

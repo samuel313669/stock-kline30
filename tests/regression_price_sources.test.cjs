@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const chart = require('../chart-indicators.js');
+const chart = require('../frontend/chart-indicators.js');
 
 const closes = [10, 12, 11, 15, 14, 13, 16];
 const opens = [10, 12, 12, 13, 15, 12, 16];

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const engine = require('../trading-engine.js');
+const engine = require('../frontend/trading-engine.js');
 const { referenceDataFor } = require('./trading-fixture.cjs');
 const clone = value => JSON.parse(JSON.stringify(value));
 const bars = Array.from({ length: 160 }, (_, i) => {
@@ -97,8 +97,8 @@ test('intraday period conversion and missing bars retain replay, benchmark and w
 
 test('worker optimization sends progress and returns both full results identical to synchronous engine', () => {
   const messages = [], context = vm.createContext({ postMessage: value => messages.push(value) }); context.self = context;
-  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'), context));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-worker.js'), 'utf8'), context);
   const settings = input(); context.onmessage({ data: { id: 23, input: settings } });
   assert.ok(messages.some(row => row.progress?.riskTotal === 9));
   assert.deepEqual(clone(messages.at(-1).result), engine.runBacktest(settings));

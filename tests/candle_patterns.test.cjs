@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const indicators = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const modes = ['bullishEngulfing', 'bearishEngulfing', 'stageShock'];
 const bar = (i, patch = {}) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
   time: '15:00', o: 100, c: 101, h: 102, l: 99, previousClose: 100, previousPeriodClose: 100, ...patch });

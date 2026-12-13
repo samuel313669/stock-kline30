@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const settings = (lookback = 7, confirmation = 1) => ({ ...indicators.priceLevelDefaults(), lookback, confirmation });
 const candles = values => values.map(c => ({ o: c, h: c + 1, l: c - 1, c }));
 const blank = { support: null, resistance: null, bottom: null, top: null };

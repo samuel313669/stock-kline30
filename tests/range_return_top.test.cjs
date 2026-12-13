@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const indicators = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 
 const series = (key, values) => ({ key, label: key, color: '#fff', values });
 const sample = () => ({ id: 'rangeReturn', states: [{ labels: ['原始状态'] }],

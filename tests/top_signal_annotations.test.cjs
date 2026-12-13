@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 
 const dates = ['2025-12-30', '2025-12-31', '2026-01-05', '2026-01-05', '2026-01-09', '2026-01-12', '2026-01-13', '2026-01-14'];
 const bars = dates.map((date, i) => ({ date, time: i === 3 ? '10:30' : '10:00' }));

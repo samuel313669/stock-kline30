@@ -2,8 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
-const indicators = require('../chart-indicators.js');
-const indicatorParameters = require('../indicator-parameters.js');
+const indicators = require('../frontend/chart-indicators.js');
+const indicatorParameters = require('../frontend/indicator-parameters.js');
 const { baselineResult } = require('./baseline-stats-fixture.cjs');
 // Preserve the old single-volume fixture; multi-pane tests provide explicit v4 settings.
 const legacyChartDefaults = () => {
@@ -34,7 +34,7 @@ function allTimeframesFixture(req) {
   return jsonResponse({ ...stock, bars: baseBars, meta: { period } });
 }
 
-const project = path.resolve(__dirname, '..');
+const project = path.resolve(__dirname, '..', 'frontend');
 const times = ['10:00', '10:30', '11:00', '11:30', '13:30', '14:00', '14:30', '15:00'];
 const year = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date());
 const dates = Array.from({ length: 10 }, (_, i) => `${year}-01-${String(5 + i).padStart(2, '0')}`);
@@ -234,7 +234,7 @@ const bankResonanceEmpty = () => ({
     calculationMethod: 'equal', industryLevel: '自定义共振', memberTotal: 0, hasDailyData: false, hasMinuteData: false })),
   job: null
 });
-const tradingEngine = require('../trading-engine.js');
+const tradingEngine = require('../frontend/trading-engine.js');
 function tradingFixture(req) {
   if (!/^\/api\/stocks\/\d{6}$/.test(req.route)) return;
   const period = new URL(req.url, 'http://localhost').searchParams.get('period') || '30';

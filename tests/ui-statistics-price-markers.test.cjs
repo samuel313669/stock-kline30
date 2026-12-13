@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const core = require('../indicator-stats-core.js');
+const core = require('../frontend/indicator-stats-core.js');
 const { setup, waitFor, stocks, dates, year, jsonResponse, allTimeframesFixture, savedPreferences } = require('./ui-fixture.cjs');
 
 const samples = [

@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 import copy
 import csv
 from concurrent.futures import Future, ThreadPoolExecutor

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const bar = (c, i) => ({ date: '2026-01-05', time: '15:00', o: c - .2, h: c + 1, l: c - 1, c, v: 100 });
 const bars = [10, 12, 11, 15, 14, 13, 16].map(bar);
 const calculate = (basis = 'price', input = bars, extra = {}, period = 'day') => indicators.calculateMain(input, {

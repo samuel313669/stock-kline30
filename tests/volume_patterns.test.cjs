@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const indicators = require('../chart-indicators.js');
+const indicators = require('../frontend/chart-indicators.js');
 const keys = Object.keys(indicators.volumePatterns);
 const config = { ...indicators.volumePatternDefaults(), positionPeriod: 3, volumePeriod: 2, selected: keys };
 const bar = (i, overrides = {}) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),

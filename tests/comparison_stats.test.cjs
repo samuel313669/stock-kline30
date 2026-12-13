@@ -31,7 +31,7 @@ function setup(t, override, initial, isPriceRefreshPending) {
     }
     return contexts.get(this);
   };
-  window.eval(fs.readFileSync(require.resolve('../comparison-stats.js'), 'utf8'));
+  window.eval(fs.readFileSync(require.resolve('../frontend/comparison-stats.js'), 'utf8'));
   const root = window.document.getElementById('root'), toggle = window.document.getElementById('toggle');
   const changes = [], cursors = [], pans = [], api = window.ComparisonStats;
   const request = async (path, options = {}) => {

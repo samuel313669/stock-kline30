@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401
 import itertools
 import json
 from pathlib import Path

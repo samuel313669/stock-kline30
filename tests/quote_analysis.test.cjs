@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const analysis = require('../quote-analysis-core.js');
-const core = require('../indicator-stats-core.js');
-const chart = require('../chart-indicators.js');
+const analysis = require('../frontend/quote-analysis-core.js');
+const core = require('../frontend/indicator-stats-core.js');
+const chart = require('../frontend/chart-indicators.js');
 
 const bars = Array.from({ length: 400 }, (_, i) => ({ date: new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10), time: '15:00',
   o: 20 + i / 20, h: 22 + i / 20, l: 18 + i / 20, c: 20 + i / 20 + Math.sin(i / 7), v: 1000 + i * 5, amount: 20000 + i * 100,

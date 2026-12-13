@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const engine = require('../trading-engine.js');
-const indicators = require('../chart-indicators.js');
-const parameters = require('../indicator-parameters.js');
+const engine = require('../frontend/trading-engine.js');
+const indicators = require('../frontend/chart-indicators.js');
+const parameters = require('../frontend/indicator-parameters.js');
 const condition = (left, operator, right) => ({ left, operator, right: typeof right === 'string' ? { series: right } : { value: right } });
 const barsFor = prices => prices.map((value, i) => {
   const [o, c] = Array.isArray(value) ? value : [value, value];
@@ -172,8 +172,8 @@ test('maximum drawdown includes fees and earlier peaks instead of measuring only
 test('worker imports shared browser-safe formulas and returns exactly the synchronous engine result', () => {
   const messages = [], context = vm.createContext({ postMessage: message => messages.push(message) });
   context.self = context;
-  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../trading-worker.js'), 'utf8'), context);
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'frontend', file), 'utf8'), context));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/trading-worker.js'), 'utf8'), context);
   const input = { bars: barsFor([11, 12, 9, 8, 11]), strategy: simple() };
   context.onmessage({ data: { id: 7, input } });
   assert.equal(messages.at(-1).id, 7);
