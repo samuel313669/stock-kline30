@@ -2,6 +2,23 @@
 
 整套界面已演进至 **V3 五段式投研工作台（V3 WORKBENCH）**：保持“曜石精研台”深色视觉规范（`#090b0f` 曜石层级、`#e5b25d` 暖琥珀金主强调色与等宽对齐数字），顶部主流程统一组织为 **1 市场雷达 → 2 选股扫描 → 3 个股精研 → 4 同图对比 → 5 策略实验**（首次打开默认落于 `1 市场雷达`），并配备跨工作区 **标的篮子**（持久化至 `localStorage`）、`/ · Ctrl+K` 统一命令搜索（支持股票与 `.1–.5` 工作台快跳）及数据状态指示胶囊。`1 市场雷达` 分为“时段热力矩阵 / 指标广度与情绪 / 指数分段与区间对照”三个子视图，含 4 项宏观 KPI 卡片与右侧“打开精研 › / + 篮子”下钻明细；`2 选股扫描` 在原报价筛选之上新增场景预设条、基于 `/api/quotes/patterns` 的 10 类经典反转形态批量诊断列、多选批量送入同图对比/篮子/自选底栏；`3 个股精研` 收窄左侧列表（常用浮窗设置收纳入 `⚙` 切换）、保留主图下方常驻 8 时段“交易节奏”交互条，并将右侧工具栏整合为 **研判 / 叠加 / 样式** 三大任务分组；`4 同图对比` 外显过滤条件摘要与一键导入标的篮子条；`5 策略实验` 采用左构右演双栏布局并展示 6 项核心绩效 KPI 卡片。
 
+## 混合存储架构（SQLite + DuckDB）
+
+系统按读写特征分库隔离：
+- **SQLite（默认事务与点查层）**：持久业务库 `.data/stock-events.sqlite3`（公告与人工纠正）、`.cache/indicator-stats.sqlite`（指标快照、`factor_revisions` 触发器与 `quotes` 因子点查），以及 `.cache/market-stats.sqlite` / `.cache/period-stats.sqlite`（逐股增量构建与断点续传检查点）。
+- **DuckDB（OLAP 列式分析副本，可重建）**：`.cache/market-stats.duckdb`（全市场 30 分钟时段聚合与分段汇总）与 `.cache/period-stats.duckdb`（全市场区间日线 × 复权因子窗口统计）。纯本地离线 SQL + NumPy，不加载外部扩展；在构建完成前同步并在副本损坏或不可用时自动重建/回退至 SQLite。设置环境变量 `KLINE30_ANALYTICS_ENGINE=sqlite` 可显式切回纯 SQLite 查询。
+
+## 策略信号时间线与 MA60向上·5日回踩10日
+
+- **内置策略模板 `MA60向上·5日回踩10日`（`ma60UpMa5Pullback10`）**：参数组 `maPullback` 默认要求快线 `5 < 回踩线 10 < 趋势线 60`，`MA60[t] > MA60[t - slopeDays]`（趋势向上），前一根 `MA5 > MA10` 且当根相对偏离 `(MA5 − MA10) / MA10 × 100%` 较前一根收敛并落入 `[−belowPct%, +nearPct%]`（默认 `[0%, +1%]`）；单股回测结果新增「信号涨跌 (近10日/T+1~10)」详情页签。
+- **全市场 / 当前列表「策略信号时间线与近10日 / T+1～T+10 涨跌统计」**：位于 `5 策略实验` 下方（[frontend/strategy-signals.js](frontend/strategy-signals.js)、[backend/strategy_signals.py](backend/strategy_signals.py)），提供 `POST /api/strategy-signals/jobs`、`GET /api/strategy-signals/jobs/{id}`、`GET /api/strategy-signals/jobs/{id}/events`、`GET /api/strategy-signals/jobs/{id}/export` 与 `POST /api/strategy-signals/jobs/{id}/cancel`。仅读取本地已收盘日线与本地缓存复权因子（`qfq`/`hfq` 缺因子绝不回退不复权），按共同已收盘交易日历统计每日触发次数时间线、近 10 日（`T-10→T`）及 `T+1` 至 `T+10` 涨跌分布（未到期与停牌/缺因子不补值、不顺延端点），并支持导出时间线与触发明细 CSV。
+
+## 多头均线与回踩数量统计
+
+- **市场雷达子视图「多头均线与回踩」**：位于 `1 市场雷达`（[frontend/ma-bull-stats.js](frontend/ma-bull-stats.js)、[backend/ma_bull_stats.py](backend/ma_bull_stats.py)），提供 `POST /api/ma-bull-stats/jobs`、`GET /api/ma-bull-stats/jobs/{id}`、`POST /api/ma-bull-stats/jobs/{id}/cancel`、`POST /api/ma-bull-stats/query`、`POST /api/ma-bull-stats/stocks` 与 `POST /api/ma-bull-stats/export`。
+- **任意均线多头组合 & 回踩组合**：支持 `MA`（SMA）与 `EMA` 任意 1—12 条周期组合（1—500）、快捷预设与自由增删、收盘价及均线向上斜率约束；支持自由组合最多 8 条回踩规则（涵盖「价格回踩均线：低点回踩且收盘站上 / 最低价触及 / 收盘贴近」与「均线回踩均线：快线回踩目标线」），支持 `OR / AND` 组合逻辑及是否联动多头前提，支持日线 / 周线 / 月线及前复权 / 后复权 / 不复权（严格按北京时间 15:00 收盘边界且缺因子绝不回退不复权，周/月线先按日复权再聚合）。
+- **时间轴与全部 / 板块 / 行业 / 概念统计**：全市场扫描结果在内存中保留紧凑位图快照，支持零重算即时切换 `全部`、`板块`、`行业`、`概念`、`风格`、`当前列表` 的历史数量/占比时间轴，并在选中日期展示各板块/行业/概念多头与回踩排行、支持勾选最多 5 个分组同轴叠加对比、一键下钻个股明细、送入同图对比/标的篮子及导出 CSV；若最新交易日复权因子尚未同步，自动定位至最近有效日并明确提示。
+
 设计效果图方案与可交互原型见 [design/replan-v2/](design/replan-v2/index.html)（含 `01-market-radar.png` 至 `06-architecture-map.png`）。历史版本设计稿：`design/ui-redesign-20261028-*`。
 
 个股涨跌幅／振幅、区间涨幅副图启用 Top X 后，在副图读数与右侧信息栏显示当前窗口的实际截止阈值、比较方向和样本数；独立涨跌幅及振幅排名分别显示阈值。选中保留的 Top 信号，可查看次日以及后3、5、10、20个交易日的区间涨跌幅：以信号当日15:00收盘为基准，按上证指数共同已收盘交易日历定位未来第N日，使用当前复权的两端收盘价计算。周／月／涨跌段信号同样按结束日期对应的日线及交易日计算，N不是当前周期K线根数。目标日停牌、日线／复权因子缺失不顺延、不补值；未到期显示“—（未到期）”，悬停查看实际终点及原因。后续收益仅供历史复盘，不参与 Top 排名、信号判断或策略计算。`GET /api/stocks/{key}` 的 `signalContext` 增加 `forwardReturns[信号日期][1|3|5|10|20]`，包含 `days/targetDate/returnPct/reason`；辅助数据不可用不影响主行情。
@@ -64,7 +81,7 @@
 
 2026-11-18增量补齐验证使用5份真实本地缓存的隔离副本和模拟接口，各删除2026-11-17一天：旧下载范围合计约24388条，增量请求合计5条，补齐后新建服务对象读取均为零新增请求，原始缓存及通达信文件未修改。5个一年范围统计对象的输入缓存记账对照由约6.36 MiB降至1.70 MiB（比较保留字段的对象大小，不是进程常驻内存），完整日历与裁剪日历的日／周／月涨跌幅、三种振幅逐项一致。报告在 `.cache/incremental-factor-verification.json`。
 
-本轮645项Python全量回归通过，包含增量起止范围、已有值保留、重启复用、分页、失败原子性、去重与冷却、未来日期拒绝、晚间独立更新和输入缓存范围回退验证。命令：`python -m unittest discover -s tests -v`；日志在 `.cache/incremental-factor-python-tests.log`。后端代码修改后需重启 `python server.py` 才会加载新逻辑。
+本轮645项Python全量回归通过，包含增量起止范围、已有值保留、重启复用、分页、失败原子性、去重与冷却、未来日期拒绝、晚间独立更新和输入缓存范围回退验证。命令：`python -m unittest discover -s tests -v`；日志在 `.cache/incremental-factor-python-tests.log`。后端代码修改后需重启 `python backend/server.py` 才会加载新逻辑。
 
 任务接口保持原结构，已有 `cached` 字段统计本次复用计算对象或输入数据的对象数；复用数据后补齐新增所需因子也计作输入命中。进度显示“准备对比行情”“准备复权因子”和“汇总对比分布”，已处理数量仅在汇总结束后增加。取消立即返回，停止提交新对象，后台等待已开始的加载结束后再运行下一个统计任务；取消后的任务不能发布结果或继续写入输入缓存。日志 `comparison distribution` 记录加载、复权准备／等待、汇总累计耗时、整体耗时及命中数；累计耗时可能因并行而大于整体耗时。
 

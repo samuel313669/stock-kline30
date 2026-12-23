@@ -16,7 +16,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
-sys.path.insert(0, str(ROOT))
 from market_data import MarketData, now
 from market_stats import MarketStats
 

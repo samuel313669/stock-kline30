@@ -188,3 +188,130 @@ test('V3 UI quotes: patternDiag sorts properly and toggling pattern scan off cle
   assert.equal($('[data-screener-pattern-bar]').hidden, true);
   assert.deepEqual(ui.errors, []);
 });
+
+test('V3 UI review fixes: radar display toggle safe in segments, Ctrl+K toggles closed, V3 command labels clean, and data-status notice clears', async t => {
+  const ui = setup(t, allTimeframesFixture, undefined, {}, { freshView: true });
+  const { $, window } = ui;
+  const doc = window.document;
+  await waitFor(() => doc.body.dataset.workspaceView === 'statistics' && !$('#stats-results').hidden);
+
+  // H5: switching to segments marks segments dirty and clicking display toggle must not throw TypeError
+  $('[data-statistics-tab="segments"]').click();
+  assert.equal($('#stats-segment-mode').checked, true);
+  assert.equal($('#stats-results').hidden, true);
+  $('[data-stats-display="table"]').click();
+  assert.deepEqual(ui.errors, []);
+
+  // H6 + M9: Ctrl+K opens global search, .1 label is not doubled, and Ctrl+K inside input closes it
+  doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  assert.equal($('#global-stock-search').hidden, false);
+  const input = $('#global-stock-search-input');
+  input.value = '.1';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal($('[data-command="1"] strong').textContent.startsWith('.1 · 市场雷达'), true);
+  input.focus();
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  assert.equal($('#global-stock-search').hidden, true);
+
+  // M6: data-status notice clears on view change and same-stock reload
+  window.KlineDataStatus.setContext({ notice: '测试历史提示' });
+  assert.match($('#data-status summary').textContent, /测试历史提示/);
+  window.KlineDataStatus.setContext({ view: 'chart' });
+  assert.doesNotMatch($('#data-status summary').textContent, /测试历史提示/);
+  window.KlineDataStatus.setContext({ stock: '000001' });
+  window.KlineDataStatus.setContext({ notice: '同股提示' });
+  assert.match($('#data-status summary').textContent, /同股提示/);
+  window.KlineDataStatus.setContext({ stock: '000001' });
+  assert.doesNotMatch($('#data-status summary').textContent, /同股提示/);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('V3 UI quotes review fixes: technical->all preset resets view and patternDiag is non-draggable', async t => {
+  const ui = setup(t, tradingFixture);
+  const { $, window } = ui;
+  const doc = window.document;
+  await waitFor(() => $('.chart-svg') && $('#app').getAttribute('aria-busy') === 'false');
+
+  $('[data-view="quotes"]').click();
+  await waitFor(() => doc.body.dataset.workspaceView === 'quotes' && $('#stock-quotes').getAttribute('aria-busy') === 'false');
+
+  // M5a: technical -> all resets view from indicators back to all
+  $('[data-screener-preset="technical"]').click();
+  assert.equal($('[data-screener-preset="technical"]').getAttribute('aria-pressed'), 'true');
+  $('[data-screener-preset="all"]').click();
+  assert.equal($('[data-screener-preset="all"]').getAttribute('aria-pressed'), 'true');
+  assert.equal($('[data-screener-preset="technical"]').getAttribute('aria-pressed'), 'false');
+
+  // M5c: patternDiag header is draggable="false" and Alt+ArrowLeft on adjacent column does not corrupt layout
+  $('[data-screener-preset="patterns"]').click();
+  await waitFor(() => ($('[data-quote-key="000001"] [data-field="patternDiag"]')?.textContent || '').includes('圆弧底'));
+  assert.equal($('[data-quote-column="patternDiag"]').getAttribute('draggable'), 'false');
+  const layoutBefore = $('[data-quote-header-layout="custom"]').getAttribute('aria-pressed');
+  const afterDiag = $('[data-quote-column="patternDiag"]').nextElementSibling?.querySelector('[data-quote-sort]');
+  if (afterDiag) {
+    afterDiag.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true }));
+  }
+  assert.equal($('[data-quote-header-layout="custom"]').getAttribute('aria-pressed'), layoutBefore);
+  assert.deepEqual(ui.errors, []);
+});
+
+test('trading-chart-review counts trades inside the first visible cycle bar', t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { JSDOM } = require('jsdom');
+  const parameters = require('../frontend/indicator-parameters.js');
+  const dom = new JSDOM('<section id="chart"></section><section id="settings"><div class="trading-editor"></div></section>', {
+    url: 'http://127.0.0.1:8765', runScripts: 'outside-only', pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const { window } = dom, doc = window.document;
+  window.KlineTradingEngine = engine;
+  window.KlineIndicatorParameters = parameters;
+  window.KlineIndicators = indicators;
+  window.HTMLElement.prototype.scrollIntoView = function () {};
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close = function () { if (this.open) { this.open = false; this.dispatchEvent(new window.Event('close')); } };
+  window.eval(fs.readFileSync(path.join(__dirname, '../frontend/trading-chart-review.js'), 'utf8'));
+
+  const cycleBars = [
+    { date: '2026-01-06', time: '15:00', o: 10, h: 11, l: 9.8, c: 10.8, v: 1000, cycle: { start: '2026-01-05 15:00', end: '2026-01-06 15:00', confirmedAt: '2026-01-07 15:00', forming: false, sourceCount: 2 } },
+    { date: '2026-01-08', time: '15:00', o: 10.8, h: 11.5, l: 10.5, c: 11.2, v: 1000, cycle: { start: '2026-01-07 15:00', end: '2026-01-08 15:00', confirmedAt: null, forming: true, sourceCount: 2 } },
+  ];
+  const baseCurve = [
+    { index: 0, date: '2026-01-05', time: '15:00', openingEquity: 100000, equity: 100000 },
+    { index: 1, date: '2026-01-06', time: '15:00', openingEquity: 100000, equity: 101000 },
+    { index: 2, date: '2026-01-07', time: '15:00', openingEquity: 101000, equity: 102000 },
+    { index: 3, date: '2026-01-08', time: '15:00', openingEquity: 102000, equity: 103000 },
+  ];
+  const review = window.createTradingChartReview({
+    getChartPanel: () => doc.querySelector('#chart'),
+    settingsRoot: doc.querySelector('#settings'),
+    getChoices: () => [],
+    getBars: () => cycleBars,
+    // Viewport starts at first visible cycle's end ('2026-01-06 15:00'), while trade bought at '2026-01-05 15:00' inside that same cycle!
+    getWindow: () => ({ start: '2026-01-06 15:00', end: '2026-01-08' }),
+    onSelect: () => {},
+    onRun: () => {},
+    onDisplay: () => {},
+    onFocusChart: () => {},
+  });
+  review.setActive(true);
+  const result = {
+    period: 'cycle',
+    start: '2026-01-05',
+    end: '2026-01-08',
+    strategy: engine.template('ma'),
+    summary: { totalReturn: 3, winRate: 100, closedTrades: 1, maxDrawdown: 0, profitFactor: null, averageReturn: 3, totalFees: 0 },
+    cycleIntervals: [
+      { start: '2026-01-05 15:00', end: '2026-01-06 15:00' },
+      { start: '2026-01-07 15:00', end: '2026-01-08 15:00' },
+    ],
+    baseCurve,
+    curve: baseCurve,
+    trades: [{ status: 'open', buyDate: '2026-01-05', buyTime: '15:00', buyBarAt: '2026-01-05 15:00', sellDate: null, sellTime: null, sellBarAt: null, netProfit: 0, reason: '持仓中' }],
+    baseTrades: [{ status: 'open', buyIndex: 0, sellIndex: null, netProfit: 0 }],
+  };
+  review.show(result);
+  const rangeText = doc.querySelector('.trading-chart-range')?.textContent || '';
+  assert.match(rangeText, /当前窗口 1笔交易/);
+});

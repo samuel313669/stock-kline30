@@ -312,7 +312,7 @@ K线数组约定为：
 | 区间涨幅 | `(当前C/N根前C-1)×100%`，默认日线5/9/20/30；另有可靠昨收口径的当日读数 |
 | AMOUNT | 原始成交额及包含当前根的SMA均额；缺金额重新积累完整窗口 |
 
-其他详细公式以[图表公式](../chart-indicators.js)、[参数定义](../indicator-parameters.js)和对应数值测试为准。修改公式需同步验证图表、市场统计和回测，不得仅调整文案。
+其他详细公式以[图表公式](../frontend/chart-indicators.js)、[参数定义](../frontend/indicator-parameters.js)和对应数值测试为准。修改公式需同步验证图表、市场统计和回测，不得仅调整文案。
 
 ### 配色和新高新低背景
 
@@ -424,7 +424,7 @@ K线数组约定为：
 
 历史请求额外包含窗口起点前一个本地交易日，覆盖前日盘后公告。每批达到2000条拆分日期区间，单日仍达到上限则报告覆盖未完成。失败冷却15分钟，同范围手动成功后失效。轮询超时恢复刷新入口并保留记录。
 
-标题规则示例：预增、扭亏、重大合同和撤销退市风险警示属于利好候选；预亏、首亏、续亏、预减、调查处罚、退市风险或终止重大合同属于利空候选；否认、进展、更正、方向冲突和普通未明确方向的预告保持未识别。具体词表以[公告模块](../stock_events.py)为准。
+标题规则示例：预增、扭亏、重大合同和撤销退市风险警示属于利好候选；预亏、首亏、续亏、预减、调查处罚、退市风险或终止重大合同属于利空候选；否认、进展、更正、方向冲突和普通未明确方向的预告保持未识别。具体词表以[公告模块](../backend/stock_events.py)为准。
 
 ## 全市场和行业统计
 
@@ -605,7 +605,7 @@ K线数组约定为：
 | RULE-004 | P0 | 高低点停滞反转保留状态、成交锚点、计数及窗口约束，不能重写成无状态简单比较 |
 | RULE-005 | P1 | 看已完成结果显示只读参数快照，不能因切图上策略修改右侧草稿 |
 
-停滞反转默认N20、X5、Y3、前跌10%、反弹5%。新低当根计0，之后Y根不创新低且高点在低点之前、锚点仍在最近N窗口内才可满足买入。买入成交当根卖出计数0，之后X根不创新高退出；相等不重置。校验`N≥Y+2`，周期换算后也满足；反向按其持仓状态重新维护计数。以[交易引擎](../trading-engine.js)和停滞反转测试为准。
+停滞反转默认N20、X5、Y3、前跌10%、反弹5%。新低当根计0，之后Y根不创新低且高点在低点之前、锚点仍在最近N窗口内才可满足买入。买入成交当根卖出计数0，之后X根不创新高退出；相等不重置。校验`N≥Y+2`，周期换算后也满足；反向按其持仓状态重新维护计数。以[交易引擎](../frontend/trading-engine.js)和停滞反转测试为准。
 
 策略高一级参考日线在15:00后可用，周线在下周开始后可用，月线在下月开始后可用。这里的参考数据可用时点与涨跌段基础周期确认规则分别处理，不能因为图上已展示部分周/月数据，就让共振条件提前引用。
 
@@ -699,7 +699,7 @@ CSV中的文字按数据处理，保留既有对以`=`、`+`、`-`、`@`起头�
 
 ## API契约
 
-以下为现有API总览。接手开发时先读[服务路由](../server.py)与对应模块，复用既有请求结构，不为同一能力随意另建接口。
+以下为现有API总览。接手开发时先读[服务路由](../backend/server.py)与对应模块，复用既有请求结构，不为同一能力随意另建接口。
 
 ### 通用规则
 
@@ -816,22 +816,22 @@ GET /api/stocks/000001?adjust=qfq&period=cycle&basePeriod=day&basis=close
 
 | 领域 | 主要文件 | 接手时注意 |
 | --- | --- | --- |
-| 路由与启动 | [server.py](../server.py)、[start.ps1](../start.ps1) | 新静态脚本加入白名单并重启服务 |
-| 本地行情 | [market_data.py](../market_data.py) | 聚合、前收、长历史、金额及复权共享基础 |
-| 因子 | [factor_policy.py](../factor_policy.py)、[factor_cache.py](../factor_cache.py)、[factor_sync.py](../factor_sync.py) | 例行窗口、按日缓存、增量导入与并发 |
-| 涨跌段 | [cycle_periods.py](../cycle_periods.py) | 规范区间、确认、签名与对象覆盖 |
-| 分类/指数 | [stock_groups.py](../stock_groups.py)、[board_indices.py](../board_indices.py)、[search_utils.py](../search_utils.py) | 多市场身份、成员层级、拼音搜索 |
-| 全市场/区间 | [market_stats.py](../market_stats.py)、[period_stats.py](../period_stats.py)、[period_metrics.py](../period_metrics.py) | 完整快照、范围、分母和版本 |
-| 指标/行业 | [indicator_stats.py](../indicator_stats.py)、[industry_breadth.py](../industry_breadth.py)、[indicator-stats-worker.cjs](../indicator-stats-worker.cjs) | 复用JS公式，消费者隔离及持久快照 |
-| 对比/过滤 | [stock_comparison.py](../stock_comparison.py)、[comparison_filter.py](../comparison_filter.py)、[stock-comparison.js](../stock-comparison.js)、[comparison-filter.js](../comparison-filter.js) | 参考轴、批次、端点独立有效与迟到响应 |
-| 指数参数搜索 | [segment_search.py](../segment_search.py)、[segment-search.js](../segment-search.js) | 训练/验证、候选去重和签名 |
-| 公告 | [stock_events.py](../stock_events.py)、[stock-event-markers.js](../stock-event-markers.js) | 持久人工数据、时间映射和旧轮询 |
-| 图表与设置 | [app.js](../app.js)、[chart-indicators.js](../chart-indicators.js)、[indicator-parameters.js](../indicator-parameters.js)、[styles.css](../styles.css) | 九副图、参数迁移、游标和图层 |
-| 标记 | [chart-markers.js](../chart-markers.js)、[chart-statistics-markers.js](../chart-statistics-markers.js) | 四组统计、十类样式、去重及Top |
-| 策略 | [trading-engine.js](../trading-engine.js)、[trading-system.js](../trading-system.js)、[trading-worker.js](../trading-worker.js)、[trading-chart-review.js](../trading-chart-review.js) | 收盘/开盘时序、快照、风险选优、基础曲线 |
-| 辅助研究 | [strategy_context.py](../strategy_context.py)、[chip_costs.py](../chip_costs.py)、[local_chip_costs.py](../local_chip_costs.py)、[daily-returns.js](../daily-returns.js) | 辅助失败隔离、权限、时间对齐 |
-| 请求/方案/导出 | [request-client.js](../request-client.js)、[research-tools.js](../research-tools.js)、[csv_exports.py](../csv_exports.py)、[exports.js](../exports.js) | 共享订阅、设置兼容、完整导出 |
-| 状态与日志 | [data-status.js](../data-status.js)、[runtime_support.py](../runtime_support.py) | 复用元数据、不额外扫全市场、Token脱敏 |
+| 路由与启动 | [server.py](../backend/server.py)、[start.ps1](../start.ps1) | 新静态脚本加入白名单并重启服务 |
+| 本地行情 | [market_data.py](../backend/market_data.py) | 聚合、前收、长历史、金额及复权共享基础 |
+| 因子 | [factor_policy.py](../backend/factor_policy.py)、[factor_cache.py](../backend/factor_cache.py)、[factor_sync.py](../backend/factor_sync.py) | 例行窗口、按日缓存、增量导入与并发 |
+| 涨跌段 | [cycle_periods.py](../backend/cycle_periods.py) | 规范区间、确认、签名与对象覆盖 |
+| 分类/指数 | [stock_groups.py](../backend/stock_groups.py)、[board_indices.py](../backend/board_indices.py)、[search_utils.py](../backend/search_utils.py) | 多市场身份、成员层级、拼音搜索 |
+| 全市场/区间 | [market_stats.py](../backend/market_stats.py)、[period_stats.py](../backend/period_stats.py)、[period_metrics.py](../backend/period_metrics.py) | 完整快照、范围、分母和版本 |
+| 指标/行业 | [indicator_stats.py](../backend/indicator_stats.py)、[industry_breadth.py](../backend/industry_breadth.py)、[indicator-stats-worker.cjs](../workers/indicator-stats-worker.cjs) | 复用JS公式，消费者隔离及持久快照 |
+| 对比/过滤 | [stock_comparison.py](../backend/stock_comparison.py)、[comparison_filter.py](../backend/comparison_filter.py)、[stock-comparison.js](../frontend/stock-comparison.js)、[comparison-filter.js](../frontend/comparison-filter.js) | 参考轴、批次、端点独立有效与迟到响应 |
+| 指数参数搜索 | [segment_search.py](../backend/segment_search.py)、[segment-search.js](../frontend/segment-search.js) | 训练/验证、候选去重和签名 |
+| 公告 | [stock_events.py](../backend/stock_events.py)、[stock-event-markers.js](../frontend/stock-event-markers.js) | 持久人工数据、时间映射和旧轮询 |
+| 图表与设置 | [app.js](../frontend/app.js)、[chart-indicators.js](../frontend/chart-indicators.js)、[indicator-parameters.js](../frontend/indicator-parameters.js)、[styles.css](../frontend/styles.css) | 九副图、参数迁移、游标和图层 |
+| 标记 | [chart-markers.js](../frontend/chart-markers.js)、[chart-statistics-markers.js](../frontend/chart-statistics-markers.js) | 四组统计、十类样式、去重及Top |
+| 策略 | [trading-engine.js](../frontend/trading-engine.js)、[trading-system.js](../frontend/trading-system.js)、[trading-worker.js](../frontend/trading-worker.js)、[trading-chart-review.js](../frontend/trading-chart-review.js) | 收盘/开盘时序、快照、风险选优、基础曲线 |
+| 辅助研究 | [strategy_context.py](../backend/strategy_context.py)、[chip_costs.py](../backend/chip_costs.py)、[local_chip_costs.py](../backend/local_chip_costs.py)、[daily-returns.js](../frontend/daily-returns.js) | 辅助失败隔离、权限、时间对齐 |
+| 请求/方案/导出 | [request-client.js](../frontend/request-client.js)、[research-tools.js](../frontend/research-tools.js)、[csv_exports.py](../backend/csv_exports.py)、[exports.js](../frontend/exports.js) | 共享订阅、设置兼容、完整导出 |
+| 状态与日志 | [data-status.js](../frontend/data-status.js)、[runtime_support.py](../backend/runtime_support.py) | 复用元数据、不额外扫全市场、Token脱敏 |
 | 验证 | `tests/`、`design/` | 固定数据与模拟请求，真实浏览器检查布局 |
 
 Python使用四空格、snake_case；JavaScript使用两空格、分号和camelCase，特性脚本使用连字符命名。保持附近代码风格与中文错误信息。没有统一格式化或独立构建步骤。

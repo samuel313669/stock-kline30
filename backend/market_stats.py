@@ -14,7 +14,16 @@ import sqlite3
 import threading
 import uuid
 
-from market_data import DataError, ENDS, ROOT, now, read_minute_bars
+from analytics_store import (
+    bulk_insert_columns,
+    connect_duckdb,
+    register_temp_view,
+    remove_duckdb_files,
+    resolve_engine,
+)
+from market_data import DataError, ENDS, now, read_minute_bars
+import numpy as np
+from paths import CACHE_DIR
 from runtime_support import SnapshotReader
 from search_utils import normalize_search, matches_stock
 import logging
@@ -72,9 +81,12 @@ def stock_scope(payload, stocks):
 
 class MarketStats(SnapshotReader):
     read_error = StatsNotReady
-    def __init__(self, provider, cache_path=None, clock=now):
+    def __init__(self, provider, cache_path=None, clock=now, *, engine=None):
         self.provider = provider
-        self.path = Path(cache_path) if cache_path else ROOT / ".cache/market-stats.sqlite"
+        self.path = Path(cache_path) if cache_path else CACHE_DIR / "market-stats.sqlite"
+        self.analytics_path = self.path.with_suffix(".duckdb")
+        self.analytics_engine = resolve_engine(engine)
+        self._analytics_ready = False
         self.clock = clock
         self.lock = threading.RLock()
         self.init_reads()
@@ -94,6 +106,15 @@ class MarketStats(SnapshotReader):
         db.execute("PRAGMA synchronous=NORMAL")
         return db
 
+    def _analytics_connect(self):
+        return connect_duckdb(self.analytics_path)
+
+    def _use_duckdb(self):
+        return self.analytics_engine == "duckdb" and self._analytics_ready
+
+    def _read_connect(self):
+        return self._analytics_connect() if self._use_duckdb() else self._connect()
+
     def _schema(self, db):
         db.executescript("""
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -109,11 +130,14 @@ class MarketStats(SnapshotReader):
         db.execute("CREATE INDEX IF NOT EXISTS candles_date_cover ON candles(year,date,key,slot,up,down,ret,amplitude,volume)")
         identity = VERSION + "|" + str(self.provider.home.resolve()).casefold()
         old = db.execute("SELECT value FROM meta WHERE key='identity'").fetchone()
-        if not old or old[0] != identity:
+        reset = not old or old[0] != identity
+        if reset:
             with db:
                 db.execute("DELETE FROM candles")
                 db.execute("DELETE FROM sources")
+                db.execute("DELETE FROM meta WHERE key='analytics_sync'")
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('identity', ?)", (identity,))
+        return identity, reset
 
     def start(self):
         with self.lock:
@@ -149,16 +173,118 @@ class MarketStats(SnapshotReader):
         except FileNotFoundError:
             return "missing"
 
+    @staticmethod
+    def _candle_columns(rows):
+        cols = list(zip(*rows))
+        return {
+            "year": np.array(cols[0], dtype=np.int16),
+            "key": np.array(cols[1], dtype=object),
+            "date": np.array(cols[2], dtype=object),
+            "slot": np.array(cols[3], dtype=object),
+            "up": np.array(cols[4], dtype=np.int8),
+            "down": np.array(cols[5], dtype=np.int8),
+            "ret": np.array(cols[6], dtype=np.float64),
+            "amplitude": np.array(cols[7], dtype=np.float64),
+            "volume": np.array(cols[8], dtype=np.int64),
+        }
+
+    def _sync_analytics(self, sqlite_db, year, identity, total_stocks, removed_keys, changed_bars, identity_reset):
+        if self.analytics_engine != "duckdb":
+            self._analytics_ready = False
+            return
+        sqlite_sync = sqlite_db.execute("SELECT value FROM meta WHERE key='analytics_sync'").fetchone()
+        sqlite_token = sqlite_sync[0] if sqlite_sync else None
+
+        def _run_sync(force_full=False):
+            ddb = self._analytics_connect()
+            try:
+                ddb.execute("""
+                    CREATE TABLE IF NOT EXISTS meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL);
+                    CREATE TABLE IF NOT EXISTS candles (
+                        year SMALLINT NOT NULL, key VARCHAR NOT NULL, date VARCHAR NOT NULL, slot VARCHAR NOT NULL,
+                        up TINYINT NOT NULL, down TINYINT NOT NULL, ret DOUBLE NOT NULL, amplitude DOUBLE NOT NULL,
+                        volume BIGINT NOT NULL
+                    );
+                """)
+                meta_rows = dict(ddb.execute("SELECT key, value FROM meta").fetchall())
+                in_sync = (
+                    not force_full
+                    and not identity_reset
+                    and meta_rows.get("identity") == identity
+                    and sqlite_token is not None
+                    and meta_rows.get("sync_token") == sqlite_token
+                )
+                if in_sync and not removed_keys and not changed_bars:
+                    return
+                new_token = uuid.uuid4().hex
+                delta_count = len(removed_keys) + len(changed_bars)
+                incremental = in_sync and delta_count <= max(200, total_stocks // 5)
+                if incremental:
+                    ddb.execute("BEGIN")
+                    try:
+                        keys_to_delete = sorted(removed_keys | changed_bars.keys())
+                        for offset in range(0, len(keys_to_delete), 500):
+                            batch = keys_to_delete[offset:offset + 500]
+                            placeholders = ",".join("?" for _ in batch)
+                            ddb.execute(f"DELETE FROM candles WHERE year=? AND key IN ({placeholders})", [year, *batch])
+                        insert_rows = [row for rows in changed_bars.values() for row in rows]
+                        if insert_rows:
+                            bulk_insert_columns(ddb, "candles", self._candle_columns(insert_rows))
+                        ddb.execute("INSERT OR REPLACE INTO meta VALUES ('sync_token', ?)", [new_token])
+                        ddb.execute("COMMIT")
+                    except BaseException:
+                        ddb.execute("ROLLBACK")
+                        raise
+                else:
+                    ddb.execute("BEGIN")
+                    try:
+                        ddb.execute("DELETE FROM candles")
+                        cur = sqlite_db.execute(
+                            "SELECT year, key, date, slot, up, down, ret, amplitude, volume "
+                            "FROM candles INDEXED BY candles_date_cover"
+                        )
+                        while True:
+                            chunk = cur.fetchmany(500_000)
+                            if not chunk:
+                                break
+                            bulk_insert_columns(ddb, "candles", self._candle_columns(chunk))
+                        ddb.execute("INSERT OR REPLACE INTO meta VALUES ('identity', ?)", [identity])
+                        ddb.execute("INSERT OR REPLACE INTO meta VALUES ('sync_token', ?)", [new_token])
+                        ddb.execute("COMMIT")
+                    except BaseException:
+                        ddb.execute("ROLLBACK")
+                        raise
+                    ddb.execute("CHECKPOINT")
+            finally:
+                ddb.close()
+            with sqlite_db:
+                sqlite_db.execute("INSERT OR REPLACE INTO meta VALUES ('analytics_sync', ?)", (new_token,))
+
+        try:
+            _run_sync(force_full=False)
+            self._analytics_ready = True
+        except Exception as exc:
+            logging.getLogger("kline30").warning("market duckdb sync failed, rebuilding: %s", exc)
+            try:
+                remove_duckdb_files(self.analytics_path)
+                _run_sync(force_full=True)
+                self._analytics_ready = True
+            except Exception:
+                logging.getLogger("kline30").exception("market duckdb rebuild failed, falling back to sqlite")
+                self._analytics_ready = False
+
     def _build(self, stocks, as_of):
         db = None
         try:
             db = self._connect()
-            self._schema(db)
+            identity, identity_reset = self._schema(db)
             year = as_of.year
             known = {row["key"]: dict(row) for row in db.execute("SELECT * FROM sources WHERE year=?", (year,))}
             current_keys = {s["key"] for s in stocks}
+            removed_keys = known.keys() - current_keys
+            changed_bars = {}
             with db:
-                for key in known.keys() - current_keys:
+                for key in removed_keys:
                     db.execute("DELETE FROM candles WHERE year=? AND key=?", (year, key))
                     db.execute("DELETE FROM sources WHERE year=? AND key=?", (year, key))
             sources = {}
@@ -193,12 +319,16 @@ class MarketStats(SnapshotReader):
                               "error": str(exc) if isinstance(exc, DataError) else "无法读取通达信分钟文件，请检查文件后刷新。",
                               "incomplete": 0, "first_date": None, "last_date": None, "recheck_at": None}
                 if not cached:
+                    candle_rows = [
+                        (year, key, b[0], b[1], int(b[5] > b[2]), int(b[5] < b[2]),
+                         (b[5] - b[2]) / b[2] * 100, (b[3] - b[4]) / b[2] * 100, b[6])
+                        for b in bars
+                    ]
+                    changed_bars[key] = candle_rows
                     # Database errors abort the build, rather than masquerading as bad quote files.
                     with db:
                         db.execute("DELETE FROM candles WHERE year=? AND key=?", (year, key))
-                        db.executemany("INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,?)", (
-                            (year, key, b[0], b[1], int(b[5] > b[2]), int(b[5] < b[2]),
-                             (b[5] - b[2]) / b[2] * 100, (b[3] - b[4]) / b[2] * 100, b[6]) for b in bars))
+                        db.executemany("INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,?)", candle_rows)
                         db.execute("INSERT OR REPLACE INTO sources VALUES (?,?,?,?,?,?,?,?,?)",
                                    (year, key, source["fingerprint"], source["status"], source["error"],
                                     source["incomplete"], source["first_date"], source["last_date"], source["recheck_at"]))
@@ -209,6 +339,7 @@ class MarketStats(SnapshotReader):
                     self.job[source["status"]] += 1
                     self.job["incompleteBars"] += source["incomplete"]
             dates = [r[0] for r in db.execute("SELECT DISTINCT date FROM candles WHERE year=? ORDER BY date", (year,))]
+            self._sync_analytics(db, year, identity, len(stocks), removed_keys, changed_bars, identity_reset)
             db.close()
             db = None
             with self.lock:
@@ -250,25 +381,42 @@ class MarketStats(SnapshotReader):
             return future.result()
         try:
             db = self.read_connection()
-            selected_days = sum(start <= day <= end for day in snapshot["dates"])
-            index = "candles_date_cover" if subset is None and selected_days * 3 <= len(snapshot["dates"]) else "sqlite_autoindex_candles_1"
             clause, parameters = "", [snapshot["year"], start, end]
             if subset is not None:
                 clause = " AND key IN (" + ",".join("?" for _ in subset) + ")"
                 parameters.extend(subset)
-            rows = [dict(row) for row in db.execute(f"""
-                SELECT key, slot, COUNT(*) AS count, SUM(up) AS up, SUM(down) AS down,
-                       SUM(ret) AS returnSum, SUM(amplitude) AS amplitudeSum, SUM(volume) AS totalVolume
-                FROM candles INDEXED BY {index} WHERE year=? AND date BETWEEN ? AND ? {clause}
-                GROUP BY key, slot ORDER BY key, slot
-            """, parameters)]
+            use_duckdb = self._use_duckdb()
+            if use_duckdb:
+                cols = ("key", "slot", "count", "up", "down", "returnSum", "amplitudeSum", "totalVolume")
+                cur = db.execute(f"""
+                    SELECT key, slot, COUNT(*) AS count,
+                           CAST(SUM(up) AS BIGINT) AS up,
+                           CAST(SUM(down) AS BIGINT) AS down,
+                           CAST(SUM(ret) AS DOUBLE) AS returnSum,
+                           CAST(SUM(amplitude) AS DOUBLE) AS amplitudeSum,
+                           CAST(SUM(volume) AS BIGINT) AS totalVolume
+                    FROM candles WHERE year=? AND date BETWEEN ? AND ? {clause}
+                    GROUP BY key, slot ORDER BY key, slot
+                """, parameters)
+                rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+                index = "duckdb"
+            else:
+                selected_days = sum(start <= day <= end for day in snapshot["dates"])
+                index = "candles_date_cover" if subset is None and selected_days * 3 <= len(snapshot["dates"]) else "sqlite_autoindex_candles_1"
+                rows = [dict(row) for row in db.execute(f"""
+                    SELECT key, slot, COUNT(*) AS count, SUM(up) AS up, SUM(down) AS down,
+                           SUM(ret) AS returnSum, SUM(amplitude) AS amplitudeSum, SUM(volume) AS totalVolume
+                    FROM candles INDEXED BY {index} WHERE year=? AND date BETWEEN ? AND ? {clause}
+                    GROUP BY key, slot ORDER BY key, slot
+                """, parameters)]
             with self.lock:
                 if self.snapshot_current(snapshot):
                     self.cache[key] = rows
                     while len(self.cache) > 4:
                         self.cache.popitem(last=False)
                 future.set_result(rows)
-            logging.getLogger("kline30").info("aggregate cache=miss index=%s version=%s", index, snapshot["version"])
+            logging.getLogger("kline30").info("aggregate cache=miss engine=%s index=%s version=%s",
+                                              "duckdb" if use_duckdb else "sqlite", index, snapshot["version"])
             return rows
         except BaseException as exc:
             future.set_exception(exc)
@@ -458,6 +606,33 @@ class MarketStats(SnapshotReader):
             start, end = date_range(payload, dates, self.clock())
             return {"dates": dates, "start": start, "end": end, "version": self.snapshot["version"]}
 
+    def _query_segment_summaries_duckdb(self, db, date_view, join_stock, ranges, summaries, participants):
+        year = self.snapshot["year"]
+        start_min, end_max = ranges[0][0], ranges[-1][1]
+        cur = db.execute(f"""
+            SELECT d.segment, c.slot, COUNT(DISTINCT c.key) AS stocks, COUNT(*) AS count,
+                   CAST(SUM(c.up) AS BIGINT) AS up,
+                   CAST(SUM(c.down) AS BIGINT) AS down,
+                   CAST(SUM(c.ret) AS DOUBLE) AS returnSum,
+                   CAST(SUM(c.amplitude) AS DOUBLE) AS amplitudeSum,
+                   CAST(SUM(c.volume) AS BIGINT) AS totalVolume
+            FROM candles AS c JOIN {date_view} AS d ON d.date=c.date{join_stock}
+            WHERE c.year=? AND c.date BETWEEN ? AND ? GROUP BY d.segment, c.slot
+        """, [year, start_min, end_max])
+        for seg, slot, stocks_cnt, count, up, down, ret_sum, amp_sum, vol_sum in cur.fetchall():
+            summaries[seg][slot] = {
+                "slot": slot, "stocks": int(stocks_cnt), "count": int(count),
+                "up": int(up), "down": int(down), "returnSum": float(ret_sum),
+                "amplitudeSum": float(amp_sum), "totalVolume": int(vol_sum),
+            }
+        cur2 = db.execute(f"""
+            SELECT d.segment, COUNT(DISTINCT c.key) AS stocks
+            FROM candles AS c JOIN {date_view} AS d ON d.date=c.date{join_stock}
+            WHERE c.year=? AND c.date BETWEEN ? AND ? GROUP BY d.segment
+        """, [year, start_min, end_max])
+        for seg, stocks_cnt in cur2.fetchall():
+            participants[seg] = int(stocks_cnt)
+
     def with_segment_summaries(self, result, payload):
         """Aggregate every segment in one scan; do not build every stock ranking.
 
@@ -478,31 +653,55 @@ class MarketStats(SnapshotReader):
                                       "returnSum": 0., "amplitudeSum": 0., "totalVolume": 0} for slot in TIMES}
                              for _ in ranges]
                 participants = [0 for _ in ranges]
-                if scope:
+                if scope and ranges:
                     with self.connection_scope() as db:
-                        db.execute("CREATE TEMP TABLE selected_dates (date TEXT PRIMARY KEY, segment INTEGER) WITHOUT ROWID")
-                        db.executemany("INSERT INTO selected_dates VALUES (?,?)", (
-                            (day, i) for i, (start, end) in enumerate(ranges)
-                            for day in self.snapshot["dates"] if start <= day <= end))
-                        db.execute("CREATE TEMP TABLE selected_stocks (key TEXT PRIMARY KEY) WITHOUT ROWID")
-                        db.executemany("INSERT INTO selected_stocks VALUES (?)", ((code,) for code in sorted(scope)))
-                        rows = db.execute("""
-                            SELECT d.segment, c.slot, COUNT(DISTINCT c.key) AS stocks, COUNT(*) AS count,
-                                   SUM(c.up) AS up, SUM(c.down) AS down, SUM(c.ret) AS returnSum,
-                                   SUM(c.amplitude) AS amplitudeSum, SUM(c.volume) AS totalVolume
-                            FROM candles AS c JOIN selected_dates AS d ON d.date=c.date
-                            JOIN selected_stocks AS s ON s.key=c.key
-                            WHERE c.year=? AND c.date BETWEEN ? AND ? GROUP BY d.segment, c.slot
-                        """, (self.snapshot["year"], ranges[0][0], ranges[-1][1]))
-                        for row in rows:
-                            entry = dict(row)
-                            index = entry.pop("segment")
-                            summaries[index][entry["slot"]] = entry
-                        for row in db.execute("""SELECT d.segment, COUNT(DISTINCT c.key) AS stocks
-                            FROM candles c JOIN selected_dates d ON d.date=c.date JOIN selected_stocks s ON s.key=c.key
-                            WHERE c.year=? AND c.date BETWEEN ? AND ? GROUP BY d.segment""",
-                            (self.snapshot["year"], ranges[0][0], ranges[-1][1])):
-                            participants[row["segment"]] = row["stocks"]
+                        if self._use_duckdb():
+                            date_pairs = [
+                                (day, i) for i, (start, end) in enumerate(ranges)
+                                for day in self.snapshot["dates"] if start <= day <= end
+                            ]
+                            if date_pairs:
+                                date_map = {
+                                    "date": np.array([d for d, _ in date_pairs], dtype=object),
+                                    "segment": np.array([i for _, i in date_pairs], dtype=np.int32),
+                                }
+                                full_market = len(scope) == len(self.snapshot["stocks"])
+                                with register_temp_view(db, "seg_dates", date_map) as date_view:
+                                    if full_market:
+                                        self._query_segment_summaries_duckdb(
+                                            db, date_view, "", ranges, summaries, participants
+                                        )
+                                    else:
+                                        stock_map = {"key": np.array(sorted(scope), dtype=object)}
+                                        with register_temp_view(db, "seg_stocks", stock_map) as stock_view:
+                                            self._query_segment_summaries_duckdb(
+                                                db, date_view, f" JOIN {stock_view} AS s ON s.key=c.key",
+                                                ranges, summaries, participants
+                                            )
+                        else:
+                            db.execute("CREATE TEMP TABLE selected_dates (date TEXT PRIMARY KEY, segment INTEGER) WITHOUT ROWID")
+                            db.executemany("INSERT INTO selected_dates VALUES (?,?)", (
+                                (day, i) for i, (start, end) in enumerate(ranges)
+                                for day in self.snapshot["dates"] if start <= day <= end))
+                            db.execute("CREATE TEMP TABLE selected_stocks (key TEXT PRIMARY KEY) WITHOUT ROWID")
+                            db.executemany("INSERT INTO selected_stocks VALUES (?)", ((code,) for code in sorted(scope)))
+                            rows = db.execute("""
+                                SELECT d.segment, c.slot, COUNT(DISTINCT c.key) AS stocks, COUNT(*) AS count,
+                                       SUM(c.up) AS up, SUM(c.down) AS down, SUM(c.ret) AS returnSum,
+                                       SUM(c.amplitude) AS amplitudeSum, SUM(c.volume) AS totalVolume
+                                FROM candles AS c JOIN selected_dates AS d ON d.date=c.date
+                                JOIN selected_stocks AS s ON s.key=c.key
+                                WHERE c.year=? AND c.date BETWEEN ? AND ? GROUP BY d.segment, c.slot
+                            """, (self.snapshot["year"], ranges[0][0], ranges[-1][1]))
+                            for row in rows:
+                                entry = dict(row)
+                                index = entry.pop("segment")
+                                summaries[index][entry["slot"]] = entry
+                            for row in db.execute("""SELECT d.segment, COUNT(DISTINCT c.key) AS stocks
+                                FROM candles c JOIN selected_dates d ON d.date=c.date JOIN selected_stocks s ON s.key=c.key
+                                WHERE c.year=? AND c.date BETWEEN ? AND ? GROUP BY d.segment""",
+                                (self.snapshot["year"], ranges[0][0], ranges[-1][1])):
+                                participants[row["segment"]] = row["stocks"]
                 cached = [{"summary": [finish(row) for row in group.values()],
                     "overallSummary": overall_summary(list(group.values()), participants[i])} for i, group in enumerate(summaries)]
                 with self.lock:

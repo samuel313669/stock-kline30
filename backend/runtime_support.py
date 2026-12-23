@@ -173,13 +173,16 @@ class SnapshotReader:
             del self._reads.connection
             del self._reads.snapshot
 
+    def _read_connect(self):
+        return self._connect()
+
     def read_connection(self):
         if not hasattr(self._reads, "snapshot"):
             raise RuntimeError("A database query must capture its snapshot first")
         if self._reads.connection is None:
             with self.state_guard():
                 self.assert_current(self._reads.snapshot)
-                connection = self._connect()
+                connection = self._read_connect()
                 try:
                     connection.execute("BEGIN")
                     # BEGIN alone does not pin the main database's WAL version.

@@ -9,7 +9,7 @@ import types
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from bank_resonance import BankResonance, is_custom_key
+from bank_resonance import BankResonance, is_custom_key, valid_day_factor_payload
 from board_indices import BoardIndices
 from comparison_baseline_stats import baseline_stats
 from csv_exports import csv_bytes
@@ -370,6 +370,187 @@ class CoreBackendBugfixTests(unittest.TestCase):
                 patch.object(qa, "_run", return_value=None):
             job = qa._start({"codes": [{"key": "000001"}], "date": "latest", "adjust": "none", "fields": ["windows"]}, background=False)
         self.assertEqual(job["date"], "2026-01-05")
+
+    def test_second_and_failed_backfill_preserve_base_and_date_timestamps(self):
+        code = "000001.SZ"
+        factor_file = self.cache_dir / f"{code}-2026.json"
+        factor_file.write_text(json.dumps({
+            "source": "Tushare", "code": code,
+            "fetchedAt": "2026-01-05T18:00:00+08:00",
+            "fetchedDate": "2026-01-05",
+            "factors": {"2026-01-05": 1.0},
+        }), encoding="utf-8")
+
+        provider = MarketData(home=self.root, cache_dir=self.cache_dir)
+        provider.network_gate = NetworkGate(interval=0)
+
+        def make_mod(rows):
+            df = types.SimpleNamespace(to_dict=lambda _: rows)
+            return types.SimpleNamespace(pro_api=lambda *a, **k: types.SimpleNamespace(adj_factor=lambda **kw: df))
+
+        t1 = dt.datetime(2026, 1, 6, 18, 30, tzinfo=TZ)
+        with patch.dict("os.environ", {"TUSHARE_TOKEN": "tok"}), patch.dict("sys.modules", {"tushare": make_mod([
+            {"ts_code": code, "trade_date": "20260104", "adj_factor": 0.95},
+        ])}):
+            provider.factors(code, 2026, {"2026-01-04", "2026-01-05"}, as_of=t1, missing_only=True)
+
+        t2 = dt.datetime(2026, 1, 7, 18, 30, tzinfo=TZ)
+        with patch.dict("os.environ", {"TUSHARE_TOKEN": "tok"}), patch.dict("sys.modules", {"tushare": make_mod([
+            {"ts_code": code, "trade_date": "20260103", "adj_factor": 0.90},
+        ])}):
+            provider.factors(code, 2026, {"2026-01-03", "2026-01-04", "2026-01-05"}, as_of=t2, missing_only=True)
+
+        saved = json.loads(factor_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["baseFetchedAt"], "2026-01-05T18:00:00+08:00")
+        self.assertEqual(saved["dateFetchedAt"]["2026-01-04"], t1.isoformat(timespec="seconds"))
+        self.assertEqual(saved["dateFetchedAt"]["2026-01-03"], t2.isoformat(timespec="seconds"))
+
+        # Failed backfill must also preserve baseFetchedAt and dateFetchedAt
+        t3 = dt.datetime(2026, 1, 8, 18, 30, tzinfo=TZ)
+        with patch.dict("os.environ", {"TUSHARE_TOKEN": "tok"}), patch.dict("sys.modules", {"tushare": make_mod([])}):
+            with self.assertRaises(DataError):
+                provider.factors(code, 2026, {"2026-01-02", "2026-01-05"}, as_of=t3, missing_only=True)
+
+        after_fail = json.loads(factor_file.read_text(encoding="utf-8"))
+        self.assertEqual(after_fail["baseFetchedAt"], "2026-01-05T18:00:00+08:00")
+        self.assertEqual(after_fail["dateFetchedAt"]["2026-01-04"], t1.isoformat(timespec="seconds"))
+        self.assertEqual(after_fail["dateFetchedAt"]["2026-01-03"], t2.isoformat(timespec="seconds"))
+
+    def test_comparison_stats_receives_bank_resonance_from_indicator_stats(self):
+        provider = MarketData(home=self.root, cache_dir=self.cache_dir, allow_factor_network=False)
+        stats = IndicatorStats(provider, self.root / "ind-h2.sqlite", clock=lambda: self.clock)
+        self.assertIsNotNone(stats.bank_resonance)
+        self.assertIs(stats.comparison_stats.manager.boards.bank_resonance, stats.bank_resonance)
+
+    def test_offline_indicator_sync_factors_does_not_clobber_newer_sqlite_rows(self):
+        code = "000001.SZ"
+        factor_file = self.cache_dir / f"{code}-2026.json"
+        factor_file.write_text(json.dumps({
+            "source": "Tushare", "code": code,
+            "fetchedAt": "2026-01-05T18:00:00+08:00",
+            "fetchedDate": "2026-01-05",
+            "factors": {"2026-01-05": 1.0, "2026-01-06": 1.0},
+        }), encoding="utf-8")
+
+        provider = MarketData(home=self.root, cache_dir=self.cache_dir, allow_factor_network=False)
+        stats = IndicatorStats(provider, self.root / "ind-h3.sqlite", clock=lambda: self.clock)
+        db = stats._connect()
+        self.addCleanup(db.close)
+        db.execute("INSERT INTO factors VALUES (?,?,?,?)", (code, "2026-01-05", 2.5, "2026-01-06T18:10:00+08:00"))
+        db.commit()
+
+        stocks = {"000001": {"key": "000001", "code": code, "name": "平安银行", "exchange": "sz"}}
+        entries = {"000001": {"source": "s1", "dates": {"2026-01-05", "2026-01-06"}}}
+        config = {"adjust": "qfq", "period": "day", "codes": ["000001"], "refresh": False}
+        with patch.object(stats, "_check"), patch.object(stats, "_progress"):
+            stats._sync_factors(db, "j-h3", entries, stocks, config, self.clock)
+        rows = dict(db.execute("SELECT date, value FROM factors WHERE code=?", (code,)).fetchall())
+        self.assertAlmostEqual(rows["2026-01-05"], 2.5)
+        self.assertAlmostEqual(rows["2026-01-06"], 1.0)
+
+    def test_quote_analysis_chips_rejects_divergent_stock_factor_cache(self):
+        import hashlib
+        code = "000001.SZ"
+        stale_factors = {"2025-12-31": 1.0, "2026-01-05": 1.0, "2026-01-06": 1.0}
+        (self.cache_dir / f"{code}-2026.json").write_text(json.dumps({
+            "source": "Tushare", "code": code,
+            "fetchedAt": "2026-01-05T18:00:00+08:00",
+            "factors": stale_factors,
+        }), encoding="utf-8")
+        stale_digest = hashlib.sha256(json.dumps(stale_factors, sort_keys=True).encode()).hexdigest()
+        chip_dir = self.cache_dir / "chip-costs/local"
+        chip_dir.mkdir(parents=True, exist_ok=True)
+        (chip_dir / f"{code}-2026-qfq-120.json").write_text(json.dumps({
+            "version": 1,
+            "signature": [96, 123, "2026-01-06", "2026-01-06", stale_digest],
+            "rows": [{"date": "2026-01-06", "average": 10.0, "cost50": 10.0}],
+        }), encoding="utf-8")
+
+        provider = MarketData(home=self.root, cache_dir=self.cache_dir, allow_factor_network=False)
+        quotes = Quotes(provider, factor_path=self.root / "q-h4.sqlite", clock=lambda: self.clock)
+        qa = QuoteAnalysis(quotes)
+        stock = {"key": "000001", "code": code, "exchange": "sz"}
+        raw = {"2026-01-05": {}, "2026-01-06": {}}
+        # Matching resolved factors hits cache (extra 2025-12-31 in stock JSON is allowed when required dates match)
+        matched = qa._chips(stock, "2026-01-06", "qfq",
+                            {"chipSource": "local", "chipLookback": 120},
+                            {"2026-01-05": 1.0, "2026-01-06": 1.0}, ((96, 123), None), raw)
+        self.assertEqual(len(matched), 1)
+        # Divergent resolved factors (2026-01-06 updated to 2.0 via day snapshot/SQLite) must NOT hit stale cache
+        diverged = qa._chips(stock, "2026-01-06", "qfq",
+                             {"chipSource": "local", "chipLookback": 120},
+                             {"2026-01-05": 1.0, "2026-01-06": 2.0}, ((96, 123), None), raw)
+        self.assertEqual(diverged, [])
+
+    def test_quotes_patterns_rejects_suspended_gap_and_stale_latest_stock(self):
+        days = [(dt.date(2025, 11, 1) + dt.timedelta(days=i)).isoformat() for i in range(40)]
+        market_bars = [(d, 3000.0, 3010.0, 2990.0, 3000.0, 1e9, 10000) for d in days]
+        write_day(self.root, "sh", "000001", market_bars)
+        # 000001 has a 1-day suspension gap in the middle of the last 20 market days
+        gapped_days = [d for i, d in enumerate(days) if i != 30]
+        write_day(self.root, "sz", "000001", [(d, 10.0, 10.2, 9.8, 10.0, 1e7, 1000) for d in gapped_days])
+        # 600000 stopped trading 5 days before the market's latest closed day
+        write_day(self.root, "sh", "600000", [(d, 10.0, 10.2, 9.8, 10.0, 1e7, 1000) for d in days[:-5]])
+
+        clock = dt.datetime(2025, 12, 11, 18, 0, tzinfo=TZ)
+        provider = MarketData(home=self.root, cache_dir=self.cache_dir, allow_factor_network=False)
+        quotes = Quotes(provider, factor_path=self.root / "q-m1.sqlite", clock=lambda: clock)
+        res = quotes.patterns({"codes": [{"key": "000001"}, {"key": "600000"}], "window": 20, "adjust": "none"})
+        by_key = {row["key"]: row for row in res["rows"]}
+        self.assertEqual(by_key["000001"]["status"], "unavailable")
+        self.assertIn("停牌", by_key["000001"]["reason"])
+        self.assertEqual(by_key["600000"]["status"], "unavailable")
+        self.assertIn(days[-1], by_key["600000"]["reason"])
+
+    def test_bank_resonance_rejects_empty_day_factors_and_aligns_daily_coverage(self):
+        self.assertFalse(valid_day_factor_payload("2026-01-05", {
+            "source": "Tushare", "date": "2026-01-05", "fetchedAt": "2026-01-05T18:00:00+08:00", "factors": {},
+        }))
+        self.assertFalse(valid_day_factor_payload("2026-01-05", {
+            "source": "Tushare", "date": "2026-01-05", "factors": {"000001.SZ": 1.0},
+        }))
+        self.assertTrue(valid_day_factor_payload("2026-01-05", {
+            "source": "Tushare", "date": "2026-01-05", "fetchedAt": "2026-01-05T18:00:00+08:00", "factors": {"000001.SZ": 1.0},
+        }))
+
+        provider = MarketData(home=self.root, cache_dir=self.cache_dir, allow_factor_network=False)
+        owner = IndicatorStats(provider, self.root / "ind-l1.sqlite", clock=lambda: self.clock)
+        br = BankResonance(owner)
+        snap = {
+            "version": "v1", "computedAt": self.clock.isoformat(), "asOf": self.clock.isoformat(),
+            "window": {"days": 240, "thresholdPct": 60}, "diagnostics": {"calendarSource": "sh000001.day"},
+            "groups": {"bank-resonance": {"key": "index-custom-equal-bank-resonance", "name": "银行同向指数", "category": "自定义", "codes": ["000001"]}},
+            "indices": {
+                "index-custom-equal-bank-resonance": {
+                    "baseline": "2025-12-30", "memberTotal": 1,
+                    "bars": [
+                        ["2025-12-31", "15:00", 1000.0, 1020.0, 990.0, 1000.0, 1000, 1e6],
+                        ["2026-01-05", "15:00", 1000.0, 1050.0, 990.0, 1040.0, 1000, 1e6],
+                        ["2026-01-07", "15:00", 1040.0, 1080.0, 1020.0, 1080.0, 1000, 1e6],
+                    ],
+                    "coverage": [
+                        {"date": "2025-12-31", "eligible": 1, "missing": 0, "issues": []},
+                        {"date": "2026-01-05", "eligible": 1, "missing": 0, "issues": []},
+                        {"date": "2026-01-06", "eligible": 0, "missing": 1, "issues": [{"code": "000001", "reason": "缺行情"}]},
+                        {"date": "2026-01-07", "eligible": 1, "missing": 0, "issues": []},
+                    ],
+                }
+            },
+        }
+        with patch.object(br, "latest_snapshot", return_value=snap):
+            chart = br.chart("index-custom-equal-bank-resonance", daily=True, history_days=2)
+        self.assertEqual([r["date"] for r in chart["rows"]], ["2026-01-06", "2026-01-07"])
+        self.assertEqual([c["date"] for c in chart["coverage"]], ["2026-01-06", "2026-01-07"])
+
+    def test_strategy_context_empty_rows_under_qfq_reports_missing_daily_bars(self):
+        # 600000 has only bars strictly after anchor_date -> filtered rows is empty
+        write_day(self.root, "sh", "600000", [("2026-01-06", 10.0, 10.2, 9.9, 10.1, 1e7, 1000)])
+        provider = MarketData(home=self.root, cache_dir=self.cache_dir, allow_factor_network=False)
+        boards = BoardIndices(self.root, clock=lambda: self.clock, provider=provider)
+        with patch("strategy_context.now", return_value=self.clock), patch("market_data.now", return_value=self.clock):
+            ctx = load_strategy_context(provider, boards, "600000", 2026, "qfq", "day", anchor_date="2026-01-05")
+        self.assertEqual(ctx["stockDaily"]["bars"], [])
+        self.assertIn("缺少已完成的个股参考日线", ctx["stockDaily"]["error"])
 
 
 if __name__ == "__main__":

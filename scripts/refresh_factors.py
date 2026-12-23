@@ -12,7 +12,8 @@ if _BACKEND_DIR not in sys.path:
 
 from factor_policy import local_time
 from factor_sync import cached_day_factors, fetch_day_factors
-from market_data import DataError, MarketData, ROOT, now, read_minute_bars
+from market_data import DataError, MarketData, now, read_minute_bars
+from paths import CACHE_DIR
 from runtime_support import redact
 
 STOCK_CACHE = re.compile(r"([0-9]{6}\.(?:SH|SZ|BJ))-([0-9]{4})\.json")
@@ -58,7 +59,26 @@ def select_stocks(catalog, codes):
     return selected
 
 
-def required_dates(provider, code, year, clock):
+def _daily_dates(provider, code, year, clock, *, all_history=True):
+    key, exchange = code.split(".")
+    stock = {"key": key, "code": code, "exchange": exchange.lower()}
+    daily_path = provider.home / "vipdoc" / exchange.lower() / "lday" / f"{exchange.lower()}{key}.day"
+    if not daily_path.is_file():
+        return set()
+    daily, _ = provider._daily_rows(stock, clock, all_history=True, skip_invalid=True)
+    if all_history:
+        return {row["date"] for row in daily}
+    recent = daily[-480:]
+    year_start = f"{year}-01-01"
+    year_rows = [row for row in daily if row["date"] >= year_start]
+    prior = [row for row in daily if row["date"] < year_start]
+    selected = {row["date"] for row in recent} | {row["date"] for row in year_rows}
+    if prior:
+        selected.add(prior[-1]["date"])
+    return selected
+
+
+def required_dates(provider, code, year, clock, *, all_history=True):
     """Keep cached history and cover daily charts, baselines and all minutes."""
     dates = set()
     path = provider.cache_dir / f"{code}-{year}.json"
@@ -77,12 +97,8 @@ def required_dates(provider, code, year, clock):
                 dates.add(day)
     if year != clock.year:
         return dates
+    dates.update(_daily_dates(provider, code, year, clock, all_history=all_history))
     key, exchange = code.split(".")
-    stock = {"key": key, "code": code, "exchange": exchange.lower()}
-    daily_path = provider.home / "vipdoc" / exchange.lower() / "lday" / f"{exchange.lower()}{key}.day"
-    if daily_path.is_file():
-        daily, _ = provider._daily_rows(stock, clock, all_history=True)
-        dates.update(row["date"] for row in daily)
     minute_path = provider.home / "vipdoc" / exchange.lower() / "fzline" / f"{exchange.lower()}{key}.lc5"
     if minute_path.is_file():
         before = minute_path.stat()
@@ -120,8 +136,17 @@ def refresh_targets(provider, stocks, days, clock, emit=print, *, force=False):
                 counts["skipped"] += 1
                 emit(f"[{index}/{total}] {label} 跳过：无有效缓存日期或已完成的本地行情。")
                 continue
-            values, meta = provider.factors(code, year, dates, refresh=True, as_of=clock,
-                                            force=force, missing_only=not force)
+            try:
+                values, meta = provider.factors(code, year, dates, refresh=True, as_of=clock,
+                                                force=force, missing_only=not force)
+            except DataError as exc:
+                recent = required_dates(provider, code, year, clock, all_history=False)
+                if "未覆盖" not in str(exc) or not recent or not (recent < dates):
+                    raise
+                values, meta = provider.factors(code, year, recent, refresh=True, as_of=clock,
+                                                force=force, missing_only=not force)
+                note = "早期历史部分日期 Tushare 无复权因子，已保留并更新近480日及当年所需因子。"
+                meta = {**meta, "factorWarning": (meta["factorWarning"] + " " + note) if meta.get("factorWarning") else note}
             report(index, label, values, meta)
         except Exception as exc:
             counts["failed"] += 1
@@ -149,7 +174,7 @@ def main(argv=None):
     parser.add_argument("--all", action="store_true", help="预缓存通达信目录中的全部 A 股，并刷新已有交易日缓存")
     parser.add_argument("--days", nargs="+", type=parse_day, help="刷新指定交易日的全市场因子快照")
     parser.add_argument("--force", action="store_true", help="重新下载所选范围，更新已有因子与快照")
-    parser.add_argument("--cache-dir", type=Path, default=ROOT / ".cache" / "factors", help="因子缓存目录")
+    parser.add_argument("--cache-dir", type=Path, default=CACHE_DIR / "factors", help="因子缓存目录")
     parser.add_argument("--dry-run", action="store_true", help="仅列出刷新对象，不联网、不写入缓存")
     args = parser.parse_args(argv)
     clock = local_time(now())

@@ -6,7 +6,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBask
   const state = { days: 0, start: null, end: null, scope: "all", slot: "10:00", sort: "upRate", order: "desc", search: "", minSamples: 0, page: 1 };
   const fields = [["count", "样本数"], ["up", "上涨"], ["down", "下跌"], ["flat", "平盘"], ["upRate", "上涨占比"], ["avgReturn", "平均涨跌"], ["avgAmplitude", "平均振幅"], ["totalVolume", "总成交量"], ["avgVolume", "平均成交量"]];
   let started = false, building = false, ready = false, generation = 0, timer = null, poll = null;
-  let result = null, scopeSignature = "", issuesPage = 1;
+  let result = null, resultSegmented = false, scopeSignature = "", issuesPage = 1;
   let boardList = [], boardsLoaded = false, boardsLoading = false, selectedBoardId = "";
   let segmentData = null, selectedSegment = null, segmentDirty = true, segmentVersion = 0, segmentLoading = false;
   let pendingBoardExecution = false;
@@ -486,11 +486,13 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBask
     root.setAttribute("aria-busy", "true");
     const payload = { ...state, codes: state.scope === "list" ? getScope().codes : null, pageSize: 60 };
     delete payload.scope;
-    if (segmented()) Object.assign(payload, { start: selectedSegment.start, end: selectedSegment.end, version: segmentData.version });
+    const isSegmentedQuery = segmented();
+    if (isSegmentedQuery) Object.assign(payload, { start: selectedSegment.start, end: selectedSegment.end, version: segmentData.version });
     try {
       const data = await request("/api/market-stats/query", { method: "POST", body: payload, signal });
       if (version !== generation) return;
       result = data;
+      resultSegmented = isSegmentedQuery;
       appliedRankingQuery = { ...payload, version: data.version };
       periodRanking = null;
       comparison.seedRange(data);
@@ -521,19 +523,36 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBask
       }
     } catch (error) {
       if (version !== generation || error.cancelled) return;
+      const activeData = rankingMode === "period" ? periodRanking : result;
+      if (activeData?.page) state.page = activeData.page;
+      syncPagination();
       if (error.status === 409) { ready = false; refresh(); }
       else status(error.message + " 可点击“刷新统计”重试。");
     } finally {
       if (version === generation) root.setAttribute("aria-busy", "false");
     }
   }
+  function syncPagination() {
+    if (rankingMode === "period") {
+      const data = periodRanking;
+      const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+      el("prev").disabled = !data || data.page <= 1;
+      el("next").disabled = !data || data.page >= pages;
+      return;
+    }
+    const pages = result ? Math.max(1, Math.ceil(result.total / result.pageSize)) : 1;
+    el("prev").disabled = !result || result.page <= 1;
+    el("next").disabled = !result || result.page >= pages;
+  }
   function render() {
+    if (!result) return;
+    const hasSegment = segmented() && Boolean(selectedSegment);
     exportButton.disabled = rankingMode === "period";
     el("ranking-mode").value = rankingMode;
     el("slot").disabled = el("minimum").disabled = rankingMode === "period";
-    el("summary-panel").hidden = segmented();
-    el("selected-range").hidden = !segmented();
-    if (segmented()) {
+    el("summary-panel").hidden = hasSegment;
+    el("selected-range").hidden = !hasSegment;
+    if (hasSegment) {
       el("selected-range").textContent = `当前排名与覆盖 · 第${selectedSegment.number}段 · ${result.start} — ${result.end}`;
       syncSummarySelection();
     }
@@ -558,7 +577,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBask
     }).join("");
     el("summary").innerHTML = result.summary.map((row, i) => `<tr class="${row.slot === state.slot ? "selected-stat-slot" : ""}"><th scope="row"><button type="button" class="text-button" data-stats-slot="${row.slot}" aria-keyshortcuts="${i + 1}" title="查看 ${row.slot} 排名（${i + 1}）" aria-pressed="${row.slot === state.slot}">${row.slot}</button></th><td>${number(row.stocks)}</td>${cells(row, maxReturn)}</tr>`).join("");
     el("slot").value = state.slot;
-    el("ranking-title").textContent = (segmented() ? `第${selectedSegment.number}段 · ` : "") + state.slot + " · 个股排名";
+    el("ranking-title").textContent = (hasSegment ? `第${selectedSegment.number}段 · ` : "") + state.slot + " · 个股排名";
     el("ranking-count").textContent = number(result.total) + " 只符合条件";
     const heading = (key, label) => `<th scope="col" aria-sort="${state.sort === key ? state.order === "asc" ? "ascending" : "descending" : "none"}"><button type="button" data-stats-sort="${key}" title="按${label}排序">${label}${state.sort === key ? state.order === "asc" ? " ↑" : " ↓" : ""}</button></th>`;
     el("ranking-head").innerHTML = `<tr><th scope="col">排名</th>${heading("key", "股票代码")}${heading("name", "名称")}${fields.map(([key, label]) => heading(key, label)).join("")}</tr>`;
@@ -704,7 +723,7 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBask
   function renderPeriodRanking() {
     exportButton.disabled = !periodRanking;
     const data = periodRanking;
-    el("ranking-title").textContent = (segmented() ? `第${selectedSegment.number}段 · ` : "") + "整段表现 · 个股排名";
+    el("ranking-title").textContent = (segmented() && selectedSegment ? `第${selectedSegment.number}段 · ` : "") + "整段表现 · 个股排名";
     el("ranking-note").textContent = "首日前收盘至末日收盘，含隔夜收益；价格按 Tushare 因子复权。仅完整覆盖股票参与，同值按代码排序。1–8 切回30分钟时段。";
     const heading = (key, label) => `<th scope="col" aria-sort="${periodSort.sort === key ? periodSort.order === "asc" ? "ascending" : "descending" : "none"}"><button type="button" data-stats-sort="${key}">${label}${periodSort.sort === key ? periodSort.order === "asc" ? " ↑" : " ↓" : ""}</button></th>`;
     el("ranking-head").innerHTML = `<tr><th scope="col">排名</th>${heading("key", "股票代码")}${heading("name", "名称")}${periodView.rankingFields.map(([key, label]) => heading(key, label)).join("")}</tr>`;
@@ -938,8 +957,24 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBask
     state.page = 1;
     schedule(250);
   });
-  el("prev").addEventListener("click", () => { if (state.page <= 1) return; state.page = Math.max(1, state.page - 1); el("prev").disabled = true; schedule(); });
-  el("next").addEventListener("click", () => { state.page++; el("next").disabled = true; schedule(); });
+  function turnPage(delta) {
+    const activeData = rankingMode === "period" ? periodRanking : result;
+    const currentPage = activeData?.page || state.page;
+    const pages = activeData ? Math.max(1, Math.ceil(activeData.total / activeData.pageSize)) : currentPage;
+    const nextPage = Math.max(1, Math.min(pages, currentPage + delta));
+    if (nextPage === currentPage && nextPage === state.page) return;
+    const previousPage = state.page;
+    state.page = nextPage;
+    el("prev").disabled = true;
+    el("next").disabled = true;
+    schedule();
+    if (!ready || building || root.hidden || (segmented() && (segmentDirty || !selectedSegment))) {
+      state.page = previousPage;
+      syncPagination();
+    }
+  }
+  el("prev").addEventListener("click", () => turnPage(-1));
+  el("next").addEventListener("click", () => turnPage(1));
   el("issues-prev").addEventListener("click", () => { issuesPage--; renderIssues(); });
   el("issues-next").addEventListener("click", () => { issuesPage++; renderIssues(); });
   function captureState(requireApplied = false) {
@@ -1100,14 +1135,32 @@ window.createMarketStatistics = ({ root, request, getScope, openStock, onAddBask
     },
     setRadarPane(pane = "matrix", { userAction = false } = {}) {
       root.dataset.radarPane = pane;
-      if (!userAction) return;
       if (pane === "segments") {
+        if (!userAction && root.hidden) return;
+        const wasSegmented = segmented();
         el("segment-mode").checked = true;
         el("segment-controls").hidden = false;
+        if (!wasSegmented) {
+          dirtySegments();
+          queuePreferenceSave();
+        }
         if (!boardsLoaded) void loadBoards();
-      } else if (pane === "matrix" && (!segmentData || segmentDirty)) {
+      } else if (userAction && pane === "matrix") {
+        const wasSegmented = segmented();
         el("segment-mode").checked = false;
         el("segment-controls").hidden = true;
+        if (wasSegmented) {
+          dirtySegments();
+          if (result && !resultSegmented) {
+            el("results").hidden = false;
+            root.classList.remove("stats-pending");
+            render();
+            queuePreferenceSave();
+          } else {
+            state.page = 1;
+            schedule();
+          }
+        }
       }
     },
     syncBasket() {

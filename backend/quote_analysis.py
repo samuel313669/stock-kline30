@@ -18,7 +18,8 @@ import uuid
 
 import numpy as np
 
-from market_data import DataError, ROOT, TZ, valid_factor
+from market_data import DataError, TZ, valid_factor
+from paths import WORKERS_DIR
 from quotes import DAILY, fingerprint
 from quote_memory import QuoteMemory
 from runtime_support import file_fingerprints
@@ -122,7 +123,6 @@ class QuoteAnalysis:
         executable = shutil.which("node")
         if not executable:
             raise DataError("报价指标分析需要Node.js，请安装后重启服务。")
-        from paths import WORKERS_DIR
         return subprocess.Popen([executable, str(WORKERS_DIR / "quote-analysis-worker.cjs")], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
                                 env={key: value for key, value in os.environ.items() if key.upper() not in ("TUSHARE_TOKEN", "TS_TOKEN")},
@@ -263,13 +263,15 @@ class QuoteAnalysis:
         days = sorted(raw)[-(481 + parameters.get("chipLookback", 120)):]
         values = {day: factors[day] for day in days if day in factors} if adjustment != "none" else {}
         candidates = [values, {day: float(value) for day, value in values.items()}]
+        required = set(days) | ({target} if adjustment == "qfq" else set())
         for year in years:
             if adjustment != "none":
                 factor_file = self.quotes._json(self.quotes.provider.cache_dir / f"{stock['code']}-{year}.json")
                 if factor_file.get("source") == "Tushare" and factor_file.get("code") == stock["code"] and isinstance(factor_file.get("factors"), dict):
                     valid_map = {day: val for day, val in factor_file["factors"].items() if valid_factor(day, val)}
-                    candidates.append(valid_map)
-                    candidates.append({day: float(val) for day, val in valid_map.items()})
+                    if required and all(day in factors and valid_map.get(day) == factors[day] for day in required):
+                        candidates.append(valid_map)
+                        candidates.append({day: float(val) for day, val in valid_map.items()})
         digests = {hashlib.sha256(json.dumps(candidate, sort_keys=True).encode()).hexdigest() for candidate in candidates}
         for year in years:
             path = self.quotes.provider.cache_dir / "chip-costs/local" / f"{stock['code']}-{year}-{adjustment}-{parameters.get('chipLookback', 120)}.json"

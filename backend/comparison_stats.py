@@ -349,7 +349,8 @@ class ComparisonStats:
         from board_indices import BoardIndices
         self.owner = owner
         self.manager = StockComparison(owner.provider, clock=owner.clock, boards=BoardIndices(
-            owner.provider.home, clock=owner.clock, industry=owner.industry_indices, provider=owner.provider))
+            owner.provider.home, clock=owner.clock, industry=owner.industry_indices,
+            provider=owner.provider, bank_resonance=getattr(owner, "bank_resonance", None)))
         self.snapshots = OrderedDict()
         self.build_lock = threading.Lock()
         self.input_cache = ComparisonInputCache()

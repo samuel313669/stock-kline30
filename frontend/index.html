@@ -40,10 +40,12 @@
   <script src="indicator-stats-core.js" defer></script>
   <script src="quote-analysis-core.js" defer></script>
   <script src="indicator-statistics.js" defer></script>
+  <script src="ma-bull-stats.js" defer></script>
   <script src="chart-statistics-markers.js" defer></script>
   <script src="chart-costs.js" defer></script>
   <script src="trading-engine.js" defer></script>
   <script src="trading-chart-review.js" defer></script>
+  <script src="strategy-signals.js" defer></script>
   <script src="trading-system.js" defer></script>
   <script src="comparison-baseline-stats.js" defer></script>
   <script src="comparison-stats.js" defer></script>
@@ -156,15 +158,16 @@
           <section id="trading-system" aria-label="交易系统" hidden></section>
           <section id="stock-comparison" aria-label="股票对比" hidden></section>
           <section id="statistics-workspace" aria-label="市场统计" hidden>
-            <div class="statistics-tabs" role="tablist" aria-label="市场雷达子视图"><button class="btn" type="button" role="tab" data-statistics-tab="slots" aria-selected="true" aria-controls="market-statistics">时段热力矩阵</button><button class="btn" type="button" role="tab" data-statistics-tab="indicators" aria-selected="false" aria-controls="indicator-statistics" tabindex="-1">指标广度与情绪</button><button class="btn" type="button" role="tab" data-statistics-tab="segments" aria-selected="false" aria-controls="market-statistics" tabindex="-1">指数分段与区间对照</button></div>
+            <div class="statistics-tabs" role="tablist" aria-label="市场雷达子视图"><button class="btn" type="button" role="tab" data-statistics-tab="slots" aria-selected="true" aria-controls="market-statistics">时段热力矩阵</button><button class="btn" type="button" role="tab" data-statistics-tab="indicators" aria-selected="false" aria-controls="indicator-statistics" tabindex="-1">指标广度与情绪</button><button class="btn" type="button" role="tab" data-statistics-tab="segments" aria-selected="false" aria-controls="market-statistics" tabindex="-1">指数分段与区间对照</button><button class="btn" type="button" role="tab" data-statistics-tab="ma-bull" aria-selected="false" aria-controls="ma-bull-statistics" tabindex="-1">多头均线与回踩</button></div>
             <section id="market-statistics" aria-label="全市场时段统计" role="tabpanel" hidden></section>
             <section id="indicator-statistics" aria-label="多周期指标统计" role="tabpanel" hidden></section>
+            <section id="ma-bull-statistics" aria-label="多头均线数量与回踩统计" role="tabpanel" hidden></section>
           </section>
           <noscript><p class="state-panel">请启用 JavaScript 以加载行情数据和图表。</p></noscript>
         </div>
         <aside id="chart-tools" class="workspace-tools" aria-label="图表设置与筛选">
           <button class="btn sidebar-close" data-close-sidebar="right" type="button" aria-label="关闭图表设置">关闭 ×</button>
-          <div class="v3-tool-groups" role="tablist" aria-label="精研工具分组"><button type="button" class="btn" id="v3-tool-research" role="tab" data-v3-tool-group="research" aria-selected="false">研判</button><button type="button" class="btn" id="v3-tool-overlay" role="tab" data-v3-tool-group="overlay" aria-selected="true">叠加</button><button type="button" class="btn" id="v3-tool-style" role="tab" data-v3-tool-group="style" aria-selected="false" tabindex="-1">样式</button></div>
+          <div class="v3-tool-groups" role="tablist" aria-label="精研工具分组"><button type="button" class="btn" id="v3-tool-research" role="tab" data-v3-tool-group="research" aria-selected="false" aria-controls="chart-information" tabindex="-1">研判</button><button type="button" class="btn" id="v3-tool-overlay" role="tab" data-v3-tool-group="overlay" aria-selected="true" aria-controls="primary-tools">叠加</button><button type="button" class="btn" id="v3-tool-style" role="tab" data-v3-tool-group="style" aria-selected="false" aria-controls="chart-background-tools" tabindex="-1">样式</button></div>
           <div class="tool-tabs" role="tablist" aria-label="图表工具"><button class="btn" id="tool-tab-primary" type="button" role="tab" data-tool-tab="primary" data-v3-parent="overlay" aria-selected="true" aria-controls="primary-tools" title="图表">图表</button><button class="btn" id="tool-tab-backgrounds" type="button" role="tab" data-tool-tab="backgrounds" data-v3-parent="style" aria-label="背景" title="背景" aria-selected="false" aria-controls="chart-background-tools" tabindex="-1">背景</button><button class="btn" id="tool-tab-colors" type="button" role="tab" data-tool-tab="colors" data-v3-parent="style" aria-label="K线配色" title="K线配色" aria-selected="false" aria-controls="candle-color-tools" tabindex="-1">配色</button><button class="btn" id="tool-tab-sub-indicators" type="button" role="tab" data-tool-tab="subIndicators" data-v3-parent="overlay" aria-label="副图指标配置" title="副图" aria-selected="false" aria-controls="sub-indicator-tools" tabindex="-1">副图</button><button class="btn" id="tool-tab-references" type="button" role="tab" data-tool-tab="references" data-v3-parent="overlay" aria-label="标记" title="标记" aria-selected="false" aria-controls="chart-reference-markers" tabindex="-1">标记</button><button class="btn" id="tool-tab-information" type="button" role="tab" data-tool-tab="information" data-v3-parent="research" aria-label="图表信息" title="图表信息" aria-selected="false" aria-controls="chart-information" tabindex="-1">信息</button></div>
           <div id="chart-setting-panels">
           <div id="primary-tools" role="tabpanel" aria-labelledby="tool-tab-primary">

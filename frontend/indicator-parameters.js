@@ -38,6 +38,7 @@
     supertrend: { label: "Supertrend", fields: { period: field("ATR周期", 10), multiplier: numberField("ATR倍数", 3) } },
     chandelier: { label: "ATR吊灯线", fields: { period: field("最高价周期", 22), atrPeriod: field("ATR周期", 14), multiplier: numberField("ATR倍数", 3) } },
     pullback: { label: "缩量回踩后放量", fields: { window: field("准备状态有效期", 5), volumePeriod: field("此前均量周期", 20), near: numberField("均线下方范围%", 2, .01, 20), shrink: numberField("缩量倍数", .7, .01, .99), expand: numberField("放量倍数", 1.5, 1) } },
+    maPullback: { label: "60日向上·5日回踩10日", note: "趋势线当前值严格大于此前斜率跨度根（向上）；前一根快线高于回踩线，且当前根快线向回踩线收敛并落入[−下沿容差%, 贴近上沿%]区间。", fields: { fast: field("快线周期", 5), mid: field("回踩线周期", 10, { minimum: 2 }), trend: field("趋势线周期", 60, { minimum: 3 }), slopeDays: field("趋势向上跨度", 1), nearPct: numberField("贴近上沿容差%", 1, 0, 20), belowPct: numberField("允许跌破下沿%", 0, 0, 20) } },
     squeeze: { label: "布林收窄突破", fields: { lookback: field("此前最低带宽周期", 120), window: field("准备状态有效期", 10), tolerance: numberField("最低带宽倍数", 1.2, 1), volumePeriod: field("此前均量周期", 20), expand: numberField("放量倍数", 1.2, 1) } },
     stall: { label: "高低点停滞反转", note: "新高、新低严格比较此前N根，不含当前根，相等不归零。新低当根计数0，之后Y根不创新低，且窗口内较早高点到低点的跌幅、低点到当前收盘的反弹均达门槛才买入；任一锚点离开最近N根后失效。买入成交当根退出计数0，之后X根不创新高则卖出，创新高归零。每轮反弹只买一次，卖出后等待新的区间新低；反向互换整组条件，退出侧计数也从买入成交后开始。", fields: {
       lookback: field("比较窗口 N", 20, { minimum: 3 }), sellWait: field("不创新高等待 X", 5), buyWait: field("不创新低等待 Y", 3),
@@ -71,6 +72,7 @@
       }
     }
     if (["macd", "indexTrend", "frameTrend"].includes(group) && result.fast >= result.slow) throw new Error(definition.label + "慢周期必须大于快周期。");
+    if (group === "maPullback" && !(result.fast < result.mid && result.mid < result.trend)) throw new Error("60日向上·5日回踩10日须满足快线周期＜回踩线周期＜趋势线周期。");
     if (group === "stall" && result.lookback < result.buyWait + 2) throw new Error("高低点停滞反转的比较窗口N必须至少为不创新低等待Y＋2，以保留较早高点和低点。");
     return result;
   }
@@ -133,6 +135,10 @@
         return [key, Array.isArray(base[key]) ? base[key].map(convert) : convert(base[key])];
       }));
       if (["macd", "indexTrend", "frameTrend"].includes(group)) result[group].slow = Math.max(result[group].slow, result[group].fast + 1);
+      if (group === "maPullback") {
+        result[group].mid = Math.max(result[group].mid, result[group].fast + 1);
+        result[group].trend = Math.max(result[group].trend, result[group].mid + 1);
+      }
       if (group === "stall") result[group].lookback = Math.max(result[group].lookback, result[group].buyWait + 2);
     }
     return result;
@@ -169,7 +175,7 @@
   const priceNames = { original: "原定义", inherit: "跟随全局", high: "最高价", low: "最低价", open: "开盘价", close: "收盘价" };
   const priceFields = { high: "h", low: "l", open: "o", close: "c" };
   const roleNames = { price: "当前价格", price2: "第二条回归价格", high: "高价输入", low: "低价输入" };
-  const priceRoles = Object.fromEntries(["sma", "ema", "wma", "hma", "dema", "tema", "gmma", "vwma", "bbi", "boll", "macd", "rsi", "roc", "mtm", "trix", "psy", "obv", "bias", "rangeReturn", "pullback", "squeeze", "indexTrend", "frameTrend", "selectedPrice", "color"].map(kind => [kind, { price: "close" }]));
+  const priceRoles = Object.fromEntries(["sma", "ema", "wma", "hma", "dema", "tema", "gmma", "vwma", "bbi", "boll", "macd", "rsi", "roc", "mtm", "trix", "psy", "obv", "bias", "rangeReturn", "pullback", "maPullback", "squeeze", "indexTrend", "frameTrend", "selectedPrice", "color"].map(kind => [kind, { price: "close" }]));
   priceRoles.regression = { price: "close", price2: "close" };
   priceRoles.zigzag = { price: "close" };
   for (const kind of ["fearGreedAtr", "fearGreedBoll", "fearGreedPercent"]) priceRoles[kind] = { price: "close" };

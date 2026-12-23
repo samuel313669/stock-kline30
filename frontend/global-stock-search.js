@@ -151,6 +151,13 @@
     previous.addEventListener("click", () => turnPage(-1)); next.addEventListener("click", () => turnPage(1));
     retry.addEventListener("click", retryCatalog);
     root.addEventListener("keydown", event => {
+      if ((event.ctrlKey !== event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k"
+        && keysEnabled() && !composing && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) close();
+        return;
+      }
       const editor = event.target.closest("input, select, textarea, [contenteditable]");
       const composingEntry = (event.isComposing || event.keyCode === 229 || event.key === "Process")
         && (/^Key[A-Z]$/.test(event.code) || ["Process", "Unidentified"].includes(event.key) && (!event.code || event.code === "Unidentified"));

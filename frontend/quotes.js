@@ -189,7 +189,7 @@
       <label class="quotes-filter-field">筛选列<select data-quote-filter-field aria-label="筛选列"></select></label>
       <div data-quote-filter-number><label class="quotes-filter-field">比较方式<select data-quote-filter-op aria-label="筛选比较方式">${Object.entries(comparisons).map(([key, label]) => `<option value="${key}">${label}</option>`).join("")}</select></label><div class="quotes-filter-bounds"><label class="quotes-filter-field"><span data-quote-filter-value-label>数值</span><input type="number" step="any" data-quote-filter-value aria-label="筛选数值"></label><label class="quotes-filter-field" data-quote-filter-upper-label hidden>上限<input type="number" step="any" data-quote-filter-upper aria-label="筛选上限"></label></div></div>
       <fieldset data-quote-filter-choices hidden><legend>选择状态</legend><div data-quote-filter-choice-list></div></fieldset><p class="section-note" data-quote-filter-unit></p><p class="quotes-filter-error" data-quote-filter-error role="alert"></p><div class="quotes-filter-actions"><button type="submit" class="btn">应用筛选</button><button type="button" class="btn" data-quote-filter-remove-current>清除此列筛选</button></div></form></dialog>`;
-    function ready(col) { return !instruments.length || (col.category === "patterns" ? !patternLoading : col.category === "basic" ? shownLoaded() >= instruments.length : col.category === "fixed" || (col.metric ? shownCompletedMetrics().has(col.metric) : shownCompletedFields().has(col.category))); }
+    function ready(col) { return !instruments.length || (col.category === "patterns" ? (!patternLoading && !loading) : col.category === "basic" ? shownLoaded() >= instruments.length : col.category === "fixed" || (col.metric ? shownCompletedMetrics().has(col.metric) : shownCompletedFields().has(col.category))); }
     function failed(col) { return col.metric ? shownFailedMetrics().has(col.metric) : shownFailedFields().has(col.category); }
     function invalidateResults() {
       cohortCache = null; orderedCache = null; summaryCache.clear(); timeContext = null;
@@ -445,14 +445,14 @@
       }
       page = Math.max(0, Math.min(page, pages - 1));
       const narrow = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
-      const usedWidths = narrow ? { order: 64, code: 92, name: 80 } : widths;
+      const usedWidths = narrow ? { order: 64, code: 108, name: 80 } : widths;
       let left = 0;
       const fixedStyle = new Map(cols.filter(col => fixed.includes(col.key)).map(col => {
         if (narrow && col.key === "order") return [col.key, "display:none;width:0;min-width:0;max-width:0;padding:0;border:0;"];
         const style = `position:sticky;left:${left}px;width:${usedWidths[col.key]}px;min-width:${usedWidths[col.key]}px;max-width:${usedWidths[col.key]}px;z-index:2;`;
         left += usedWidths[col.key]; return [col.key, style];
       }));
-      $("[data-quote-headers]").innerHTML = cols.map(col => { const name = col.hint || col.label; return `<th scope="col" draggable="true" data-quote-column="${escapeHTML(col.key)}" style="${fixedStyle.get(col.key)?.replace("z-index:2", "z-index:5") || ""}" aria-sort="${sort.key === col.key ? sort.direction === 1 ? "ascending" : "descending" : "none"}"><div class="quotes-column-heading"><button type="button" data-quote-sort="${escapeHTML(col.key)}" ${col.numeric && !ready(col) ? "disabled" : ""}${col.hint ? ` title="${escapeHTML(col.hint)}"` : ""}>${escapeHTML(col.label)}</button>${col.filterType ? `<button type="button" class="quote-filter-trigger" data-quote-filter-open="${escapeHTML(col.key)}" aria-label="筛选${escapeHTML(name)}" aria-haspopup="dialog" aria-pressed="${validRule(col, filters[col.key])}" title="筛选${escapeHTML(name)}">筛</button>` : ""}</div></th>`; }).join("");
+      $("[data-quote-headers]").innerHTML = cols.map(col => { const name = col.hint || col.label; return `<th scope="col" draggable="${col.key === "patternDiag" ? "false" : "true"}" data-quote-column="${escapeHTML(col.key)}" style="${fixedStyle.get(col.key)?.replace("z-index:2", "z-index:5") || ""}" aria-sort="${sort.key === col.key ? sort.direction === 1 ? "ascending" : "descending" : "none"}"><div class="quotes-column-heading"><button type="button" data-quote-sort="${escapeHTML(col.key)}" ${col.numeric && !ready(col) ? "disabled" : ""}${col.hint ? ` title="${escapeHTML(col.hint)}"` : ""}>${escapeHTML(col.label)}</button>${col.filterType ? `<button type="button" class="quote-filter-trigger" data-quote-filter-open="${escapeHTML(col.key)}" aria-label="筛选${escapeHTML(name)}" aria-haspopup="dialog" aria-pressed="${validRule(col, filters[col.key])}" title="筛选${escapeHTML(name)}">筛</button>` : ""}</div></th>`; }).join("");
       renderSummary(cols, fixedStyle);
       $("tbody").innerHTML = rows.slice(page * 100, page * 100 + 100).map(row => `<tr data-quote-key="${escapeHTML(row.key)}" aria-selected="${row.key === selectedKey}">${cols.map(col => {
         const key = col.key, value = key === "order" ? row.order + 1 : row[key];
@@ -479,17 +479,22 @@
         }
         const missing = value == null ? " is-missing" : "";
         if (key === "order") {
-          return `<td data-field="order" style="${fixedStyle.get(key) || ""}" title="${escapeHTML(reason)}"><span class="screener-order-wrap"><input type="checkbox" class="screener-row-check" data-quote-check="${escapeHTML(row.key)}" ${checkedKeys.has(row.key) ? "checked" : ""} aria-label="勾选 ${escapeHTML(row.name)}"><span>${escapeHTML(formatted)}</span></span></td>`;
+          const checkHtml = narrow ? "" : `<input type="checkbox" class="screener-row-check" data-quote-check="${escapeHTML(row.key)}" ${checkedKeys.has(row.key) ? "checked" : ""} aria-label="勾选 ${escapeHTML(row.name)}">`;
+          return `<td data-field="order" style="${fixedStyle.get(key) || ""}" title="${escapeHTML(reason)}"><span class="screener-order-wrap">${checkHtml}<span>${escapeHTML(formatted)}</span></span></td>`;
+        }
+        if (key === "code" && narrow) {
+          return `<td data-field="code" style="${fixedStyle.get(key) || ""}" title="${escapeHTML(reason)}"><span class="screener-order-wrap"><input type="checkbox" class="screener-row-check" data-quote-check="${escapeHTML(row.key)}" ${checkedKeys.has(row.key) ? "checked" : ""} aria-label="勾选 ${escapeHTML(row.name)}"><span>${escapeHTML(formatted)}</span></span></td>`;
         }
         if (key === "name") {
           return `<td data-field="name" style="${fixedStyle.get(key) || ""}" title="${escapeHTML(reason)}"><span class="screener-name-wrap"><span>${escapeHTML(formatted)}</span><button type="button" class="text-button screener-open-btn" data-quote-open="${escapeHTML(row.key)}" title="打开个股精研">精研 ›</button></span></td>`;
         }
         if (key === "patternDiag") {
           const p = row.patternRow;
+          const scanning = patternLoading || loading;
           const pct = Number.isFinite(p?.fitPct) ? Math.max(0, Math.min(100, p.fitPct)) : null;
           const badgeCls = p?.matched ? (p.side === "top" ? "down" : "up") : "flat";
-          const label = !p ? (patternLoading ? "扫描中…" : "—") : p.matched ? p.label : p.status === "unavailable" ? "—" : "未命形态";
-          const pTitle = p?.reason || (patternLoading ? "正在扫描日线形态…" : "点击或开启经典形态扫描");
+          const label = !p ? (scanning ? "扫描中…" : "—") : p.matched ? p.label : p.status === "unavailable" ? "—" : "未命形态";
+          const pTitle = p?.reason || (scanning ? "正在等待行情加载并扫描日线形态…" : "点击或开启经典形态扫描");
           return `<td data-field="patternDiag" title="${escapeHTML(pTitle)}"><span class="screener-pattern-wrap"><span class="pattern-badge ${badgeCls}">${escapeHTML(label)}</span>${pct !== null ? `<span class="pattern-fit-track"><span class="pattern-fit-fill" style="width:${pct.toFixed(1)}%"></span></span><small class="mono">${pct.toFixed(1)}%</small>` : ""}</span></td>`;
         }
         return `<td data-field="${escapeHTML(key)}" style="${fixedStyle.get(key) || ""}" class="${sign}${heat}${comparison}${missing}" title="${escapeHTML(reason)}">${escapeHTML(formatted)}</td>`;
@@ -543,7 +548,14 @@
         if (patternScanEnabled) {
           const stockTotal = instruments.filter(s => /^\d{6}$/.test(s.key)).length;
           const filterChoices = [["all", "全部形态"], ["matched", "仅看命中"], ["rounding-bottom", "圆弧底"], ["double-bottom", "双底(W底)"], ["head-shoulders-bottom", "头肩底"], ["triple-bottom", "三重底"], ["v-bottom", "V形底"], ["top", "顶部形态"]];
-          patternBar.innerHTML = `<div class="screener-pattern-filters" role="group" aria-label="形态筛选">${filterChoices.map(([key, label]) => `<button type="button" class="btn" data-pattern-filter="${key}" aria-pressed="${patternFilter === key}">${label}</button>`).join("")}</div><span class="section-note mono">形态回看 ${patternWindow}日 · ${patternError ? escapeHTML("扫描失败：" + patternError) : patternLoading ? `扫描中 ${patternLoaded}/${stockTotal}` : `已诊断 ${patternLoaded}/${stockTotal}`}</span>`;
+          const statusText = patternError
+            ? escapeHTML("扫描失败：" + patternError)
+            : loading
+              ? `等待行情加载后扫描（0/${stockTotal}）`
+              : patternLoading
+                ? `扫描中 ${patternLoaded}/${stockTotal}`
+                : `已诊断 ${patternLoaded}/${stockTotal}`;
+          patternBar.innerHTML = `<div class="screener-pattern-filters" role="group" aria-label="形态筛选">${filterChoices.map(([key, label]) => `<button type="button" class="btn" data-pattern-filter="${key}" aria-pressed="${patternFilter === key}">${label}</button>`).join("")}</div><span class="section-note mono">形态回看 ${patternWindow}日 · ${statusText}</span>`;
         }
       }
       const batchBar = $("[data-screener-batch-bar]");
@@ -828,6 +840,8 @@
       const scope = getScope(), next = JSON.stringify([scope.label, scope.stocks.map(stock => [stock.key, stock.name, stock.code]), getAnalysisContext()]);
       if (signature === next) { render(); return; }
       const initial = signature === null; signature = next; instruments = scope.stocks; page = 0;
+      const validKeys = new Set(instruments.map(stock => stock.key));
+      for (const key of [...checkedKeys]) if (!validKeys.has(key)) checkedKeys.delete(key);
       if (!instruments.some(stock => stock.key === selectedKey)) selectedKey = instruments[0]?.key || null;
       if (initial) page = Math.floor(Math.max(0, instruments.findIndex(stock => stock.key === selectedKey)) / 100);
       load(false, initial); onSelect(selectedKey); onSave();
@@ -862,15 +876,14 @@
       if (next >= 0) setDate(calendar[next]);
     }
     function moveColumn(key, target) {
-      if (!target || key === target || fixed.includes(key) !== fixed.includes(target)) return;
-      if (headerLayout() !== "custom") {
-        const current = columnOrder();
-        prefs().headerLayout = "custom";
-        prefs().order = current;
-      }
-      const order = [...new Set([...(prefs().order || []), ...available().map(col => col.key)])], from = order.indexOf(key), to = order.indexOf(target);
+      if (!target || key === target || key === "patternDiag" || target === "patternDiag" || fixed.includes(key) !== fixed.includes(target)) return;
+      const baseOrder = headerLayout() === "custom"
+        ? [...new Set([...(prefs().order || []), ...available().map(col => col.key)])]
+        : columnOrder();
+      const from = baseOrder.indexOf(key), to = baseOrder.indexOf(target);
       if (from < 0 || to < 0) return;
-      order.splice(from, 1); order.splice(to, 0, key); prefs().order = order; render(); onSave();
+      prefs().headerLayout = "custom";
+      baseOrder.splice(from, 1); baseOrder.splice(to, 0, key); prefs().order = baseOrder; render(); onSave();
       [...root.querySelectorAll("[data-quote-sort]")].find(node => node.dataset.quoteSort === key)?.focus();
     }
     root.addEventListener("click", event => {
@@ -885,13 +898,14 @@
           const switched = getCategory?.() !== "all";
           if (switched) onScopePreset?.("all");
           updateColumns();
-          if (!switched || !loading) void runPatternScan();
+          if (!loading) void runPatternScan();
         } else {
           patternScanEnabled = false; patternFilter = "all"; patternError = ""; stopPatternScan(); invalidateResults();
           if (preset === "technical") {
             view = "indicators"; onSave();
             if (getCategory?.() !== "all") onScopePreset?.("all"); else updateColumns();
           } else {
+            if (preset === "all" && view === "indicators") { view = "all"; onSave(); }
             const switched = getCategory?.() !== preset;
             onScopePreset?.(preset);
             if (!switched) updateColumns();
@@ -904,7 +918,7 @@
         if (!patternScanEnabled) { patternFilter = "all"; patternError = ""; stopPatternScan(); }
         invalidateResults();
         updateColumns();
-        if (patternScanEnabled) void runPatternScan();
+        if (patternScanEnabled && !loading) void runPatternScan();
         return;
       }
       const pFilterBtn = event.target.closest("[data-pattern-filter]");
@@ -926,11 +940,11 @@
       const row = event.target.closest("[data-quote-key]"); if (row) { select(row.dataset.quoteKey, { reveal: false }); focus(); }
     });
     root.addEventListener("dblclick", event => { const row = event.target.closest("[data-quote-key]"); if (row) onOpen(row.dataset.quoteKey); });
-    root.addEventListener("dragstart", event => { if (event.target.closest("[data-quote-filter-open]")) { event.preventDefault(); return; } dragKey = event.target.closest("[data-quote-column]")?.dataset.quoteColumn; if (dragKey) { suppressSort = true; event.dataTransfer?.setData("text/plain", dragKey); } });
-    root.addEventListener("dragover", event => { const key = event.target.closest("[data-quote-column]")?.dataset.quoteColumn; if (key && dragKey && fixed.includes(key) === fixed.includes(dragKey)) event.preventDefault(); });
+    root.addEventListener("dragstart", event => { if (event.target.closest("[data-quote-filter-open]")) { event.preventDefault(); return; } dragKey = event.target.closest("[data-quote-column]")?.dataset.quoteColumn; if (dragKey === "patternDiag") { dragKey = null; event.preventDefault(); return; } if (dragKey) { suppressSort = true; event.dataTransfer?.setData("text/plain", dragKey); } });
+    root.addEventListener("dragover", event => { const key = event.target.closest("[data-quote-column]")?.dataset.quoteColumn; if (key && dragKey && key !== "patternDiag" && dragKey !== "patternDiag" && fixed.includes(key) === fixed.includes(dragKey)) event.preventDefault(); });
     root.addEventListener("drop", event => { const key = event.target.closest("[data-quote-column]")?.dataset.quoteColumn; if (key && dragKey) { event.preventDefault(); moveColumn(dragKey, key); } dragKey = null; });
     root.addEventListener("dragend", () => { dragKey = null; setTimeout(() => { suppressSort = false; }, 0); });
-    root.addEventListener("keydown", event => { const key = event.target.closest("[data-quote-sort]")?.dataset.quoteSort; if (key && event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); event.stopPropagation(); const order = visibleColumns().map(col => col.key); moveColumn(key, order[order.indexOf(key) + (event.key === "ArrowLeft" ? -1 : 1)]); } });
+    root.addEventListener("keydown", event => { const key = event.target.closest("[data-quote-sort]")?.dataset.quoteSort; if (key && key !== "patternDiag" && event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); event.stopPropagation(); const order = visibleColumns().filter(col => col.key !== "patternDiag").map(col => col.key); moveColumn(key, order[order.indexOf(key) + (event.key === "ArrowLeft" ? -1 : 1)]); } });
     root.addEventListener("change", event => {
       if (event.target.matches("[data-quote-check]")) {
         const key = event.target.dataset.quoteCheck;

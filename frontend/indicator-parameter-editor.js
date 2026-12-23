@@ -5,7 +5,7 @@
     const p = window.KlineIndicatorParameters;
     const names = { ...window.KlineIndicators.overlayNames, ...window.KlineIndicators.subNames,
       recordHigh: "新高", recordLow: "新低", selectedPrice: "策略 · 所选价格", color: "普通配色 · 所选价格",
-      supertrend: "Supertrend", chandelier: "ATR吊灯线", stall: "高低点停滞反转", pullback: "缩量回踩后放量", squeeze: "布林收窄突破",
+      supertrend: "Supertrend", chandelier: "ATR吊灯线", stall: "高低点停滞反转", pullback: "缩量回踩后放量", maPullback: "60日向上·5日回踩10日", squeeze: "布林收窄突破",
       indexTrend: "大盘与行业趋势", frameTrend: "高一级周期趋势" };
     let signature = "";
     function render() {

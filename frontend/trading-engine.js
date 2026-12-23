@@ -7,12 +7,12 @@
   const operators = { gt: "大于", lt: "小于", gte: "大于等于", lte: "小于等于", crossUp: "上穿", crossDown: "下穿" };
   const templateNames = { ma: "均线交叉", macd: "MACD交叉", rsi: "RSI反转", breakout: "区间突破", ema: "EMA趋势", tripleMa: "三均线趋势", gmma: "顾比趋势", bbi: "BBI多空", regression: "双回归趋势", vwma: "VWMA量价趋势",
     bollBreak: "布林突破", bollReversion: "布林回归", rsiMulti: "多周期RSI", kdj: "KDJ低位交叉", dmi: "DMI趋势", cci: "CCI动量", wr: "W&R反转", roc: "ROC动量", trix: "TRIX交叉", obv: "OBV量价确认", cmf: "CMF资金趋势", mfi: "MFI反转", psy: "PSY多空", volumeBreak: "放量突破",
-    trendPullback: "趋势回踩", rsiBollReversion: "RSI＋布林反转", biasReversion: "乖离率回归", extremaStall: "高低点停滞反转", rangeMomentum: "多周期动量", volumePullback: "缩量回踩后放量", squeezeBreak: "布林收窄突破",
+    trendPullback: "趋势回踩", ma60UpMa5Pullback10: "MA60向上·5日回踩10日", rsiBollReversion: "RSI＋布林反转", biasReversion: "乖离率回归", extremaStall: "高低点停滞反转", rangeMomentum: "多周期动量", volumePullback: "缩量回踩后放量", squeezeBreak: "布林收窄突破",
     supertrend: "Supertrend趋势", chandelierBreak: "突破＋ATR吊灯线退出", indexResonance: "大盘／行业共振", timeframeResonance: "多周期趋势共振" };
   const templateGroups = { "均线与趋势": ["ma", "ema", "tripleMa", "gmma", "bbi", "regression", "vwma"], "突破与通道": ["breakout", "bollBreak", "volumeBreak"],
     "交叉与动量": ["macd", "dmi", "cci", "roc", "trix", "psy", "rangeMomentum"], "反转与摆动": ["rsi", "rsiMulti", "bollReversion", "kdj", "wr", "mfi", "rsiBollReversion", "biasReversion", "extremaStall"], "量价与资金": ["obv", "cmf", "volumePullback"],
     "波动与退出": ["supertrend", "chandelierBreak"], "市场与周期": ["indexResonance", "timeframeResonance"] };
-  templateGroups["均线与趋势"].push("trendPullback"); templateGroups["突破与通道"].push("squeezeBreak");
+  templateGroups["均线与趋势"].push("trendPullback", "ma60UpMa5Pullback10"); templateGroups["突破与通道"].push("squeezeBreak");
   const templateDescriptions = {
     ma: "MA20上穿MA60买入，下穿卖出。", ema: "EMA20上穿EMA60买入，下穿卖出。", tripleMa: "MA5上穿MA20且MA20高于MA60买入；MA5下穿MA20卖出。",
     gmma: "EMA15上穿EMA30且EMA3高于EMA60买入；EMA15下穿EMA30卖出。", bbi: "所选价格上穿BBI买入，下穿卖出。", regression: "20根回归线在价格确认下上穿60根回归线买入，下穿卖出。",
@@ -22,7 +22,7 @@
     roc: "ROC12上穿其MA6信号线买入，下穿卖出。", trix: "TRIX12上穿EMA9信号线买入，下穿卖出。", obv: "OBV上穿MA30且所选价格高于MA20买入；OBV下穿MA30卖出。",
     cmf: "CMF20上穿0且所选价格高于MA20买入；CMF20下穿0卖出。", mfi: "MFI14上穿20买入，下穿80卖出。", psy: "PSY12上穿50买入，下穿50卖出。",
     volumeBreak: "所选价格突破此前20根最高价且成交量高于20根均量买入；跌破此前10根最低价卖出。",
-    trendPullback: "MA20高于MA60，所选价格上穿MA20买入，下穿卖出。", rsiBollReversion: "所选价格上穿布林下轨且RSI14低于40买入；达到中轨或RSI达到70卖出。",
+    trendPullback: "MA20高于MA60，所选价格上穿MA20买入，下穿卖出。", ma60UpMa5Pullback10: "60日均线向上，5日均线从上方回踩贴近10日均线买入；5日均线下穿10日均线卖出。", rsiBollReversion: "所选价格上穿布林下轨且RSI14低于40买入；达到中轨或RSI达到70卖出。",
     biasReversion: "BIAS24上穿−6%买入，回到0%卖出。", rangeMomentum: "5日涨幅上穿0，且20、30日涨幅为正买入；短期下穿0或中长期转负卖出。",
     extremaStall: "此前20日区间新低后，3日不创新低，且较早高点到低点跌幅至少10%、所选价格从低点反弹至少5%买入。成交当根计数0，之后5日不创新高卖出，创新高归零；每轮反弹只买一次，卖出后等待新低。",
     volumePullback: "上升趋势中缩量回踩MA20，5日内放量上穿确认；下穿MA20卖出。", squeezeBreak: "布林带宽接近此前120日最低值，10日内放量上穿上轨；跌破中轨卖出。",
@@ -37,7 +37,7 @@
   function template(kind = "ma") {
     if (!Object.hasOwn(templateNames, kind)) throw new Error("策略模板不存在。");
     const dailyParameters = parameters.defaults();
-    dailyParameters.ma.periods = ["breakout", "volumeBreak"].includes(kind) ? [10, 20] : kind === "tripleMa" ? [5, 20, 60] : [20, 60];
+    dailyParameters.ma.periods = ["breakout", "volumeBreak"].includes(kind) ? [10, 20] : kind === "tripleMa" ? [5, 20, 60] : kind === "ma60UpMa5Pullback10" ? [5, 10, 60] : [20, 60];
     dailyParameters.rsi.periods = [14];
     if (kind === "rsiMulti") dailyParameters.rsi.periods = [6, 12, 24];
     if (kind === "wr") dailyParameters.wr.periods = [14];
@@ -69,6 +69,7 @@
       psy: [condition("psy:value", "crossUp", 50), condition("psy:value", "crossDown", 50)],
       volumeBreak: [[condition("price:selected", "gt", "highest:1"), condition("volume:value", "gt", "volume:0")], condition("price:selected", "lt", "lowest:0")],
       trendPullback: [[condition("sma:0", "gt", "sma:1"), condition("price:selected", "crossUp", "sma:0")], condition("price:selected", "crossDown", "sma:0")],
+      ma60UpMa5Pullback10: [condition("maPullback:entry", "gt", .5), condition("sma:0", "crossDown", "sma:1")],
       rsiBollReversion: [[condition("price:selected", "crossUp", "boll:lower"), condition("rsi:0", "lt", 40)], [condition("price:selected", "gte", "boll:middle"), condition("rsi:0", "gte", 70)]],
       biasReversion: [condition("bias:2", "crossUp", -6), condition("bias:2", "gte", 0)],
       extremaStall: [condition("stall:buy", "gt", .5), condition("stall:sell", "gt", .5)],
@@ -165,6 +166,7 @@
     for (const output of ["pdi", "mdi", "adx", "adxr"]) add("dmi:" + output, ({ pdi: "+DI", mdi: "−DI", adx: "ADX", adxr: "ADXR" })[output], "dmi", output, null, "dmi", "%");
     for (const kind of ["roc", "mtm", "trix", "psy"]) for (const output of ["value", "signal"]) add(kind + ":" + output, kind.toUpperCase() + (output === "signal" ? "信号线" : p[kind].period), kind, output, null, kind, kind === "mtm" ? "元" : "%");
     add("pullback:entry", "缩量回踩后放量确认（0/1）", "pullback", "entry", null, "pullback");
+    add("maPullback:entry", `MA${p.maPullback.trend}向上且MA${p.maPullback.fast}回踩MA${p.maPullback.mid}（0/1）`, "maPullback", "entry", null, "maPullback");
     add("squeeze:entry", "布林收窄后放量突破（0/1）", "squeeze", "entry", null, "squeeze");
     add("stall:buy", `此前${p.stall.lookback}根新低后${p.stall.buyWait}根不创新低，跌幅≥${p.stall.minDrop}%、反弹≥${p.stall.minRebound}%（0/1）`, "stall", "buy", null, "stall");
     add("stall:sell", `${p.stall.sellWait}根不创此前${p.stall.lookback}根新高（0/1；退出从买入成交后计数）`, "stall", "sell", null, "stall");
@@ -263,6 +265,25 @@
     }
     return result;
   }
+  function maPullbackSeries(bars, p, period, adjacency, memo, settings) {
+    const config = p.maPullback, closes = parameters.priceValues(bars, settings, "maPullback");
+    const fast = memo("sma" + config.fast, () => indicators.sma(closes, config.fast), "maPullback");
+    const mid = memo("sma" + config.mid, () => indicators.sma(closes, config.mid), "maPullback");
+    const trend = memo("sma" + config.trend, () => indicators.sma(closes, config.trend), "maPullback");
+    const minIndex = Math.max(1, config.slopeDays), result = [];
+    for (let i = 0; i < bars.length; i++) {
+      const ready = i >= minIndex && (adjacency ? adjacency[i] : adjacent(bars, i, period))
+        && [fast[i], mid[i], fast[i - 1], mid[i - 1], trend[i], trend[i - config.slopeDays]].every(v => Number.isFinite(v) && v > 0);
+      if (!ready) { result.push(null); continue; }
+      const ma60Up = trend[i] > trend[i - config.slopeDays];
+      const prevGap = (fast[i - 1] - mid[i - 1]) / mid[i - 1] * 100;
+      const currGap = (fast[i] - mid[i]) / mid[i] * 100;
+      const hit = ma60Up && fast[i - 1] > mid[i - 1] && currGap < prevGap
+        && currGap >= -config.belowPct && currGap <= config.nearPct;
+      result.push(Number(hit));
+    }
+    return result;
+  }
   function memoSeries(cache, key, create) {
     const value = cache.has(key) ? cache.get(key) : create();
     cache.delete(key); cache.set(key, value);
@@ -334,6 +355,7 @@
       else if (kind === "donchian") result[key] = memo("channel" + p.donchian.period, () => indicators.donchian(input, p.donchian.period))[output];
       else if (["supertrend", "chandelier"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[kind]), () => kind === "supertrend" ? indicators.supertrend(input, p[kind].period, p[kind].multiplier) : { line: indicators.chandelier(input, p[kind].period, p[kind].atrPeriod, p[kind].multiplier) })[output];
       else if (["pullback", "squeeze"].includes(kind)) result[key] = memo(kind + JSON.stringify([p[kind], p.ma, p.boll]), () => setupSeries(bars, p, kind, period, prepared?.adjacency, memo, strategy.parameters));
+      else if (kind === "maPullback") result[key] = memo("maPullback" + JSON.stringify(p.maPullback), () => maPullbackSeries(bars, p, period, prepared?.adjacency, memo, strategy.parameters));
       else if (kind === "stall") result[key] = memo("stall" + JSON.stringify(p.stall), () => stallHistory(input, p.stall))[output];
       else if (["market", "industry", "higher"].includes(kind)) result[key] = memo(kind + JSON.stringify(p[row.group]), () => referenceSeries(bars, kind, p, period, prepared, strategy.parameters))[output];
       else if (kind === "macd") result[key] = memo(kind + JSON.stringify(p.macd), () => indicators.macd(closes, p.macd.fast, p.macd.slow, p.macd.signal))[output];
@@ -651,6 +673,7 @@
     }
     return { ...cycleOutput, version: 1, strategy, period, start, end, observedStart: first.date + " " + first.time, observedEnd: bars[indices.at(-1)].date + " " + bars[indices.at(-1)].time,
       signals, trades, curve, series, volumeStates: volume, seriesLabels: Object.fromEntries(catalog(strategy, period, prepared.cycleContext?.basePeriod || period).filter(row => Object.hasOwn(series, row.key)).map(row => [row.key, row.label])),
+      signalWindowStats: computeSignalWindowStats(bars, signals, period),
       priceWarnings: [...new Set(catalog(strategy, period).filter(row => usedKeys(strategy).includes(row.key) && parameters.priceRoles[row.priceKind]).flatMap(row => parameters.priceWarnings(signalBars, strategy.parameters, row.priceKind)))],
       summary, exitCounts, effectiveParameters: resolveStrategyParameters(strategy.parameters, period, prepared.cycleContext?.basePeriod || period),
       referenceMeta: { signature: prepared.referenceData?.signature || null, frame: higherPeriod(prepared.cycleContext?.basePeriod || period),
@@ -658,6 +681,60 @@
           const value = source === "daily" ? prepared.referenceData.stockDaily : prepared.referenceData.references[source];
           return [source, { id: value.id || null, name: value.name, signature: value.signature }];
         })) } };
+  }
+  function summarizeReturnBucket(entries) {
+    const validValues = entries.filter(item => item.status === "valid" && Number.isFinite(item.returnPct)).map(item => item.returnPct);
+    const valid = validValues.length, up = validValues.filter(v => v > 0).length, down = validValues.filter(v => v < 0).length, flat = valid - up - down;
+    const sorted = [...validValues].sort((a, b) => a - b);
+    const mean = valid ? validValues.reduce((sum, v) => sum + v / valid, 0) : null;
+    const median = valid ? (valid % 2 ? sorted[(valid - 1) / 2] : sorted[valid / 2 - 1] / 2 + sorted[valid / 2] / 2) : null;
+    return {
+      total: entries.length,
+      valid,
+      pending: entries.filter(item => item.status === "pending").length,
+      missing: entries.filter(item => item.status === "missing").length,
+      up,
+      down,
+      flat,
+      upRate: valid ? (up / valid) * 100 : null,
+      mean,
+      median,
+      min: valid ? sorted[0] : null,
+      max: valid ? sorted[valid - 1] : null
+    };
+  }
+  function computeSignalWindowStats(bars = [], signals = [], period = "day") {
+    const validClose = v => Number.isFinite(v) && v > 0;
+    const buys = (signals || []).filter(row => row?.type === "buy");
+    const rows = buys.map(signal => {
+      const idx = signal.baseIndex ?? signal.index;
+      const anchor = bars[idx];
+      const recent10 = idx >= 10 && validClose(anchor?.c) && validClose(bars[idx - 10]?.c)
+        ? { status: "valid", returnPct: (anchor.c / bars[idx - 10].c - 1) * 100, startDate: bars[idx - 10].date, endDate: anchor.date }
+        : { status: "missing", returnPct: null, startDate: bars[idx - 10]?.date || null, endDate: anchor?.date || null };
+      const forward = {};
+      for (let k = 1; k <= 10; k++) {
+        if (idx + k >= bars.length) {
+          forward[String(k)] = { days: k, status: "pending", returnPct: null, targetDate: null };
+        } else if (validClose(anchor?.c) && validClose(bars[idx + k]?.c)) {
+          forward[String(k)] = { days: k, status: "valid", returnPct: (bars[idx + k].c / anchor.c - 1) * 100, targetDate: bars[idx + k].date };
+        } else {
+          forward[String(k)] = { days: k, status: "missing", returnPct: null, targetDate: bars[idx + k]?.date || null };
+        }
+      }
+      return { index: idx, date: signal.date, time: signal.time, close: anchor?.c ?? null, recent10, forward };
+    });
+    const forwardSummary = {};
+    for (let k = 1; k <= 10; k++) forwardSummary[String(k)] = summarizeReturnBucket(rows.map(row => row.forward[String(k)]));
+    return {
+      period,
+      totalSignals: rows.length,
+      rows,
+      summary: {
+        recent10: summarizeReturnBucket(rows.map(row => row.recent10)),
+        forward: forwardSummary
+      }
+    };
   }
   function runBacktest(input) {
     const iterator = simulate(input); let step;
@@ -994,7 +1071,7 @@
     do { step = iterator.next(); } while (!step.done);
     return step.value;
   }
-  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, reverseStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest, marketRange, windowBenchmark, windowPerformance, windowTradeCount, withoutExitControls, groupPeriod, higherPeriod, resolveStrategyParameters, referenceRequirements, referenceIssue,
+  const api = { operators, templateNames, templateGroups, templateDescriptions, volumeEventNames, volumeDefaults, volumeStates, volumeExit, template, normalizeStrategy, reverseStrategy, catalog, usedKeys, collectSeries, adjacent, evaluate, simulate, runBacktest, computeSignalWindowStats, marketRange, windowBenchmark, windowPerformance, windowTradeCount, withoutExitControls, groupPeriod, higherPeriod, resolveStrategyParameters, referenceRequirements, referenceIssue,
     searchObjectives, searchDefaults, normalizeSearch, normalizeRiskOptimization, riskGrid, searchCandidates, searchScore, searchStrategies, runSearch, batchStrategies, runBatch, compareStrategies, runComparison };
   globalThis.KlineTradingEngine = api;
   if (typeof module !== "undefined") module.exports = api;

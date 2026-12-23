@@ -12,7 +12,8 @@ from urllib.parse import urlparse
 import uuid
 
 from board_indices import parse_daily
-from market_data import DataError, ROOT, TZ, now
+from market_data import DataError, TZ, now
+from paths import DATA_DIR
 from runtime_support import NetworkGate, redact
 
 RULE_VERSION = 1
@@ -82,7 +83,7 @@ def announcement(row, code):
 class StockEvents:
     def __init__(self, provider, clock=now, path=None, fetch=None):
         self.provider, self.clock = provider, clock
-        self.path = Path(path) if path is not None else ROOT / ".data" / "stock-events.sqlite3"
+        self.path = Path(path) if path is not None else DATA_DIR / "stock-events.sqlite3"
         self.fetch = fetch or self._fetch
         self.gate = NetworkGate(interval=.4, concurrency=2)
         self.lock = threading.RLock()

@@ -37,7 +37,7 @@ def load_strategy_context(provider, boards, key, year, adjustment, period, ancho
         required = {row["date"] for row in rows} | ({effective_anchor} if adjustment == "qfq" else set())
         factors, details = ({}, {}) if adjustment == "none" or not rows else provider.factors(
             stock["code"], year, required, refresh)
-        if adjustment != "none" and any(day not in factors for day in required):
+        if adjustment != "none" and rows and any(day not in factors for day in required):
             raise DataError("本地复权因子缓存未覆盖策略参考日线，请先运行 03-refresh-factors.bat 刷新。")
         factor_anchor = factors[effective_anchor] if adjustment == "qfq" and rows else 1
         bars = [[row["date"], "15:00", *[round(row[field] / 100 * (factors[row["date"]] / factor_anchor if adjustment != "none" else 1), 6)

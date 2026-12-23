@@ -12,7 +12,8 @@ import threading
 
 import numpy as np
 
-from market_data import DataError, ROOT, TZ, now, valid_factor
+from market_data import DataError, TZ, now, valid_factor
+from paths import CACHE_DIR
 from rounding_bottom import classify_rounding_bottom
 from turning_patterns import classify_turning_pattern
 
@@ -66,7 +67,7 @@ def stamp(value):
 class Quotes:
     def __init__(self, provider, boards=None, *, factor_path=None, clock=now):
         self.provider, self.boards, self.clock = provider, boards, clock
-        self.factor_path = Path(factor_path) if factor_path else ROOT / ".cache/indicator-stats.sqlite"
+        self.factor_path = Path(factor_path) if factor_path else CACHE_DIR / "indicator-stats.sqlite"
         self._raw_cache, self._json_cache, self._minute_cache = OrderedDict(), OrderedDict(), OrderedDict()
         self._lock = threading.Lock()
         self._calendar_cache = None
@@ -555,7 +556,10 @@ class Quotes:
         if adjust not in ("qfq", "hfq", "none"):
             raise DataError("adjust 必须为 qfq、hfq 或 none。")
         clock, target = self.context(payload)
-        limit = int((clock.date() - dt.timedelta(days=clock.hour < 15)).strftime("%Y%m%d"))
+        limit_iso = target if target is not None else (clock.date() - dt.timedelta(days=clock.hour < 15)).isoformat()
+        limit = int(limit_iso.replace("-", ""))
+        closed_calendar = [day for day in self.calendar(clock)["dates"] if day <= limit_iso]
+        expected_timeline = closed_calendar[-window:] if len(closed_calendar) >= window else None
         catalog = {s["key"]: s for s in self.provider.catalog()["stocks"]}
         keys = [item.get("key") if isinstance(item, dict) else item for item in codes]
         series_by_key, errors_by_key, needs = {}, {}, {}
@@ -574,6 +578,15 @@ class Quotes:
             if not len(raw_rows):
                 errors_by_key[key] = "本地缺少该股票日线文件。"
                 continue
+            if expected_timeline is None:
+                if target is not None and target not in closed_calendar:
+                    errors_by_key[key] = f"截至{target}当日无有效收盘记录，不能用更早日期替代。"
+                else:
+                    errors_by_key[key] = f"共同交易日历不足{window}根，无法判断形态。"
+                continue
+            if target is not None and expected_timeline[-1] != target:
+                errors_by_key[key] = f"截至{target}当日无有效收盘记录，不能用更早日期替代。"
+                continue
             up_to = raw_rows[raw_rows["date"] <= limit]
             if not len(up_to):
                 errors_by_key[key] = "截至目标日暂无有效日线记录。"
@@ -584,15 +597,26 @@ class Quotes:
                 if parsed is not None:
                     valid_ohlc = low > 0 and low <= min(opening, close) and high >= max(opening, close)
                     by_day[parsed.isoformat()] = (close / 100) if valid_ohlc else None
-            ordered = sorted(by_day.items())[-window:]
-            if len(ordered) < window:
-                errors_by_key[key] = f"需要最近{window}根日线，已加载仅{len(ordered)}根。"
+            if not by_day:
+                errors_by_key[key] = "截至目标日暂无有效日线记录。"
                 continue
+            if target is not None and target not in by_day:
+                errors_by_key[key] = f"截至{target}当日无有效收盘记录，不能用更早日期替代。"
+                continue
+            if expected_timeline[-1] not in by_day:
+                errors_by_key[key] = f"截至{expected_timeline[-1]}停牌或无有效收盘记录，不能用更早日期替代。"
+                continue
+            missing_days = [day for day in expected_timeline if day not in by_day]
+            if missing_days:
+                first_day = min(by_day)
+                if all(day < first_day for day in missing_days):
+                    errors_by_key[key] = f"需要最近{window}根日线，已加载仅{window - len(missing_days)}根。"
+                else:
+                    errors_by_key[key] = f"区间存在停牌或日线缺失（{len(missing_days)}个交易日），不能跨缺口判断形态。"
+                continue
+            ordered = [(day, by_day[day]) for day in expected_timeline]
             if any(price is None for _, price in ordered):
                 errors_by_key[key] = "区间日线存在异常价格记录，不能跨缺口判断形态。"
-                continue
-            if target is not None and ordered[-1][0] != target:
-                errors_by_key[key] = f"截至{target}当日无有效收盘记录，不能用更早日期替代。"
                 continue
             series_by_key[key] = (stock["code"], ordered)
             if adjust != "none":

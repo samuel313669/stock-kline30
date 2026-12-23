@@ -129,7 +129,7 @@ window.createResearchBasket = ({ button, countEl, popover, getInstrument, onOpen
     <div class="basket-popover-list">${rowsHtml}</div>
     <div class="basket-popover-actions">
       <button type="button" class="btn primary" data-basket-send-comparison ${items.length ? "" : "disabled"}>送入同图对比 ›</button>
-      <button type="button" class="btn" data-basket-add-favorites ${stockKeys.length ? "" : "disabled"}>加入自选组</button>
+      <button type="button" class="btn" data-basket-add-favorites ${items.length ? "" : "disabled"}>加入自选组</button>
       <button type="button" class="text-button" data-basket-clear ${items.length ? "" : "disabled"}>清空</button>
     </div>`;
   }
@@ -152,7 +152,15 @@ window.createResearchBasket = ({ button, countEl, popover, getInstrument, onOpen
       return;
     }
     const rmBtn = event.target.closest("[data-basket-remove]");
-    if (rmBtn) { remove(rmBtn.dataset.basketRemove); return; }
+    if (rmBtn) {
+      const removedKey = rmBtn.dataset.basketRemove;
+      const idx = items.indexOf(removedKey);
+      remove(removedKey);
+      const remaining = [...popover.querySelectorAll("[data-basket-remove]")];
+      const nextFocus = remaining[Math.min(idx, remaining.length - 1)] || popover.querySelector("[data-basket-close]");
+      nextFocus?.focus({ preventScroll: true });
+      return;
+    }
     if (event.target.closest("[data-basket-send-comparison]")) {
       const selected = keys();
       close();
@@ -160,8 +168,7 @@ window.createResearchBasket = ({ button, countEl, popover, getInstrument, onOpen
       return;
     }
     if (event.target.closest("[data-basket-add-favorites]")) {
-      const stockKeys = items.filter(k => /^\d{6}$/.test(k));
-      onAddFavorites?.(stockKeys);
+      onAddFavorites?.(keys());
       render();
       return;
     }
@@ -175,7 +182,7 @@ window.createResearchBasket = ({ button, countEl, popover, getInstrument, onOpen
   });
 
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && isOpen()) {
+    if (event.key === "Escape" && isOpen() && !document.querySelector("dialog[open]")) {
       event.preventDefault();
       event.stopPropagation();
       close({ focusButton: true });

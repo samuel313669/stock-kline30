@@ -10,7 +10,7 @@ This A-share app combines Tongdaxin prices with Tushare adjustment factors in a 
 - `scripts/` contains standalone CLI utilities (`refresh_factors.py`, `refresh_data.py`).
 - `design/` holds UI design specs and layout references (`layout-preview.html`, `layout-preview.png`, `replan-v2/`, `ui-upgrade-v1/`).
 - `tests/` holds Python and JavaScript tests plus `benchmark_*.py`; `tests/_bootstrap.py` registers `backend/` and `scripts/` on `sys.path`.
-- `.cache/` contains generated SQLite caches, factor caches, and logs (ignored by Git); `.data/` stores persistent user data such as `stock-events.sqlite3` independently.
+- `.cache/` contains generated SQLite checkpoint/lookup caches, DuckDB OLAP read replicas (`market-stats.duckdb`, `period-stats.duckdb`; disable via `KLINE30_ANALYTICS_ENGINE=sqlite`), factor caches, and logs (ignored by Git); `.data/` stores persistent user data such as `stock-events.sqlite3` independently.
 
 ## Build, Test, and Development Commands
 

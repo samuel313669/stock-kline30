@@ -205,14 +205,20 @@
       const result = row.result, dates = [result.start, result.end];
       const windowClosedTrades = engine.windowTradeCount(result, viewport);
       let trades = result.trades;
-      if (viewport) trades = trades.filter(trade => {
-        if (result.period === "cycle") {
-          const buyAt = trade.buyBarAt || (trade.buyDate ? trade.buyDate + " " + (trade.buyTime || "00:00") : null);
-          const sellAt = trade.sellBarAt || (trade.sellDate ? trade.sellDate + " " + (trade.sellTime || "00:00") : null);
-          return [buyAt, sellAt].some(at => at && at >= viewport.start && at <= viewport.end);
-        }
-        return [trade.buyDate, trade.sellDate].some(date => date && date >= viewport.start && date <= viewport.end);
-      });
+      if (viewport) {
+        const winStart = result.period === "cycle"
+          ? (result.cycleIntervals?.find(item => item.end === viewport.start)?.start || viewport.labelStart || viewport.start)
+          : viewport.start;
+        const winEnd = result.period === "cycle" && viewport.end?.length === 10 ? viewport.end + " 23:59" : viewport.end;
+        trades = trades.filter(trade => {
+          if (result.period === "cycle") {
+            const buyAt = trade.buyBarAt || (trade.buyDate ? trade.buyDate + " " + (trade.buyTime || "00:00") : null);
+            const sellAt = trade.sellBarAt || (trade.sellDate ? trade.sellDate + " " + (trade.sellTime || "00:00") : null);
+            return [buyAt, sellAt].some(at => at && at >= winStart && at <= winEnd);
+          }
+          return [trade.buyDate, trade.sellDate].some(date => date && date >= winStart && date <= winEnd);
+        });
+      }
       rangeNote.textContent = `全回测 ${dates.join("—")} · ${parameters.periodNames[result.period]} · ${!result.trades.length ? "本区间无成交" : !trades.length ? "当前窗口无成交" : "当前窗口 " + trades.length + "笔交易"} · 窗口已平仓 ${windowClosedTrades === null ? "—" : windowClosedTrades + "笔"}${benchmark ? " · 窗口基准 " + benchmark.start + " " + benchmark.startTime + "—" + benchmark.end + " " + benchmark.endTime + "（" + benchmark.count + "根）" : " · 窗口基准：无可用行情"}${running ? " · 正在计算新结果，当前显示已完成回测" : ""}`;
     }
     function renderRisk(row) {

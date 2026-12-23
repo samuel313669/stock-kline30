@@ -221,24 +221,35 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
     const line = el("plot").querySelector("[data-trend-cursor]");
     if (line) { const x = plotted.length > 1 ? 55 + index / (plotted.length - 1) * 820 : 465; line.removeAttribute("hidden"); line.setAttribute("x1", x); line.setAttribute("x2", x); }
   }
-  const detailBody = () => ({ version: job.version || job.id, at: selectedAt, metric: selectedMetric, state: selectedState, search: state.search, page, pageSize: 60 });
-  async function loadStocks() {
-    if (!result || !selectedMetric || !selectedState) return;
+  function syncStockPagination() {
+    const pages = detail ? Math.max(1, Math.ceil(detail.total / detail.pageSize)) : 1;
+    el("prev").disabled = !detail || page <= 1;
+    el("next").disabled = !detail || page >= pages;
+    root.querySelector('[data-indicator-export="indicator-stocks"]').disabled = !detail;
+  }
+  const detailBody = (requestedPage = page) => ({ version: job.version || job.id, at: selectedAt, metric: selectedMetric, state: selectedState, search: state.search, page: requestedPage, pageSize: 60 });
+  async function loadStocks(requestedPage = page) {
+    if (!result || !selectedMetric || !selectedState) { syncStockPagination(); return; }
     detailController?.abort(); detailController = new AbortController();
     const generation = version, requestGeneration = ++detailGeneration;
     el("stocks").innerHTML = '<tr><td colspan="3" class="stats-empty">正在读取股票明细…</td></tr>';
     el("prev").disabled = true; el("next").disabled = true;
     root.querySelector('[data-indicator-export="indicator-stocks"]').disabled = true;
     try {
-      const data = await request("/api/indicator-stats/stocks", { method: "POST", signal: detailController.signal, body: detailBody() });
+      const data = await request("/api/indicator-stats/stocks", { method: "POST", signal: detailController.signal, body: detailBody(requestedPage) });
       if (generation !== version || requestGeneration !== detailGeneration) return;
       detail = data; page = data.page;
       el("stock-title").textContent = `${data.metricName} · ${core.labels[data.state] || "不可计算"} · ${number(data.total)}只 · ${data.at || "无行情"}`;
       el("stocks").innerHTML = data.stocks.map(stock => `<tr><th scope="row"><button class="text-button" data-indicator-stock="${esc(stock.key)}">${esc(stock.name)} <small>${esc(stock.key)}</small></button></th><td>${stock.reason ? esc(stock.reason) : Object.entries(stock.values).map(([label, value]) => `${esc(label)}：${value === null ? "—" : Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 6 })}`).join(" · ")}</td><td>${esc(stock.dataEnd || "—")}</td></tr>`).join("") || '<tr><td colspan="3" class="stats-empty">没有符合条件的股票。</td></tr>';
       const pages = Math.max(1, Math.ceil(data.total / data.pageSize)); el("page").textContent = `${page} / ${pages}`;
-      el("prev").disabled = page <= 1; el("next").disabled = page >= pages;
-      root.querySelector('[data-indicator-export="indicator-stocks"]').disabled = false;
-    } catch (error) { if (generation === version && requestGeneration === detailGeneration && !error.cancelled) el("stocks").innerHTML = `<tr><td colspan="3" class="stats-empty">${esc(error.message)}</td></tr>`; }
+      syncStockPagination();
+    } catch (error) {
+      if (generation === version && requestGeneration === detailGeneration && !error.cancelled) {
+        if (detail?.page) page = detail.page;
+        el("stocks").innerHTML = `<tr><td colspan="3" class="stats-empty">${esc(error.message)}</td></tr>`;
+        syncStockPagination();
+      }
+    }
   }
   root.addEventListener("change", event => {
     const target = event.target;
@@ -267,7 +278,13 @@ window.createIndicatorStatistics = ({ root, request, getScope, getStockCount, ge
     else if (target === el("range-apply")) { const nextStart = el("start").value, nextEnd = el("end").value; if (nextStart && nextEnd && nextStart <= nextEnd) { state.start = nextStart; state.end = nextEnd; save(); query(); } else status("请填写起止顺序正确的趋势日期。"); }
     else if (target.dataset.indicatorTrend) { state.metric = target.dataset.indicatorTrend; query(); }
     else if (target.dataset.indicatorHit) { selectedMetric = target.dataset.indicatorHit; selectedState = target.dataset.indicatorState; page = 1; await loadStocks(); el("stock-panel").scrollIntoView({ block: "nearest", behavior: "smooth" }); }
-    else if (target === el("prev") || target === el("next")) { if (target === el("prev") && page <= 1) return; page = Math.max(1, page + (target === el("next") ? 1 : -1)); loadStocks(); }
+    else if (target === el("prev") || target === el("next")) {
+      if (target === el("prev") && page <= 1) return;
+      const pages = detail ? Math.max(1, Math.ceil(detail.total / detail.pageSize)) : page;
+      const nextPage = Math.max(1, Math.min(pages, page + (target === el("next") ? 1 : -1)));
+      if (nextPage === page) return;
+      loadStocks(nextPage);
+    }
     else if (target.dataset.indicatorStock) openStock(target.dataset.indicatorStock, { period: state.period, at: selectedAt, metric: selectedMetric, event: selectedState, lookbacks: state.lookbacks });
     else if (target.dataset.indicatorExport && result) {
       exportController?.abort(); exportController = new AbortController(); const generation = version; target.disabled = true;

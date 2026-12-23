@@ -106,6 +106,7 @@
   const search = document.getElementById("stock-search");
   const stockSearchTitle = search.title;
   let globalStockSearch = null;
+  let researchBasket = null;
   const loadStatus = document.getElementById("load-status");
   const adjustmentSelect = document.getElementById("adjustment");
   const shortcutHelp = document.getElementById("shortcut-help");
@@ -187,6 +188,7 @@
   const v3GroupForToolTab = tab => tab === "information" ? "research" : ["colors", "backgrounds"].includes(tab) ? "style" : "overlay";
   let marketStatistics = null;
   let indicatorStatistics = null;
+  let maBullStatistics = null;
   let chartStatisticsMarkers = null;
   let stockEventMarkers = null;
   let customTimeMarkers = null;
@@ -194,7 +196,7 @@
   let statisticsTab = "slots";
   try {
     const savedStatTab = localStorage.getItem("kline30.statistics-tab.v1");
-    if (["slots", "indicators", "segments"].includes(savedStatTab)) statisticsTab = savedStatTab;
+    if (["slots", "indicators", "segments", "ma-bull"].includes(savedStatTab)) statisticsTab = savedStatTab;
   } catch { }
   let referenceMarkers = new Map();
   const indicators = window.KlineIndicators;
@@ -348,7 +350,13 @@
     const statusMount = document.querySelector(activeToolTab === "subIndicators" ? ".sub-indicator-status" : ".main-indicator-status");
     if (status && statusMount) statusMount.append(status);
     for (const button of document.querySelectorAll('#chart-setting-panels .indicator-strip [aria-pressed="true"]')) revealIndicatorButton(button);
-    if (focus) document.querySelector(`[data-tool-tab="${activeToolTab}"]`).focus({ preventScroll: true });
+    if (focus) {
+      const tabButton = document.querySelector(`[data-tool-tab="${activeToolTab}"]`);
+      tabButton?.focus({ preventScroll: true });
+      if (document.activeElement !== tabButton) {
+        document.querySelector(`[data-v3-tool-group="${v3Group}"]`)?.focus({ preventScroll: true });
+      }
+    }
   }
   document.querySelector(".v3-tool-groups")?.addEventListener("click", event => {
     const button = event.target.closest("[data-v3-tool-group]");
@@ -508,6 +516,7 @@
     document.getElementById("toggle-left-sidebar").focus({ preventScroll: true });
   }
   function openMobileSidebar(side, focus = true) {
+    researchBasket?.close();
     mobileSidebar = side;
     renderLayout();
     if (focus) document.querySelector(`[data-close-sidebar="${side}"]`).focus({ preventScroll: true });
@@ -1413,6 +1422,7 @@
     document.getElementById("comparison-add-next").disabled = comparisonPickerPage === pages - 1;
   }
   function openComparisonPicker() {
+    researchBasket?.close();
     comparisonIndustryType.value = industryIndexType;
     comparisonPicker.showModal(); comparisonPickerPage = 0; comparisonPickerSearch.value = "";
     renderComparisonPicker(); comparisonPickerSearch.focus();
@@ -1621,6 +1631,7 @@
     } finally {
       if (version === groupsVersion) {
         renderGroupControls();
+        maBullStatistics?.groupsChanged?.();
         const stock = stocks.find(item => item.key === activeKey);
         if (stock) chartMarkers.setStockContext(stock, groups.industry.filter(group => group.members.has(stock.key)));
         for (const view of views.values()) view.syncIndustry?.();
@@ -1956,6 +1967,7 @@
     document.getElementById("clear-list-additions").hidden = !listAdditionStocks().length;
     marketStatistics?.scopeChanged();
     indicatorStatistics?.scopeChanged();
+    maBullStatistics?.scopeChanged?.();
     stockComparison?.scopeChanged();
     chartStatisticsMarkers?.contextChanged();
     syncListBreadthScope();
@@ -2034,9 +2046,11 @@
     selectToolTab("primary");
     document.getElementById("chart-indicators").hidden = view !== "chart";
     document.getElementById("statistics-workspace").hidden = view !== "statistics";
-    document.getElementById("market-statistics").hidden = view !== "statistics" || statisticsTab === "indicators";
+    document.getElementById("market-statistics").hidden = view !== "statistics" || statisticsTab === "indicators" || statisticsTab === "ma-bull";
     document.getElementById("indicator-statistics").hidden = view !== "statistics" || statisticsTab !== "indicators";
+    document.getElementById("ma-bull-statistics").hidden = view !== "statistics" || statisticsTab !== "ma-bull";
     indicatorStatistics?.activate(view === "statistics" && statisticsTab === "indicators");
+    maBullStatistics?.activate(view === "statistics" && statisticsTab === "ma-bull");
     marketStatistics?.setRadarPane?.(statisticsTab === "segments" ? "segments" : "matrix", { userAction: statisticsUserAction });
     for (const button of document.querySelectorAll("[data-statistics-tab]")) { button.setAttribute("aria-selected", String(button.dataset.statisticsTab === statisticsTab)); button.tabIndex = button.dataset.statisticsTab === statisticsTab ? 0 : -1; }
     document.getElementById("stats-shortcuts").hidden = view !== "statistics";
@@ -2046,8 +2060,8 @@
     } else if (view === "comparison") {
       setPageTitle("同图对比 · K线研究台");
     } else if (view === "statistics") {
-      setPageTitle((statisticsTab === "indicators" ? "指标广度与情绪" : statisticsTab === "segments" ? "指数分段与区间对照" : "市场雷达") + " · K线研究台");
-      if (statisticsTab !== "indicators") marketStatistics?.activate();
+      setPageTitle((statisticsTab === "indicators" ? "指标广度与情绪" : statisticsTab === "ma-bull" ? "多头均线与回踩" : statisticsTab === "segments" ? "指数分段与区间对照" : "市场雷达") + " · K线研究台");
+      if (statisticsTab !== "indicators" && statisticsTab !== "ma-bull") marketStatistics?.activate();
     } else {
       const stock = instrumentForKey(activeKey);
       setPageTitle((stock ? stock.name + " · " : "") + (view === "trading" ? "交易系统 · " : "") + chartPeriodLabel() + "K线分析");
@@ -2498,6 +2512,7 @@
         const slot = slotBtn.dataset.rhythmSlot;
         activeRhythmSlot = activeRhythmSlot === slot ? null : slot;
         renderRhythm();
+        rhythmList.querySelector(`[data-rhythm-slot="${slot}"]`)?.focus({ preventScroll: true });
         return;
       }
       const soloBtn = event.target.closest("[data-rhythm-solo]");
@@ -2538,8 +2553,10 @@
       if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape" && activeRhythmSlot) {
         event.preventDefault();
+        const focusedSlot = event.target.closest("[data-rhythm-slot]")?.dataset.rhythmSlot || activeRhythmSlot;
         activeRhythmSlot = null;
         renderRhythm();
+        rhythmList.querySelector(`[data-rhythm-slot="${focusedSlot}"]`)?.focus({ preventScroll: true });
         return;
       }
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -5477,6 +5494,7 @@
     adjustment = adjustmentSelect.value;
     if (activeView === "quotes") { quoteTable.syncScope(); queuePreferenceSave(); return; }
     indicatorStatistics?.settingsChanged();
+    maBullStatistics?.syncAdjustment?.();
     chartStatisticsMarkers?.contextChanged();
     renderNavigation();
     if (activeKey) {
@@ -5485,8 +5503,8 @@
     }
   });
   document.getElementById("refresh-stock").addEventListener("click", () => { if (activeView === "quotes") quoteTable.refresh(); else if (activeView === "comparison") stockComparison.refresh(); else if (activeKey) selectStock(activeKey, true); });
-  document.getElementById("show-shortcuts").addEventListener("click", () => shortcutHelp.showModal());
-  document.getElementById("stats-shortcuts").addEventListener("click", () => shortcutHelp.showModal());
+  document.getElementById("show-shortcuts").addEventListener("click", () => { researchBasket?.close(); shortcutHelp.showModal(); });
+  document.getElementById("stats-shortcuts").addEventListener("click", () => { researchBasket?.close(); shortcutHelp.showModal(); });
   for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => button.dataset.view === "quotes" ? enterQuotes() : showView(button.dataset.view, { runAll: button.dataset.view === "trading" }));
   function selectStatisticsTab(next) {
     statisticsTab = next;
@@ -5496,7 +5514,7 @@
   for (const button of document.querySelectorAll("[data-statistics-tab]")) button.addEventListener("click", () => selectStatisticsTab(button.dataset.statisticsTab));
   document.querySelector(".statistics-tabs").addEventListener("keydown", event => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    const tabs = ["slots", "indicators", "segments"];
+    const tabs = ["slots", "indicators", "segments", "ma-bull"];
     event.preventDefault();
     const nextIdx = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
       : (tabs.indexOf(statisticsTab) + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
@@ -5562,13 +5580,13 @@
     search.focus({ preventScroll: true }); search.select();
   }
   const V3_COMMANDS = [
-    { number: "1", label: "1 市场雷达（时段热力 / 指标广度 / 指数分段）", view: "statistics" },
-    { number: "2", label: "2 选股扫描（经典形态 / 共振 / 报价筛选）", view: "quotes" },
-    { number: "3", label: "3 个股精研（多周期K线 / 筹码 / 交易节奏）", view: "chart" },
-    { number: "4", label: "4 同图对比（累计收益 / 过滤基准线）", view: "comparison" },
-    { number: "5", label: "5 策略实验（35+ 模板 / 正反向检验）", view: "trading" }
+    { number: "1", label: "市场雷达（时段热力 / 指标广度 / 指数分段）", view: "statistics" },
+    { number: "2", label: "选股扫描（经典形态 / 共振 / 报价筛选）", view: "quotes" },
+    { number: "3", label: "个股精研（多周期K线 / 筹码 / 交易节奏）", view: "chart" },
+    { number: "4", label: "同图对比（累计收益 / 过滤基准线）", view: "comparison" },
+    { number: "5", label: "策略实验（35+ 模板 / 正反向检验）", view: "trading" }
   ];
-  const researchBasket = window.createResearchBasket?.({
+  researchBasket = window.createResearchBasket?.({
     button: document.getElementById("workbench-basket-toggle"),
     countEl: document.getElementById("workbench-basket-count"),
     popover: document.getElementById("research-basket-popover"),
@@ -5580,8 +5598,9 @@
       showView("comparison"); queuePreferenceSave();
     },
     onAddFavorites: keys => {
-      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => /^\d{6}$/.test(k) && instrumentForKey(k));
-      if (list.length) { favoriteStore.add(list); favoritesChanged(); loadStatus.textContent = `已将篮子中 ${list.length} 只股票加入${favoriteStore.current.name}`; }
+      const allowed = new Set(favoriteInstruments().map(stock => stock.key));
+      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => allowed.has(k));
+      if (list.length) { favoriteStore.add(list); favoritesChanged(); loadStatus.textContent = `已将篮子中 ${list.length} 项标的加入${favoriteStore.current.name}`; }
     },
     onChange: () => { syncBasketCurrentButton(); marketStatistics?.syncBasket?.(); stockComparison?.syncBasket?.(); },
     escapeHTML
@@ -5593,14 +5612,19 @@
     ensureCatalog: () => { if (industryIndicesState === "idle") loadIndustryIndices({ catalogOnly: true }); },
     retryCatalog: () => loadIndustryIndices({ catalogOnly: true }),
     commands: [...V3_COMMANDS, ...FUNCTION_COMMANDS.filter(c => Number(c.number) >= 6)],
-    onCommand: cmd => {
+    onCommand: async cmd => {
+      if (!cmd || commandUnavailable()) return;
+      if (document.fullscreenElement) {
+        try { await document.exitFullscreen(); } catch { return; }
+      }
+      if (commandUnavailable()) return;
       if (cmd.view === "quotes") enterQuotes();
       else if (cmd.view) showView(cmd.view, { runAll: cmd.view === "trading" });
       else if (cmd.statistics) selectStatisticsTab(cmd.statistics);
       else if (cmd.category) { search.value = ""; selectCategory(cmd.category, true); revealStockNavigation(); }
     },
     keysEnabled: () => shortcutsEnabled.checked && !document.querySelector("dialog[open]"),
-    onVisibilityChange: renderLayout,
+    onVisibilityChange: open => { if (open) researchBasket?.close(); renderLayout(); },
     restoreFocus: target => {
       if (target?.isConnected && !target.closest("[hidden], [inert]")) target.focus({ preventScroll: true });
       else if (!focusChart()) document.getElementById("toggle-global-search").focus({ preventScroll: true });
@@ -5651,6 +5675,7 @@
     }
   }
   function openFunctionCommands() {
+    researchBasket?.close();
     commandVersion++;
     commandOrigin = document.activeElement; commandInput.value = ""; commandSelection = -1; commandNavigated = false;
     (document.fullscreenElement || document.body).append(functionDialog);
@@ -5897,6 +5922,7 @@
     }
     if (key === "?" || key === "F1") {
       event.preventDefault();
+      researchBasket?.close();
       shortcutHelp.showModal();
     } else if (runViewShortcut(key, event.shiftKey)) event.preventDefault();
   });
@@ -5911,7 +5937,7 @@
       else if (key === "Home") quoteTable.latest();
       else return false;
     } else if (activeView === "statistics") {
-      return (statisticsTab === "indicators" ? indicatorStatistics : marketStatistics).shortcut(key);
+      return (statisticsTab === "indicators" ? indicatorStatistics : statisticsTab === "ma-bull" ? maBullStatistics : marketStatistics).shortcut(key);
     } else if (activeView === "comparison") {
       if (key === "r") stockComparison.refresh();
       else if (["PageUp", "PageDown"].includes(key)) stepStock(key === "PageUp" ? -1 : 1);
@@ -6051,6 +6077,28 @@
       await selectStock(key);
       app.querySelector(".stock-view")?.focusTime?.(options.at);
     }, escapeHTML });
+  maBullStatistics = typeof window.createMaBullStatistics === "function" ? window.createMaBullStatistics({
+    root: document.getElementById("ma-bull-statistics"),
+    request: requestData,
+    getScope: currentListScope,
+    getGroups: () => groups,
+    getAdjustment: () => adjustment,
+    openStock: async (key, options = {}) => {
+      if (options.period && Object.hasOwn(PERIODS, options.period)) setTimeframe(options.period);
+      await selectStock(key);
+      if (options.date) app.querySelector(".stock-view")?.focusTime?.(options.date + " 15:00");
+    },
+    onSendComparison: keys => {
+      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => instrumentForKey(k));
+      for (const k of list) comparisonAddedStocks.add(k);
+      showView("comparison"); queuePreferenceSave();
+    },
+    onAddBasket: keys => {
+      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => instrumentForKey(k));
+      if (list.length) researchBasket?.add(list);
+    },
+    escapeHTML
+  }) : null;
   chartMarkers = window.createChartMarkers({ root: document.getElementById("chart-reference-markers"), request: requestData, year: YEAR, esc: escapeHTML,
     getMarkerStyle: kind => kind ? indicators.markerStyleFor(chartSettings, kind) : indicators.sharedMarkerStyle(chartSettings), onMarkerStyle: setMarkerStyle,
     onChange(markers) { referenceMarkers = new Map(markers.map(marker => [marker.date, marker])); app.querySelector(".stock-view")?.syncReferenceMarkers?.(); tradingSystem?.syncReferenceMarkers(); stockComparison?.markersChanged(); } });
@@ -7417,7 +7465,19 @@
     getReferenceMarkers: ({ stock, period }, dates) => referenceMarkersForDates(stock, period, dates),
     onResult: (result, display) => app.querySelector(".stock-view")?.setTradingResult?.(result, display),
     onEditRisk: async () => { if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch { return; } } selectToolTab("primary"); if (narrowLayout) openMobileSidebar("right"); else if (!sidebarVisibility.right) toggleSidebar("right"); tradingSystem.editRisk(); },
-    onLocate: index => app.querySelector(".stock-view")?.focusBar?.(index), onReturnToChart: () => focusChart() });
+    onLocate: index => app.querySelector(".stock-view")?.focusBar?.(index), onReturnToChart: () => focusChart(),
+    getScope: () => ({ stocks: filteredStocks(), codes: filteredStocks().map(s => s.key).filter(k => /^\d{6}$/.test(k)), label: baseScopeLabel() }),
+    getAdjustment: () => adjustment,
+    openStock: openQuoteStock,
+    onSendComparison: keys => {
+      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => instrumentForKey(k));
+      for (const k of list) comparisonAddedStocks.add(k);
+      showView("comparison"); queuePreferenceSave();
+    },
+    onAddBasket: keys => {
+      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => instrumentForKey(k));
+      if (list.length) researchBasket?.add(list);
+    } });
   let preparedScheme = null;
   window.createResearchTools({ root: document.getElementById("research-tools"), year: YEAR,
     capture() {
@@ -7433,8 +7493,9 @@
         comparisonFilter: comparisonFilter.capture(),
         filters: { category, otherCategory, market, listSearch: search.value, listPage: page, favoriteGroup: favoriteStore.active, resonanceGroup: bankResonanceGroup, groups: Object.fromEntries(groupSelections) },
         chart: { ...views.get(stockCacheKey())?.captureState?.(), period: selectedBasePeriod(), cycleEnabled: timeframe === "cycle", cycleBasePeriod, cycleBasis, priceScale, selectedTimes: [...selectionForPeriod(timeframe)], indicators: indicators.normalizeSettings(chartSettings) },
-        referenceMarkers: chartMarkers.getSettings(), dailyThresholds: window.dailyReturnStats.getSettings(), statistics: marketStatistics.captureState(activeView === "statistics" && statisticsTab !== "indicators"),
+        referenceMarkers: chartMarkers.getSettings(), dailyThresholds: window.dailyReturnStats.getSettings(), statistics: marketStatistics.captureState(activeView === "statistics" && statisticsTab !== "indicators" && statisticsTab !== "ma-bull"),
         statisticsTab, indicatorStatistics: indicatorStatistics.captureState(),
+        ...(maBullStatistics ? { maBullStatistics: maBullStatistics.captureState() } : {}),
         statisticsMarkers: chartStatisticsMarkers.getSettings(),
         stockEventMarkers: stockEventMarkers.getSettings(), customTimeMarkers: customTimeMarkers.getSettings(),
         ...(activeView === "trading" ? { trading: tradingSystem.capture() } : {}) };
@@ -7490,10 +7551,11 @@
       if (value.referenceMarkers !== undefined) chartMarkers.validateSettings(value.referenceMarkers);
       if (value.chart.indicators !== undefined) indicators.normalizeSettings(value.chart.indicators);
       if (value.indicatorStatistics !== undefined) indicatorStatistics.validateState(value.indicatorStatistics);
+      if (value.maBullStatistics !== undefined && maBullStatistics) maBullStatistics.validateState(value.maBullStatistics);
       if (value.statisticsMarkers !== undefined) chartStatisticsMarkers.validateSettings(value.statisticsMarkers);
       if (value.stockEventMarkers !== undefined) stockEventMarkers.validateSettings(value.stockEventMarkers);
       if (value.customTimeMarkers !== undefined) customTimeMarkers.validateSettings(value.customTimeMarkers);
-      if (value.statisticsTab !== undefined && !["slots", "indicators", "segments"].includes(value.statisticsTab)) throw new Error("方案统计页签无效。");
+      if (value.statisticsTab !== undefined && !["slots", "indicators", "segments", "ma-bull"].includes(value.statisticsTab)) throw new Error("方案统计页签无效。");
       if (value.trading !== undefined) tradingSystem.validate(value.trading);
       if (value.chart.dailyComparison && ["a", "b"].some(key => typeof value.chart.dailyComparison[key] !== "string")) throw new Error("方案每日对比区间无效。");
       await marketStatistics.validateState(value.statistics);
@@ -7544,6 +7606,7 @@
       await marketStatistics.restoreState(value.statistics);
       statisticsTab = value.statisticsTab || "slots";
       if (value.indicatorStatistics !== undefined) indicatorStatistics.restoreState(value.indicatorStatistics);
+      if (value.maBullStatistics !== undefined && maBullStatistics) maBullStatistics.restoreState(value.maBullStatistics);
       if (value.statisticsMarkers !== undefined) chartStatisticsMarkers.restoreSettings(value.statisticsMarkers);
       if (value.stockEventMarkers !== undefined) stockEventMarkers.restoreSettings(value.stockEventMarkers);
       if (value.customTimeMarkers !== undefined) customTimeMarkers.restoreSettings(value.customTimeMarkers);
@@ -7595,8 +7658,9 @@
       if (list.length) researchBasket?.add(list);
     },
     onAddFavorites: keys => {
-      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => /^\d{6}$/.test(k) && instrumentForKey(k));
-      if (list.length) { favoriteStore.add(list); favoritesChanged(); loadStatus.textContent = `已将 ${list.length} 只股票加入${favoriteStore.current.name}`; }
+      const allowed = new Set(favoriteInstruments().map(stock => stock.key));
+      const list = (Array.isArray(keys) ? keys : [keys]).filter(k => allowed.has(k));
+      if (list.length) { favoriteStore.add(list); favoritesChanged(); loadStatus.textContent = `已将 ${list.length} 项标的加入${favoriteStore.current.name}`; }
     },
     saved: savedQuoteState, escapeHTML });
   window.addEventListener("pagehide", savePagePreferences);

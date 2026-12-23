@@ -55,10 +55,11 @@ def is_st_name(value):
 
 
 def valid_day_factor_payload(day, payload):
-    if not isinstance(payload, dict) or payload.get("source") != "Tushare" or payload.get("date") != day:
+    if (not isinstance(payload, dict) or payload.get("source") != "Tushare"
+            or payload.get("date") != day or not isinstance(payload.get("fetchedAt"), str)):
         return False
     values = payload.get("factors")
-    return isinstance(values, dict) and all(
+    return isinstance(values, dict) and bool(values) and all(
         isinstance(code, str) and FACTOR_CODE_PATTERN.fullmatch(code)
         and type(value) in (int, float) and math.isfinite(value) and value > 0
         for code, value in values.items())
@@ -698,8 +699,9 @@ class BankResonance:
                                 "returnPct": float(pct_ratio),
                                 "returnRatio": [str(pct_ratio.numerator), str(pct_ratio.denominator)],
                                 "reason": None})
+            daily_coverage = index["coverage"][-history_days:] if history_days else index["coverage"]
             return {"id": key, "key": key, "name": name, "code": None,
-                    "category": "自定义", "synthetic": True, "rows": returns, "coverage": coverage,
+                    "category": "自定义", "synthetic": True, "rows": returns, "coverage": daily_coverage,
                     "meta": {**meta, "validDays": sum(row["returnPct"] is not None for row in returns)}}
         rows = [{"date": row[0], "open": row[2], "high": row[3], "low": row[4],
                  "close": row[5], "volume": row[6], "amount": row[7]} for row in bars]

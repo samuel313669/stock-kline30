@@ -4,22 +4,31 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import socket
+import sys
 import time
 import uuid
+
+_BACKEND_DIR = str(Path(__file__).resolve().parent)
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
+
 from runtime_support import configure_logging, request_context
 from csv_exports import export_csv
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from paths import FRONTEND_DIR
-from market_data import DataError, MarketData, ROOT, now
+from paths import CACHE_DIR, FRONTEND_DIR
+from market_data import DataError, MarketData, now
 from market_stats import MarketStats, StatsNotReady
 from board_indices import BoardIndices
 from period_stats import PeriodStats
 from period_metrics import difference, INDEX_FIELDS
 from segment_search import SegmentSearch
 from strategy_context import load_strategy_context
+from strategy_signals import StrategySignals
+from ma_bull_stats import MaBullStats
 from indicator_stats import IndicatorStats
 from stock_comparison import StockComparison
 from stock_events import StockEvents
@@ -50,9 +59,11 @@ STATIC = {"/exports.js": ("exports.js", "text/javascript"),
           "/comparison-filter.js": ("comparison-filter.js", "text/javascript"),
           "/indicator-stats-core.js": ("indicator-stats-core.js", "text/javascript"),
           "/indicator-statistics.js": ("indicator-statistics.js", "text/javascript"),
+          "/ma-bull-stats.js": ("ma-bull-stats.js", "text/javascript"),
           "/chart-statistics-markers.js": ("chart-statistics-markers.js", "text/javascript"),
           "/trading-engine.js": ("trading-engine.js", "text/javascript"),
           "/trading-chart-review.js": ("trading-chart-review.js", "text/javascript"),
+          "/strategy-signals.js": ("strategy-signals.js", "text/javascript"),
           "/trading-system.js": ("trading-system.js", "text/javascript"),
           "/trading-worker.js": ("trading-worker.js", "text/javascript"),
           "/research-tools.js": ("research-tools.js", "text/javascript"),
@@ -84,6 +95,8 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                           provider=provider, bank_resonance=getattr(indicators, "bank_resonance", None))
     if hasattr(indicators, "boards"):
         indicators.boards = boards
+    if hasattr(indicators, "comparison_stats"):
+        indicators.comparison_stats.manager.boards = boards
     factor_path = getattr(indicators, "path", None)
     quotes = Quotes(provider, boards, factor_path=factor_path if isinstance(factor_path, (str, os.PathLike)) else None,
                     clock=statistics.clock)
@@ -91,7 +104,9 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
     search = SegmentSearch(boards, statistics)
     stock_comparison = StockComparison(provider, clock=statistics.clock, boards=boards)
     stock_events = stock_events or StockEvents(provider, clock=statistics.clock)
-    logger = configure_logging(ROOT / ".cache")
+    strategy_signals = StrategySignals(provider, quotes, clock=statistics.clock)
+    ma_bull_stats = MaBullStats(provider, quotes, clock=statistics.clock)
+    logger = configure_logging(CACHE_DIR)
     def cycle_request(key, query, adjustment):
         if int(query.get("year", [str(statistics.clock().year)])[0]) != statistics.clock().year:
             raise DataError("涨跌段仅提供当前已加载行情，请选择今年。")
@@ -226,6 +241,20 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                     self.json(200, stock_comparison.filter_metrics(payload))
                 elif path == "/api/stock-events/jobs":
                     self.json(202, stock_events.start(payload))
+                elif path == "/api/strategy-signals/jobs":
+                    self.json(202, strategy_signals.start(payload))
+                elif path.startswith("/api/strategy-signals/jobs/") and path.endswith("/cancel"):
+                    self.json(200, strategy_signals.cancel(path.removeprefix("/api/strategy-signals/jobs/").removesuffix("/cancel")))
+                elif path == "/api/ma-bull-stats/jobs":
+                    self.json(202, ma_bull_stats.start(payload))
+                elif path.startswith("/api/ma-bull-stats/jobs/") and path.endswith("/cancel"):
+                    self.json(200, ma_bull_stats.cancel(path.removeprefix("/api/ma-bull-stats/jobs/").removesuffix("/cancel")))
+                elif path == "/api/ma-bull-stats/query":
+                    self.json(200, ma_bull_stats.query(payload))
+                elif path == "/api/ma-bull-stats/stocks":
+                    self.json(200, ma_bull_stats.stocks(payload))
+                elif path == "/api/ma-bull-stats/export":
+                    self.send_body(200, ma_bull_stats.export_csv(payload), "text/csv")
                 elif path.startswith("/api/stock-events/") and path.endswith("/override"):
                     self.json(200, stock_events.override(path.removeprefix("/api/stock-events/").removesuffix("/override"), payload))
                 elif path == "/api/board-indices/markers":
@@ -320,8 +349,30 @@ def make_handler(provider, statistics=None, periods=None, indicators=None, stock
                         self.json(200, quote_analysis.status(identity))
                 elif parsed.path.startswith("/api/stock-events/jobs/"):
                     self.json(200, stock_events.status(parsed.path.removeprefix("/api/stock-events/jobs/")))
+                elif parsed.path.startswith("/api/strategy-signals/jobs/"):
+                    identity = parsed.path.removeprefix("/api/strategy-signals/jobs/")
+                    query = parse_qs(parsed.query)
+                    if identity.endswith("/events"):
+                        self.json(200, strategy_signals.events(
+                            identity.removesuffix("/events"),
+                            date=query.get("date", [None])[0],
+                            search=query.get("search", [""])[0],
+                            offset=int(query.get("offset", ["0"])[0]),
+                            limit=int(query.get("limit", ["200"])[0]),
+                        ))
+                    elif identity.endswith("/export"):
+                        body = strategy_signals.export_csv(
+                            identity.removesuffix("/export"),
+                            kind=query.get("kind", ["timeline"])[0],
+                            date=query.get("date", [None])[0],
+                        )
+                        self.send_body(200, body, "text/csv")
+                    else:
+                        self.json(200, strategy_signals.status(identity))
                 elif parsed.path.startswith("/api/indicator-stats/jobs/"):
                     self.json(200, indicators.status(parsed.path.removeprefix("/api/indicator-stats/jobs/")))
+                elif parsed.path.startswith("/api/ma-bull-stats/jobs/"):
+                    self.json(200, ma_bull_stats.status(parsed.path.removeprefix("/api/ma-bull-stats/jobs/")))
                 elif parsed.path.startswith("/api/market-stats/jobs/"):
                     self.json(200, statistics.status(parsed.path.removeprefix("/api/market-stats/jobs/")))
                 elif parsed.path.startswith("/api/period-stats/jobs/"):

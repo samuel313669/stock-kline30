@@ -33,7 +33,7 @@ window.KlineDataStatus = (() => {
     else if (path === "/api/market-stats/segments" && data.board) records.set("board:" + data.board.id, { dataEnd: data.boardDataEnd, status: "complete", ...data.dataMeta });
     render();
   }
-  return { observe, setContext(value) { if ("stock" in value && value.stock !== context.stock && !("notice" in value)) context.notice = ""; Object.assign(context, value); render(); }, fail(path, error) {
+  return { observe, setContext(value) { if (!("notice" in value) && (("stock" in value) || ("view" in value && value.view !== context.view))) context.notice = ""; Object.assign(context, value); render(); }, fail(path, error) {
     if (error.cancelled) return;
     const stock = path.match(/^\/api\/(?:stocks|industry-indices|board-indices)\/([0-9]{6}|index-(?:sh|sz|bj)-[0-9]{6}|index-industry-(?:equal|median)-[XT][0-9]+|index-custom-equal-bank-(?:resonance|opposite|remainder))(\/(daily-returns|chip-costs))?(?:\?|$)/);
     const key = stock ? (stock[3] === "chip-costs" ? "chips:" : stock[3] === "daily-returns" ? "daily:" : "minute:") + stock[1] : path === "/api/market-stats/query" ? "market" : path === "/api/period-stats/query" ? "period" : null;

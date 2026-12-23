@@ -51,7 +51,7 @@ class OptimizationTests(unittest.TestCase):
     def test_heavy_query_leaves_status_free_and_refresh_rejects_old_result(self):
         job = self.fixture.build()
         entered, release = threading.Event(), threading.Event()
-        original = self.manager._connect
+        original = self.manager._read_connect
         class Connection:
             def __init__(self, wrapped): self.wrapped = wrapped
             def __getattr__(self, name): return getattr(self.wrapped, name)
@@ -63,7 +63,7 @@ class OptimizationTests(unittest.TestCase):
                     if not release.wait(5): raise RuntimeError("query gate timed out")
                 return self.wrapped.execute(sql, *args)
             def close(self): self.wrapped.close()
-        with patch.object(self.manager, "_connect", side_effect=lambda: Connection(original())):
+        with patch.object(self.manager, "_read_connect", side_effect=lambda: Connection(original())):
             with ThreadPoolExecutor(2) as pool:
                 old = pool.submit(self.manager.query, {})
                 try:
@@ -80,18 +80,19 @@ class OptimizationTests(unittest.TestCase):
     def test_equal_aggregate_requests_share_one_database_read(self):
         self.fixture.build()
         entered, waiting, release = threading.Event(), threading.Event(), threading.Event()
-        original, reads = self.manager._connect, []
+        original, reads = self.manager._read_connect, []
         class SharedFuture(Future):
             def result(self, *args, **kwargs): waiting.set(); return super().result(*args, **kwargs)
         class Connection:
             def __init__(self, wrapped): self.wrapped = wrapped
+            def __getattr__(self, name): return getattr(self.wrapped, name)
             def execute(self, sql, *args):
                 if "SELECT key, slot, COUNT(*)" in sql:
                     reads.append(sql); entered.set()
                     if not release.wait(5): raise RuntimeError("query gate timed out")
                 return self.wrapped.execute(sql, *args)
             def close(self): self.wrapped.close()
-        with patch("market_stats.Future", SharedFuture), patch.object(self.manager, "_connect", side_effect=lambda: Connection(original())):
+        with patch("market_stats.Future", SharedFuture), patch.object(self.manager, "_read_connect", side_effect=lambda: Connection(original())):
             with ThreadPoolExecutor(2) as pool:
                 first = pool.submit(self.manager.query, {})
                 self.assertTrue(entered.wait(2))
@@ -203,12 +204,17 @@ class PeriodOptimizationTests(unittest.TestCase):
         spans = [{"start": fx.days[0], "end": fx.days[-1]}, {"start": fx.days[1], "end": fx.days[-1]},
                  {"start": fx.days[-1], "end": fx.days[-1]}]
         statements = []
-        connect = fx.manager._connect
-        def traced():
-            db = connect(); db.set_trace_callback(statements.append); return db
-        with patch.object(fx.manager, "_connect", side_effect=traced):
+        connect = fx.manager._read_connect
+        class TracingConnection:
+            def __init__(self, wrapped): self.wrapped = wrapped
+            def __getattr__(self, name): return getattr(self.wrapped, name)
+            def execute(self, sql, *args):
+                statements.append(sql)
+                return self.wrapped.execute(sql, *args)
+            def close(self): self.wrapped.close()
+        with patch.object(fx.manager, "_read_connect", side_effect=lambda: TracingConnection(connect())):
             batch = fx.manager.query({"ranges": spans, "codes": ["000001", "000002"]})
-        self.assertEqual(sum("SELECT d.*,f.value AS factor" in sql for sql in statements), 1)
+        self.assertEqual(sum("FROM daily" in sql for sql in statements), 1)
         for span, row in zip(spans, batch["periods"]):
             fx.manager.cache.clear()
             single = fx.manager.query({**span, "codes": ["000001", "000002"]})

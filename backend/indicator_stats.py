@@ -27,8 +27,9 @@ from csv_exports import csv_bytes
 from factor_sync import cached_day_factors, day_cache_signature, fetch_day_factors
 from factor_cache import import_factor_files
 from factor_policy import next_update, updated_today, updates_allowed
-from market_data import CHART_PERIODS, DataError, ROOT, TZ, adjust_bars, now, read_minute_bars
+from market_data import CHART_PERIODS, DataError, TZ, adjust_bars, now, read_minute_bars
 from market_stats import StatsNotReady, stock_scope
+from paths import BACKEND_DIR, CACHE_DIR, FRONTEND_DIR, WORKERS_DIR
 from runtime_support import NetworkGate, file_fingerprints, redact
 from search_utils import matches_stock, normalize_search, without_search_pinyin
 
@@ -68,7 +69,7 @@ class Cancelled(Exception):
 class IndicatorStats:
     def __init__(self, provider, cache_path=None, clock=now, node_path=None, factor_fetcher=None):
         self.provider, self.clock = provider, clock
-        self.path = Path(cache_path) if cache_path else ROOT / ".cache/indicator-stats.sqlite"
+        self.path = Path(cache_path) if cache_path else CACHE_DIR / "indicator-stats.sqlite"
         self.node_path = node_path
         self.factor_fetcher = factor_fetcher
         self.network_gate = getattr(provider, "network_gate", None) or NetworkGate()
@@ -86,12 +87,11 @@ class IndicatorStats:
         self.list_breadth = ListBreadth(self)
         from industry_indices import IndustryIndices
         self.industry_indices = IndustryIndices(self)
-        from comparison_stats import ComparisonStats
-        self.comparison_stats = ComparisonStats(self)
         from bank_resonance import BankResonance
         self.bank_resonance = BankResonance(self)
+        from comparison_stats import ComparisonStats
+        self.comparison_stats = ComparisonStats(self)
         self.boards = None
-        from paths import BACKEND_DIR, FRONTEND_DIR
         self.formula_version = digest([
             ("indicator-stats-core.js", (FRONTEND_DIR / "indicator-stats-core.js").read_text(encoding="utf-8")),
             ("chart-indicators.js", (FRONTEND_DIR / "chart-indicators.js").read_text(encoding="utf-8")),
@@ -226,7 +226,6 @@ class IndicatorStats:
             raise DataError("指标统计需要Node.js，请安装Node.js并重新启动行情服务。")
         environment = {key: value for key, value in os.environ.items() if key.upper() not in ("TUSHARE_TOKEN", "TS_TOKEN")}
         try:
-            from paths import WORKERS_DIR
             return subprocess.Popen([executable, str(WORKERS_DIR / "indicator-stats-worker.cjs")], stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", text=True,
                                     env=environment, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -484,7 +483,8 @@ class IndicatorStats:
         reader_date = (clock.date() - dt.timedelta(days=clock.hour < 15)).isoformat() if daily else None
         effective_cutoff = ((at.date() - dt.timedelta(days=at.hour < 15)).isoformat() if daily
                             else at.strftime("%Y-%m-%d %H:%M"))
-        input_id = digest([str(self.provider.home.resolve()), stock["key"], period, "cycle-3840" if config["period"] == "cycle" else "2"])
+        cycle_tag = "cycle-3840-all" if config["period"] == "cycle" and period in ("week", "month") else "cycle-3840"
+        input_id = digest([str(self.provider.home.resolve()), stock["key"], period, cycle_tag if config["period"] == "cycle" else "2"])
         input_signature = digest([fingerprint, clock.year, reader_date, config["at"] is None,
                                   [clock.date().isoformat(), clock.hour < 15] if daily and config["at"] is None else None])
         old_input = db.execute("""SELECT input.source, raw.payload, input.meta FROM raw_inputs AS input
@@ -593,11 +593,18 @@ class IndicatorStats:
                                                           **({"refresh": True} if config.get("refresh") else {}))
                     if any(date not in factors for date in dates):
                         raise DataError("本地复权因子缓存未覆盖全部统计日期，请先运行 03-refresh-factors.bat 刷新。")
-                    fetched = str(meta.get("factorFetchedAt") or "") if meta.get("factorWarning") else stamp
-                    with db:
-                        db.execute("DELETE FROM factor_imports")
-                        db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)",
-                                       [(stocks[key]["code"], date, factors[date], fetched) for date in dates])
+                    if not meta.get("factorCache"):
+                        with db:
+                            db.execute("DELETE FROM factor_imports")
+                            db.executemany("INSERT OR REPLACE INTO factors VALUES (?,?,?,?)",
+                                           [(stocks[key]["code"], date, factors[date], stamp) for date in dates])
+                    elif meta.get("factorFetchedAt"):
+                        fetched = str(meta.get("factorFetchedAt") or "")
+                        with db:
+                            db.executemany("""INSERT INTO factors VALUES (?,?,?,?)
+                                ON CONFLICT(code, date) DO UPDATE SET value=excluded.value, fetched=excluded.fetched
+                                WHERE excluded.fetched > factors.fetched""",
+                                           [(stocks[key]["code"], date, factors[date], fetched) for date in dates])
                     if meta.get("factorWarning"):
                         warnings.append(meta["factorWarning"])
                 except DataError as exc:

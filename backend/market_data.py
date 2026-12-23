@@ -16,7 +16,7 @@ import numpy as np
 from runtime_support import NetworkGate, redact, write_json_cache
 from search_utils import pinyin_search_keys, pinyin_search_sources
 from factor_policy import CACHE_ONLY_ERROR, local_time, updated_today, updates_allowed
-from paths import ROOT
+from paths import CACHE_DIR, ROOT
 
 TZ = dt.timezone(dt.timedelta(hours=8))
 EXCHANGES = {"sh": "上海", "sz": "深圳", "bj": "北京"}
@@ -173,7 +173,7 @@ class MarketData:
     def __init__(self, home=None, cache_dir=None, *, allow_factor_network=True):
         from chip_costs import ChipCosts
         self.home = Path(home) if home else find_tdx_home()
-        self.cache_dir = Path(cache_dir) if cache_dir else ROOT / ".cache" / "factors"
+        self.cache_dir = Path(cache_dir) if cache_dir else CACHE_DIR / "factors"
         self.allow_factor_network = bool(allow_factor_network)
         self.chip_store = ChipCosts(self)
         self._catalog = None
@@ -312,6 +312,7 @@ class MarketData:
                                          "factorCacheFingerprint": factor_cache_fingerprint(cache_file)}
                     raise DataError(warning)
             payload = {key: cached[key] for key in ("fetchedAt", "fetchedDate", "attemptedAt", "factorWarning",
+                "baseFetchedAt", "dateFetchedAt",
                 "backfillFetchedAt", "backfillFailedAt", "backfillError") if key in cached}
             for key in ("factorWarning", "backfillError"):
                 if key in payload:
@@ -367,7 +368,7 @@ class MarketData:
                     factors = {**factors, **added_days}
                     stamp = local_time(as_of or now()).isoformat(timespec="seconds")
                     if backfill and prior_factors:
-                        if "baseFetchedAt" not in payload and isinstance(cached.get("fetchedAt"), str):
+                        if not isinstance(payload.get("baseFetchedAt"), str) and isinstance(cached.get("fetchedAt"), str):
                             payload["baseFetchedAt"] = cached.get("eveningFetchedAt") or cached["fetchedAt"]
                         date_stamps = dict(payload.get("dateFetchedAt")) if isinstance(payload.get("dateFetchedAt"), dict) else {}
                         for day in added_days:

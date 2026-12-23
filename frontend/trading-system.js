@@ -6,7 +6,7 @@
   const esc = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fmt = (value, suffix = "") => Number.isFinite(value) ? value.toLocaleString("zh-CN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }) + suffix : "—";
   const direction = value => value > 0 ? "up" : value < 0 ? "down" : "flat";
-  function createTradingSystem({ settingsRoot, resultsRoot, getChartPanel, getChartSettings, getReferenceMarkers = () => [], getChartWindow = () => null, onChartWindowChange, onResult, onLocate, onReturnToChart, onEditRisk, onMarkerStyle = () => {}, request, apiBase = "" }) {
+  function createTradingSystem({ settingsRoot, resultsRoot, getChartPanel, getChartSettings, getReferenceMarkers = () => [], getChartWindow = () => null, onChartWindowChange, onResult, onLocate, onReturnToChart, onEditRisk, onMarkerStyle = () => {}, request, apiBase = "", getScope, getAdjustment, openStock, onSendComparison, onAddBasket }) {
     const getMarkerStyle = kind => kind ? window.KlineIndicators.markerStyleFor(getChartSettings(), kind) : window.KlineIndicators.sharedMarkerStyle(getChartSettings());
     const shapeMarkup = (shape, style, attributes = "", labels = []) => `<${shape.tag} data-event-style="${style}" ${attributes} ${Object.entries(shape.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}/>`
       + labels.filter(Boolean).map(label => `<${label.tag} ${Object.entries(label.attrs).map(([key, value]) => `${key}="${esc(value)}"`).join(" ")}>${esc(label.text)}</${label.tag}>`).join("");
@@ -112,14 +112,19 @@
     const jumps = document.createElement("div"); jumps.className = "trading-result-links";
     jumps.innerHTML = '<button type="button" class="text-button" data-trading-jump="results">回测结果</button><button type="button" class="text-button" data-trading-jump="comparison">策略对比</button><button type="button" class="text-button" data-trading-jump="trades">交易记录</button>';
     editor.replaceChildren(choose, datesAndCapital, rules, risk, costs, parametersGroup, actions, searchControls, status, jumps);
-    resultsRoot.innerHTML = `<div class="trading-lab-tabs" role="navigation" aria-label="策略实验结果导航"><button type="button" class="btn" data-trading-lab-jump="search">全策略排行</button><button type="button" class="btn" data-trading-lab-jump="comparison">多策略资金对比</button><button type="button" class="btn is-active" data-trading-lab-jump="results">当前策略与逐笔</button></div>
+    resultsRoot.innerHTML = `<div class="trading-lab-tabs" role="navigation" aria-label="策略实验结果导航"><button type="button" class="btn" data-trading-lab-jump="search">全策略排行</button><button type="button" class="btn" data-trading-lab-jump="comparison">多策略资金对比</button><button type="button" class="btn is-active" data-trading-lab-jump="results">当前策略与逐笔</button><button type="button" class="btn" data-trading-lab-jump="signal-timeline">信号时间线与T+1~T+10</button></div>
       <details class="panel trading-search-results" aria-label="策略比较结果" hidden><summary class="section-heading"><h3 class="trading-search-title">最优策略候选</h3><span class="badge trading-ranking-badge">按训练段排序</span></summary><div class="trading-result-body"><p class="trading-search-note section-note" role="status" aria-live="polite"></p><div class="trading-search-data"></div></div></details>
       <section class="panel trading-comparison" aria-label="多策略回测对比" hidden><div class="section-heading"><h3>多策略对比</h3><div class="trading-result-actions"><button class="btn trading-comparison-export" type="button">导出对比</button><button class="text-button trading-comparison-clear" type="button">清空</button></div></div><div class="trading-result-body"><p class="trading-comparison-note section-note" role="status" aria-live="polite"></p><div class="trading-comparison-data"></div></div></section>
-      <section class="panel trading-results" aria-label="交易回测结果"><div class="section-heading"><h3>回测结果</h3><div class="trading-result-actions"><button class="btn trading-add-comparison" type="button" disabled>加入对比</button><button class="btn trading-export" type="button" disabled>导出CSV</button></div></div><div class="trading-result-body"><p class="trading-result-note section-note" role="status">选择模板或已保存策略即自动回测，也可点击“运行回测”重算。</p><div class="trading-result-data" hidden></div></div></section>`;
+      <section class="panel trading-results" aria-label="交易回测结果"><div class="section-heading"><h3>回测结果</h3><div class="trading-result-actions"><button class="btn trading-add-comparison" type="button" disabled>加入对比</button><button class="btn trading-export" type="button" disabled>导出CSV</button></div></div><div class="trading-result-body"><p class="trading-result-note section-note" role="status">选择模板或已保存策略即自动回测，也可点击“运行回测”重算。</p><div class="trading-result-data" hidden></div></div></section>
+      <section class="panel trading-signal-timeline" aria-label="策略信号时间线与T+1至T+10统计"></section>`;
     const dataRoot = resultsRoot.querySelector(".trading-result-data"), resultNote = resultsRoot.querySelector(".trading-result-note"), exportButton = resultsRoot.querySelector(".trading-export");
     const note = message => { $("status").textContent = message; };
     const searchPanel = resultsRoot.querySelector(".trading-search-results"), searchNote = resultsRoot.querySelector(".trading-search-note"), searchData = resultsRoot.querySelector(".trading-search-data");
     const comparisonPanel = resultsRoot.querySelector(".trading-comparison"), comparisonData = resultsRoot.querySelector(".trading-comparison-data"), comparisonNote = resultsRoot.querySelector(".trading-comparison-note"), addComparisonButton = resultsRoot.querySelector(".trading-add-comparison");
+    const signalTimelinePanel = resultsRoot.querySelector(".trading-signal-timeline");
+    const strategySignals = typeof window.createStrategySignals === "function" ? window.createStrategySignals({
+      root: signalTimelinePanel, request: requestReference, getScope, getAdjustment, openStock, onSendComparison, onAddBasket, escapeHTML: esc
+    }) : null;
     chartReview = window.createTradingChartReview({ getChartPanel, settingsRoot, getWindow: getChartWindow,
       getBars: () => context?.stock.bars || [],
       getMarkerStyle, onMarkerStyle, onEditRisk,
@@ -135,7 +140,7 @@
       if (!btn) return;
       for (const tab of resultsRoot.querySelectorAll("[data-trading-lab-jump]")) tab.classList.toggle("is-active", tab === btn);
       const kind = btn.dataset.tradingLabJump;
-      const target = kind === "search" ? searchPanel : kind === "comparison" ? comparisonPanel : dataRoot.closest(".trading-results");
+      const target = kind === "search" ? searchPanel : kind === "comparison" ? comparisonPanel : kind === "signal-timeline" ? signalTimelinePanel : dataRoot.closest(".trading-results");
       if (kind === "search" && !searchPanel.hidden) searchPanel.open = true;
       if (target && !target.hidden) target.scrollIntoView?.({ behavior: "smooth", block: "start" });
     });
@@ -863,6 +868,21 @@
     });
     comparisonPanel.querySelector(".trading-comparison-clear").addEventListener("click", () => { clearComparison(); note("策略对比已清空。"); });
     document.addEventListener("fullscreenchange", renderComparisonCurve);
+    function renderSignalWindowStats(stats) {
+      if (!stats || !stats.totalSignals) return '<p class="section-note">本次回测没有买入信号，无法统计近10日与 T+1～T+10 涨跌。</p>';
+      const horizons = Array.from({ length: 10 }, (_, i) => String(i + 1));
+      const fmtCell = entry => !entry ? '<td class="flat">—</td>'
+        : entry.status === "pending" ? '<td class="sig-pending">未到期</td>'
+          : entry.status !== "valid" || !Number.isFinite(entry.returnPct) ? '<td class="is-missing">—</td>'
+            : `<td class="${direction(entry.returnPct)}">${esc((entry.returnPct > 0 ? "+" : "") + entry.returnPct.toFixed(2) + "%")}</td>`;
+      const summaryRows = [["近10日 (T-10→T)", stats.summary?.recent10], ...horizons.map(k => [`T+${k}`, stats.summary?.forward?.[k]])];
+      return `<div class="table-scroll" tabindex="0"><table class="sig-matrix-table"><thead><tr><th>统计窗口</th><th>有效样本</th><th>未到期 / 缺失</th><th>涨 / 跌 / 平</th><th>上涨占比</th><th>平均涨跌</th><th>中位涨跌</th></tr></thead><tbody>${summaryRows.map(([label, row]) => {
+        const s = row || { valid: 0, pending: 0, missing: 0, up: 0, down: 0, flat: 0, upRate: null, mean: null, median: null };
+        return `<tr><td><strong>${esc(label)}</strong></td><td class="mono">${s.valid}</td><td class="mono">${s.pending} / ${s.missing}</td><td class="mono"><span class="up">${s.up}</span> / <span class="down">${s.down}</span> / ${s.flat}</td><td class="mono">${Number.isFinite(s.upRate) ? s.upRate.toFixed(1) + "%" : "—"}</td><td class="mono ${direction(s.mean)}">${fmt(s.mean, "%")}</td><td class="mono ${direction(s.median)}">${fmt(s.median, "%")}</td></tr>`;
+      }).join("")}</tbody></table></div>
+      <div class="trading-curve-heading"><h4>逐次买入信号涨跌明细 · 共 ${stats.totalSignals} 次</h4><span>点击信号日期定位K线</span></div>
+      <div class="table-scroll" tabindex="0"><table class="sig-events-table"><thead><tr><th>信号日期</th><th>收盘价</th><th>近10日</th>${horizons.map(k => `<th>T+${k}</th>`).join("")}</tr></thead><tbody>${stats.rows.map(row => `<tr><td><button class="text-button" type="button" data-trading-index="${row.index}">${esc(row.date)} ${esc(row.time)}</button></td><td class="mono">${fmt(row.close)}</td>${fmtCell(row.recent10)}${horizons.map(k => fmtCell(row.forward?.[k])).join("")}</tr>`).join("")}</tbody></table></div>`;
+    }
     function renderResult() {
       if (!result) return;
       dataRoot.hidden = false; exportButton.disabled = false;
@@ -878,8 +898,9 @@
         ["期末仓位", fmt(s.position, "%"), "flat", `浮动盈亏 ${fmt(s.floatingProfit, "元")}`]
       ];
       dataRoot.innerHTML = `<div class="trading-kpi-grid" aria-label="策略核心绩效">${kpiCards.map(([title, val, cls, sub]) => `<div class="trading-kpi-card"><span>${title}</span><strong class="mono ${cls}">${val}</strong><small>${sub}</small></div>`).join("")}</div>
-        ${riskEffectDetails(result.riskEffect, result.strategy, true, true)}<div class="trading-detail-tabs" role="tablist" aria-label="策略结果详情"><button class="btn" role="tab" type="button" data-trading-detail="trades" aria-selected="true" tabindex="0">交易记录</button><button class="btn" role="tab" type="button" data-trading-detail="curve" aria-selected="false" tabindex="-1">收益曲线</button><button class="btn" role="tab" type="button" data-trading-detail="summary" aria-selected="false" tabindex="-1">完整统计</button><button class="text-button" type="button" data-trading-detail-comparison ${comparisonRows.length ? "" : "disabled"}>查看多策略对比</button></div>
+        ${riskEffectDetails(result.riskEffect, result.strategy, true, true)}<div class="trading-detail-tabs" role="tablist" aria-label="策略结果详情"><button class="btn" role="tab" type="button" data-trading-detail="trades" aria-selected="true" tabindex="0">交易记录</button><button class="btn" role="tab" type="button" data-trading-detail="curve" aria-selected="false" tabindex="-1">收益曲线</button><button class="btn" role="tab" type="button" data-trading-detail="summary" aria-selected="false" tabindex="-1">完整统计</button><button class="btn" role="tab" type="button" data-trading-detail="signal-returns" aria-selected="false" tabindex="-1">信号涨跌 (近10日/T+1~10)</button><button class="text-button" type="button" data-trading-detail-comparison ${comparisonRows.length ? "" : "disabled"}>查看多策略对比</button></div>
         <section data-trading-detail-panel="summary" role="tabpanel" aria-label="完整统计" hidden><div class="trading-metrics">${metrics.map(([name, value, sign]) => `<div><span>${name}</span><strong class="${direction(sign)}">${value}</strong></div>`).join("")}</div><p class="section-note">持有基准在区间首根开盘满仓买入，计入本次费率和滑点，期末按收盘价计值；超额收益为策略收益减基准收益，单位为百分点。</p></section>
+        <section data-trading-detail-panel="signal-returns" role="tabpanel" aria-label="信号涨跌统计" hidden>${renderSignalWindowStats(result.signalWindowStats)}</section>
         <section data-trading-detail-panel="curve" role="tabpanel" aria-label="收益曲线" hidden><div class="trading-curve-heading"><h4>资金曲线</h4><span class="trading-curve-key">白：策略 · 黄：同期满仓持有</span></div><svg class="trading-equity" viewBox="0 0 900 200" role="img" aria-label="策略与同期持有资金曲线"></svg>
         <p class="section-note">期末权益 ${fmt(s.equity)}元；未平仓按末根收盘计价。收盘判断、次根开盘执行，不强制期末卖出；未平仓不计胜率。</p>
         </section><section data-trading-detail-panel="trades" role="tabpanel" aria-label="交易记录"><div class="trading-curve-heading"><h4>交易记录</h4><span>点击买卖日期定位K线</span></div><div class="table-scroll"><table class="trading-trades"><thead><tr><th>买入</th><th>卖出 / 状态</th><th>入场价</th><th>出场价</th><th>净盈亏 / 元</th><th>收益</th><th>持有 / 根</th><th>退出原因</th></tr></thead><tbody></tbody></table></div><div class="trading-pagination"><button class="btn trading-result-prev" type="button">上一页</button><span class="trading-result-page"></span><button class="btn trading-result-next" type="button">下一页</button></div>
@@ -976,8 +997,8 @@
     return {
       activate(value, { runAll = false } = {}) {
         active = value; resultsRoot.hidden = !value; settingsRoot.hidden = !value; parameterEditor.render(); chartReview.setActive(value); onResult(value ? result : null, chartReview.getDisplay());
-        if (!value) pendingBatchRun = false;
-        else if (runAll) requestBatchRun();
+        if (!value) { pendingBatchRun = false; strategySignals?.deactivate(); }
+        else { strategySignals?.syncAdjustment?.(); if (runAll) requestBatchRun(); }
       },
       setContext(value, { runAll = false } = {}) {
         marketLoading = false;
@@ -1019,7 +1040,7 @@
       syncDateWindow() { chartReview.syncWindow(); if (comparisonRows.length) renderComparisonCurve(); },
       syncReferenceMarkers() { if (comparisonRows.length) renderComparisonCurve(); },
       syncMarkerStyle() { chartReview.syncMarkerStyle(); if (comparisonRows.length) renderComparisonCurve(); },
-      dispose() { cancel(false); chartReview.dispose(); endComparisonDrag(); cancelAnimationFrame(comparisonFrame); document.removeEventListener("fullscreenchange", renderComparisonCurve); curveObserver?.disconnect(); }
+      dispose() { cancel(false); strategySignals?.deactivate(); chartReview.dispose(); endComparisonDrag(); cancelAnimationFrame(comparisonFrame); document.removeEventListener("fullscreenchange", renderComparisonCurve); curveObserver?.disconnect(); }
     };
   }
   window.createTradingSystem = createTradingSystem;
